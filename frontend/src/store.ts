@@ -14,6 +14,7 @@ export interface ViewerTab {
   lang: string
   dirty?: boolean
   version?: string
+  disk?: string      // the file's content at `version`: the base when the tab and an agent both changed it
   browser?: { history: string[]; index: number }
   sessionId?: string
   viewState?: { scrollTop?: number; scrollLeft?: number; page?: number; zoom?: number; pageOffset?: number; pdfScrollLeft?: number; cursor?: number; editorScroll?: number }
@@ -455,6 +456,7 @@ export const useStore = create<AppState>((set, get) => ({
     const existing = cur.tabs.find(t => t.path === tab.path)
     if (!existing && tab.type !== 'terminal') {
       try { tab = {...tab, viewState: JSON.parse(localStorage.getItem(`agentboard.fileView.${activeId}:${tab.path}`) || 'null') || tab.viewState} } catch {}
+      if (tab.version !== undefined && !tab.dirty && tab.disk === undefined) tab = {...tab, disk: tab.content}
     }
     const nextVs = existing
       ? { ...cur, activeTabId: existing.id }
@@ -512,6 +514,7 @@ export const useStore = create<AppState>((set, get) => ({
     const tabs = cur.tabs.map(t => t.id === tabId ? {
       ...t, dirty: content !== undefined && t.content !== content,
       version: version ?? t.version,
+      disk: content !== undefined && version !== undefined ? content : t.disk,
     } : t)
     set({ _viewerState: { ...state._viewerState, [owner]: { ...cur, tabs } } })
   },
@@ -589,7 +592,7 @@ export const useStore = create<AppState>((set, get) => ({
       if (tab.type === 'pdf' || tab.type === 'image') { restored.push({...tab, content: tab.content || ''}); continue }
       try {
         const res = await api.readFile(tab.path)
-        restored.push({...tab, content: res.content || '', version: res.version})
+        restored.push({...tab, content: res.content || '', version: res.version, disk: res.content || ''})
       } catch { /* file disappeared */ }
     }
     set(current => {

@@ -25,7 +25,7 @@ afterEach(() => { unsubscribe(); act(() => root.unmount()); host.remove(); vi.re
 const tab = () => useStore.getState()._viewerState[KEY].tabs[0]
 const content = () => tab().content
 function mount(src = SRC, name = 'w1.qmd', type: ViewerTab['type'] = 'markdown') {
-  const first: ViewerTab = {id: 'f', name, path: `/lec/${name}`, content: src, type, lang: type === 'markdown' ? 'markdown' : 'python', version: 'v0'}
+  const first: ViewerTab = {id: 'f', name, path: `/lec/${name}`, content: src, type, lang: type === 'markdown' ? 'markdown' : 'python', version: 'v0', disk: src}
   useStore.setState({_viewerState: {[KEY]: {tabs: [first], activeTabId: 'f'}}})
   // Like ViewerPane: the surface re-renders from the store.
   const render = () => { const current = useStore.getState()._viewerState[KEY]?.tabs[0]; if (current) root.render(createElement(DocSurface, {tab: current, ownerKey: KEY})) }
@@ -171,7 +171,7 @@ it('stops autosave and asks when the tab and the file both changed', async () =>
   act(() => useStore.getState().updateTab('f', 'x = mine\n', KEY))
   disk.signature = 's1'; disk.content = 'x = agent\n'
   await wait(1200)
-  expect(host.querySelector('.doc-banner')?.textContent).toContain('둘 다 바뀌어')
+  expect(host.querySelector('.doc-banner')?.textContent).toContain('같은 곳을 서로 다르게')
   expect(host.querySelector('.doc-save')?.textContent).toBe('저장 멈춤')
   const calls = saves.mock.calls.length
   act(() => useStore.getState().updateTab('f', 'x = mine 2\n', KEY))
@@ -181,6 +181,47 @@ it('stops autosave and asks when the tab and the file both changed', async () =>
   await flush()
   expect(content()).toBe('x = agent\n')
   expect(host.querySelector('.doc-banner')).toBeNull()
+})
+
+// A file an agent also writes, behind the same version check as the server.
+function sharedFile(initial: string, {watched = true} = {}) {
+  const disk = {content: initial, version: 'v0', n: 0}
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => url.startsWith('/api/file-stat')
+    ? (watched ? {ok: true, json: async () => ({signature: disk.version})} : {ok: false})
+    : url.startsWith('/api/file?') ? {ok: true, json: async () => ({content: disk.content, version: disk.version})} : {ok: false}))
+  saves.mockImplementation(async (_path: string, text: string, version?: string) => {
+    if (version !== disk.version) return {ok: false, conflict: true, error: 'changed'}
+    disk.content = text; disk.version = `s${++disk.n}`
+    return {ok: true, version: disk.version}
+  })
+  return {disk, agentWrites: (text: string) => { disk.content = text; disk.version = `a${++disk.n}` }}
+}
+
+it('keeps an agent\'s write and the tab\'s unsaved change when they are on different lines', async () => {
+  const {disk, agentWrites} = sharedFile('a\nb\nc\n')
+  mount('a\nb\nc\n', 'a.py', 'code')
+  act(() => useStore.getState().updateTab('f', 'A\nb\nc\n', KEY))
+  agentWrites('a\nb\nC\n')
+  await vi.waitFor(() => expect(disk.content).toBe('A\nb\nC\n'), {timeout: 4000})
+  await flush()
+  expect(content()).toBe('A\nb\nC\n')
+  expect(tab().dirty).toBe(false)
+  expect(host.querySelector('.doc-banner')).toBeNull()
+})
+
+it('saves an edit made in an older copy into the agent\'s newer version', async () => {
+  // The poll hasn't seen the agent's write (an open editor holds it), so the save is refused first.
+  const {disk, agentWrites} = sharedFile(SRC, {watched: false})
+  mount()
+  agentWrites(SRC.replace('- one', '- one (agent)'))
+  act(() => block('Intro').click())
+  retype('text', 'new')
+  press('Enter')
+  await vi.waitFor(() => expect(disk.content).toBe('# Week 1\n\nIntro **new** here.\n\n- one (agent)\n- [ ] two\n'))
+  await flush()
+  expect(content()).toBe(disk.content)
+  expect(host.querySelector('.doc-save')?.textContent).toBe('저장됨')
+  expect(button('되돌리기').disabled).toBe(true)   // undo would take the agent's line back out
 })
 
 it('새로고침 reads an HTML file from disk at once, not the copy the tab holds', async () => {

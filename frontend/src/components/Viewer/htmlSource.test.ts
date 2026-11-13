@@ -47,6 +47,29 @@ describe('HTML source mapping', () => {
     expect(result.patches).toEqual([{kind: 'inner', i, from: i + 1, delta: 0, html: '첫째 &amp; 바뀜'}])
   })
 
+  it('writes a text edit into the source\'s text, not where the browser put it', () => {
+    // Chrome puts a word typed over the text after a <b> into the <b>.
+    const src = '<div class="section"><b>1</b>문제</div>\n<p>다음</p>'
+    const i = ordinalOf(src, 'div')
+    const op = {t: 'commit' as const, i, tag: 'div', before: '<b>1</b>문제', text: '1문제'}
+    const result = applyPreviewOp(src, {...op, after: '<b>1선속 모델의 한계</b>', textAfter: '1선속 모델의 한계'}, normalize)
+    if ('error' in result) throw Error(result.error)
+    expect(result.content).toBe('<div class="section"><b>1</b>선속 모델의 한계</div>\n<p>다음</p>')
+    // The page gets the element as the source now has it.
+    expect(result.patches).toEqual([{kind: 'inner', i, from: i + 2, delta: 0, html: `<b data-ab-i="${i + 1}">1</b>선속 모델의 한계`}])
+    // Markup moved but no text changed: the source stays, the page is put back.
+    const moved = applyPreviewOp(src, {...op, after: '<b>1문제</b>', textAfter: '1문제'}, normalize)
+    if ('error' in moved) throw Error(moved.error)
+    expect(moved.content).toBe(src)
+    expect(moved.patches?.[0]).toMatchObject({kind: 'inner', html: `<b data-ab-i="${i + 1}">1</b>문제`})
+    // A typed line break is a <br> in the source and one more ordinal in the page.
+    const p = '<p>가나 다라</p>'
+    const broken = applyPreviewOp(p, {t: 'commit', i: 0, tag: 'p', before: '가나 다라', text: '가나 다라', after: '가나<br>다라', textAfter: '가나\0다라'}, normalize)
+    if ('error' in broken) throw Error(broken.error)
+    expect(broken.content).toBe('<p>가나<br>다라</p>')
+    expect(broken.patches).toEqual([{kind: 'inner', i: 0, from: 1, delta: 1, html: '가나<br data-ab-i="1">다라'}])
+  })
+
   it('re-annotates inline children and shifts later ordinals when they change', () => {
     const i = ordinalOf(deck, 'li', 1)
     const kept = applyPreviewOp(deck, {t: 'commit', i, tag: 'li', before: '둘째 <strong>강조</strong>', after: '둘째 <strong>핵심</strong>'}, normalize)

@@ -220,12 +220,12 @@ function editText(src: string, pieces: Piece[], before: string, after: string): 
 /** The element a preview message names, verified against the current source.
  *  `pieces` is set when page scripts changed its markup: only its text can be edited then. */
 export function locate(src: string, op: { i: number; tag: string; before: string; text?: string }, normalize: Normalize, stale = false):
-  { els: SourceElement[]; el: SourceElement; pieces?: Piece[] } | { error: string } {
+  { els: SourceElement[]; el: SourceElement; pieces?: Piece[]; tree: Tree } | { error: string } {
   const tree = parseTree(src), els = parseElements(src, tree), el = els[op.i]
   if (!el || !el.html || el.tag !== op.tag || LOCKED.has(el.tag)) {
     return {error: '원본에서 이 부분을 찾지 못했습니다. 미리보기를 새로고침한 뒤 다시 시도하세요.'}
   }
-  if (normalize(src.slice(el.openEnd, el.closeStart)) === op.before) return {els, el}
+  if (normalize(src.slice(el.openEnd, el.closeStart)) === op.before) return {els, el, tree}
   // Page scripts add to the markup (heading anchors, classes, rendered math),
   // so the element's text is what identifies the edit. That needs a preview of
   // the current source: a stale one could name another element.
@@ -235,7 +235,7 @@ export function locate(src: string, op: { i: number; tag: string; before: string
   if (!pieces.some(piece => piece.text !== BR && piece.text.trim())) {
     return {error: '페이지 스크립트가 채운 글자라 원본에 없습니다. HTML 소스에서 수정하세요.'}
   }
-  return {els, el, pieces}
+  return {els, el, pieces, tree}
 }
 
 function replaceRegion(src: string, els: SourceElement[], a: number, b: number, text: string, kind: PreviewPatch['kind'], i: number, normalize: Normalize) {
@@ -296,7 +296,17 @@ export function applyPreviewOp(src: string, op: PreviewOp, normalize: Normalize,
   const patches: PreviewPatch[] = []
   if (op.t === 'commit') {
     if (typeof op.after !== 'string') return {error: '수정 내용을 읽지 못했습니다.'}
-    if (!found.pieces) {
+    // Plain-text editing changes only text, so write the text change into the
+    // source's own text, not the page's markup back: Chrome puts a word typed
+    // over the text after a <b> into the <b> (<b>1</b>문제 became <b>1새 제목</b>).
+    // The page then gets the element as the source now has it.
+    const own = !found.pieces && typeof op.text === 'string' && typeof op.textAfter === 'string' ? textPieces(found.tree, el) : null
+    const edited = own && own.map(piece => piece.text).join('') === op.text ? editText(content, own, op.text!, op.textAfter!) : null
+    if (edited !== null) {
+      const step = replaceRegion(content, els, el.openEnd, el.closeStart, edited.slice(el.openEnd, el.closeStart + edited.length - content.length), 'inner', op.i, normalize)
+      content = step.content; els = step.els
+      if (step.patch) patches.push(step.patch); else reload = true
+    } else if (!found.pieces) {
       const step = replaceRegion(content, els, el.openEnd, el.closeStart, op.after, 'inner', op.i, normalize)
       content = step.content; els = step.els
       if (step.patch) patches.push(step.patch); else reload = true

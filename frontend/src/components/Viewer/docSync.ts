@@ -2,6 +2,7 @@ import {useEffect, useRef, useState} from 'react'
 import {isEditableFile, useStore, type ViewerTab} from '../../store'
 import {useToasts} from '../../toasts'
 import {api} from '../../api'
+import {merge3} from './merge3'
 
 // One sync policy for every open file: edits save themselves (a second after
 // typing stops, or at once when an edit is committed), and an agent's writes to
@@ -26,8 +27,9 @@ export const MOD = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(na
 
 /** Autosave and disk follow for one open file tab. Nothing loads from disk
  *  while `paused` (an inline editor is open); `onLoad` runs just before a disk
- *  version replaces the buffer. When the tab and the file both changed,
- *  autosave stops and `conflict` asks which one to keep. */
+ *  version replaces the buffer. When the tab and the file both changed, the
+ *  tab's changes go into the file's version; only when both changed the same
+ *  lines does autosave stop and `conflict` ask which one to keep. */
 export function useDocSync(tab: ViewerTab, ownerKey: string, opts: {paused?: () => boolean; onLoad?: (content: string) => void} = {}) {
   const live = isEditableFile(tab)
   const id = tab.id
@@ -50,8 +52,13 @@ export function useDocSync(tab: ViewerTab, ownerKey: string, opts: {paused?: () 
     if (!live || stopped.current || !findTab(id, ownerKey)?.dirty) return
     writes.current++
     setState('saving')
-    void useStore.getState().saveTab(id, ownerKey).then(res => {
+    void useStore.getState().saveTab(id, ownerKey).then(async res => {
+      // The agent wrote the file too: put this tab's changes into its version and save that.
+      // A few rounds at most, in case it keeps writing.
+      const file = res && !res.ok && res.conflict && merges.current < 3 ? await readQuiet() : null
       writes.current--
+      if (file && rebase(file)) { merges.current++; flushRef.current(); return }
+      merges.current = 0
       if (!res || res.ok) { setError(''); settle(); return }
       if (res.conflict) { setConflict(true); return }
       setState('error'); setError(res.error)
@@ -59,6 +66,24 @@ export function useDocSync(tab: ViewerTab, ownerKey: string, opts: {paused?: () 
     })
   }
   const flushRef = useRef(flush); flushRef.current = flush
+  const merges = useRef(0)
+  const readQuiet = async () => {
+    const file = await quietJson(`/api/file?path=${encodeURIComponent(tab.path)}`).catch(() => null)
+    return typeof file?.content === 'string' && typeof file.version === 'string' ? file as {content: string; version: string} : null
+  }
+  // The tab and the file both changed since the version the tab last saw: the
+  // disk version with this tab's changes merged in (lines only one side changed),
+  // left for autosave to write. False when both changed the same lines.
+  const rebase = (file: {content: string; version: string}) => {
+    const current = findTab(id, ownerKey)
+    const merged = current?.disk !== undefined ? merge3(current.disk, current.content, file.content) : null
+    if (merged === null) return false
+    latest.current.onLoad?.(merged)   // undo steps predate the agent's write
+    useStore.getState().updateTab(id, merged, ownerKey)
+    useStore.getState().markTabSaved(id, file.content, file.version, ownerKey)
+    setConflict(false); setError(''); settle()
+    return true
+  }
 
   // A changed buffer saves itself once typing stops.
   useEffect(() => {
@@ -80,7 +105,7 @@ export function useDocSync(tab: ViewerTab, ownerKey: string, opts: {paused?: () 
     useStore.getState().markTabSaved(id, content, version, ownerKey)
     setConflict(false); setError(''); setState('saved')
   }
-  // A version read from disk: take it, note that it matches the tab, or stop for a conflict.
+  // A version read from disk: take it, note that it matches the tab, merge the tab's changes into it, or stop for a conflict.
   const take = (file: {content: string; version: string}) => {
     const current = findTab(id, ownerKey)
     if (!current || file.version === current.version) return
@@ -89,7 +114,7 @@ export function useDocSync(tab: ViewerTab, ownerKey: string, opts: {paused?: () 
       setConflict(false); settle()
       return
     }
-    if (current.dirty) { setConflict(true); return }
+    if (current.dirty) { if (!rebase(file)) setConflict(true); return }
     load(file.content, file.version)
   }
   // Poll /api/file-stat (cheap) and read the file only when it changed.

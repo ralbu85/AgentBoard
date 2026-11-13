@@ -138,7 +138,7 @@ export function DocSurface({tab, ownerKey, memos, onContextMenu, onViewChange}: 
       {writable && <SaveBadge state={sync.state} error={sync.error}/>}
     </div>}
     {sync.conflict && <DocBanner>
-      <span>이 탭의 수정과 디스크의 파일이 둘 다 바뀌어 자동 저장을 멈췄습니다. 어느 쪽을 남길까요?</span>
+      <span>이 탭과 디스크의 파일이 같은 곳을 서로 다르게 고쳐 자동 저장을 멈췄습니다. 어느 쪽을 남길까요?</span>
       <button className="doc-tool" onClick={sync.keepDisk}>디스크 버전 불러오기</button>
       <button className="doc-tool" onClick={sync.keepMine}>이 탭 내용으로 저장</button>
     </DocBanner>}
