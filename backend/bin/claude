@@ -1,0 +1,18 @@
+#!/bin/bash
+# AgentBoard puts this folder first on a session's PATH (tmux.new_session).
+# A Claude Code started on the session's terminal runs behind screen_guard.py,
+# which keeps the rows its repaints would erase from tmux's history.
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+guard=${here%/*}/screen_guard.py
+rest=
+IFS=: read -ra parts <<< "$PATH"
+for part in "${parts[@]}"; do
+  [ "$(cd "$part" 2>/dev/null && pwd -P)" = "$here" ] && continue
+  rest=${rest:+$rest:}$part
+done
+real=$(PATH=$rest command -v claude) || { echo "claude: command not found" >&2; exit 127; }
+if [ -t 0 ] && [ -t 1 ] && [ -n "$TMUX_PANE" ] && [ -x "$AGENTBOARD_PYTHON" ]; then
+  # The name tmux reports for the pane; tmux.display_info shows it as claude.
+  exec -a agentboard-guard "$AGENTBOARD_PYTHON" -I "$guard" "$real" "$@"
+fi
+exec "$real" "$@"

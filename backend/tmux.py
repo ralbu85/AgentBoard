@@ -4,7 +4,9 @@ import asyncio
 import os
 import shlex
 import re
+import sys
 import uuid
+from pathlib import Path
 from wcwidth import wcwidth
 
 from . import config
@@ -195,9 +197,10 @@ async def display_info(session_name: str) -> dict:
         "#{pane_current_path}|#{pane_current_command}|#{session_created}|#{pane_pid}|#{alternate_on}|#{pane_title}"
     ])
     parts = raw.strip().split("|", 5)
+    process = parts[1] if len(parts) > 1 else ""
     return {
         "cwd": parts[0] if len(parts) > 0 else "",
-        "process": parts[1] if len(parts) > 1 else "",
+        "process": "claude" if process == GUARD_NAME else process,
         "created_at": int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 0,
         "pid": int(parts[3]) if len(parts) > 3 and parts[3].isdigit() else 0,
         # 1 while a full-screen app (vim/less/TUI) holds the alternate screen —
@@ -258,6 +261,17 @@ async def clear_alt_screen_override(session_name: str) -> None:
     await tmux_run(["set-option", "-w", "-t", session_name, "-u", "alternate-screen"])
 
 
+GUARD_BIN = Path(__file__).resolve().parent / "bin"
+GUARD_NAME = "agentboard-guard"
+
+
+def session_env() -> str:
+    # backend/bin first: a `claude` typed or launched there runs behind
+    # screen_guard.py, which keeps the rows Claude Code's repaints erase.
+    return ("export AGENTBOARD_SESSION=1 AGENTBOARD_PYTHON=" + shlex.quote(sys.executable)
+            + " PATH=" + shlex.quote(str(GUARD_BIN)) + ':"$PATH"; ')
+
+
 async def new_session(session_name: str, cwd: str, cmd: str, cols: int = 80, rows: int = 24) -> None:
     # One chained tmux invocation: start-server ; set options ; new-session.
     # Chaining (";" argv tokens) matters on a cold tmux server — separate
@@ -273,7 +287,7 @@ async def new_session(session_name: str, cwd: str, cmd: str, cols: int = 80, row
     # it draw again over what it printed.
     args += [";", "new-session", "-d", "-s", session_name, "-c", cwd,
              "-x", str(cols), "-y", str(rows),
-             "export AGENTBOARD_SESSION=1; " + cmd]
+             session_env() + cmd]
     # A cold tmux server (first session ever, or right after the last session
     # died) can take well over the default timeout to fork on a loaded box —
     # the first spawn after "kill all" used to fail spuriously.
