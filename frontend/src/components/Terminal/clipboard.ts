@@ -6,6 +6,9 @@ export function handleCopyKey(event:KeyboardEvent, copy:()=>void):boolean {
   return false
 }
 
+// Ctrl+B (⌘B) opens and closes the sidebar; code KeyB still matches under the Korean IME.
+export const isSidebarKey=(event:KeyboardEvent)=>(event.ctrlKey||event.metaKey)&&!event.altKey&&!event.shiftKey&&(event.key==='b'||event.code==='KeyB')
+
 export async function writeClipboard(text:string):Promise<void> {
   try{
     if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(text);return}

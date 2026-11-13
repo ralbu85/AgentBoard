@@ -3,7 +3,7 @@ import { SearchAddon } from '@xterm/addon-search'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { loadTerminalPreferences, terminalPreferenceKey, desktopColumns, settledColumns, viewportRows, viewportScale, type TerminalPreferences } from './readability'
-import {handleCopyKey, writeClipboard} from './clipboard'
+import {handleCopyKey, isSidebarKey, writeClipboard} from './clipboard'
 import {reflowFrame, replaceFrameScreen, mobileHistoryTail, fitHistoryTables, type SourceFrame} from './reflow'
 import {NativeTerminalSelection} from './nativeSelection'
 import {MobileTerminalView} from './MobileTerminalView'
@@ -219,7 +219,9 @@ export function create(id: string): TermInstance {
   term.unicode.activeVersion = '11'
 
   {
-    term.attachCustomKeyEventHandler?.(event=>handleCopyKey(event,()=>void copySelection(id)))
+    // Ctrl+B opens and closes the sidebar (App) and only that: passed on as well,
+    // Claude Code took it as "move this conversation to the background".
+    term.attachCustomKeyEventHandler?.(event=>!isSidebarKey(event)&&handleCopyKey(event,()=>void copySelection(id)))
     term.onData((data: string) => {
       send({ type: 'terminal-input', id, data })
     })

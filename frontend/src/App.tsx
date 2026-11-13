@@ -10,6 +10,7 @@ import { Sidebar } from './components/Sidebar/Sidebar'
 import { BrowserSurfaces } from './components/Viewer/BrowserPane'
 import { DesktopSplitLayout } from './components/Viewer/DesktopSplitLayout'
 import * as TM from './components/Terminal/TerminalManager'
+import { isSidebarKey } from './components/Terminal/clipboard'
 
 const isDesktop = () => window.innerWidth > 768
 
@@ -86,7 +87,7 @@ export function App() {
     }
 
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === 'b') {
+      if (isSidebarKey(e)) {
         e.preventDefault()
         setSidebarOpen((v) => !v)
       }

@@ -1,5 +1,5 @@
 import {afterEach,describe,expect,it,vi} from 'vitest'
-import {handleCopyKey,writeClipboard} from './clipboard'
+import {handleCopyKey,isSidebarKey,writeClipboard} from './clipboard'
 
 afterEach(()=>{vi.restoreAllMocks();vi.unstubAllGlobals()})
 describe('terminal copy never interrupts',()=>{
@@ -22,6 +22,10 @@ describe('terminal copy never interrupts',()=>{
     const copy=vi.fn()
     for(const init of [{key:'c'},{key:'v',ctrlKey:true},{key:'c',ctrlKey:true,altKey:true}])expect(handleCopyKey(new KeyboardEvent('keydown',init),copy)).toBe(true)
     expect(copy).not.toHaveBeenCalled()
+  })
+  it('keeps the sidebar key out of the terminal: Claude Code backgrounds the conversation on Ctrl+B',()=>{
+    for(const init of [{key:'b',ctrlKey:true},{key:'b',metaKey:true},{key:'ㅠ',code:'KeyB',ctrlKey:true}])expect(isSidebarKey(new KeyboardEvent('keydown',init))).toBe(true)
+    for(const init of [{key:'b'},{key:'B',ctrlKey:true,shiftKey:true},{key:'b',ctrlKey:true,altKey:true}])expect(isSidebarKey(new KeyboardEvent('keydown',init))).toBe(false)
   })
   it('falls back on LAN HTTP without clipboard API and restores focus',async()=>{
     vi.stubGlobal('navigator',{clipboard:undefined})
