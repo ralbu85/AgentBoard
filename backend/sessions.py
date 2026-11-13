@@ -183,15 +183,19 @@ class SessionStore:
         self._next_id += 1
         session_name = f"term-{id_str}"
 
+        # Set once: a running session is never resized (terminal_geometry).
+        # Before any desktop has reported, the newest session's width.
+        newest = max(self.sessions.values(), key=lambda o: int(o.id) if o.id.isdigit() else -1, default=None)
+        cols = viewports.shared_cols or (newest.display_cols if newest else CANONICAL_COLS)
         try:
-            await tmux.new_session(session_name, cwd, cmd)
+            await tmux.new_session(session_name, cwd, cmd, cols, CANONICAL_ROWS)
             # A command can exit immediately after successful tmux creation.
             # Verify that a live terminal remains before publishing the tab.
             if not await tmux.is_alive(session_name):
                 await asyncio.sleep(1.0)
                 if not await tmux.is_alive(session_name):
                     raise RuntimeError(f"tmux session {session_name} failed to start")
-            cols = viewports.shared_cols or CANONICAL_COLS
+            # Same size again; this only pins window-size to manual.
             await tmux.resize_window(session_name, cols, CANONICAL_ROWS)
         except Exception:
             log.exception("spawn failed for %s", session_name)

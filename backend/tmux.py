@@ -258,7 +258,7 @@ async def clear_alt_screen_override(session_name: str) -> None:
     await tmux_run(["set-option", "-w", "-t", session_name, "-u", "alternate-screen"])
 
 
-async def new_session(session_name: str, cwd: str, cmd: str) -> None:
+async def new_session(session_name: str, cwd: str, cmd: str, cols: int = 80, rows: int = 24) -> None:
     # One chained tmux invocation: start-server ; set options ; new-session.
     # Chaining (";" argv tokens) matters on a cold tmux server — separate
     # set-option calls would fail with "no server running" and the very first
@@ -269,7 +269,10 @@ async def new_session(session_name: str, cwd: str, cmd: str) -> None:
     # tmux 3.0a does not support new-session -e. Export in the command shell
     # instead, so the flag reaches the clean terminal and compound profiles
     # without changing the environment of the server or existing sessions.
+    # Born at its final size: a resize after the command has drawn would make
+    # it draw again over what it printed.
     args += [";", "new-session", "-d", "-s", session_name, "-c", cwd,
+             "-x", str(cols), "-y", str(rows),
              "export AGENTBOARD_SESSION=1; " + cmd]
     # A cold tmux server (first session ever, or right after the last session
     # died) can take well over the default timeout to fork on a loaded box —

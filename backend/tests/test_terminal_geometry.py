@@ -10,100 +10,60 @@ class SizedTmux(FakeTmux):
         return self.resizes[-1] if self.resizes else (80, 40)
 
 
-def test_mobile_never_resizes_the_process_and_desktop_keeps_auto_width(monkeypatch):
+def test_no_viewer_resizes_a_running_session(monkeypatch):
     views=Viewports()
     monkeypatch.setattr(commands,'viewports',views)
     s=make_session()
     store,stream,tmux=FakeStore({'1':s}),FakeStreamer(),SizedTmux()
     async def command(client,kind='viewport',device='desktop',cols=160):
-        await commands.apply_command(store,stream,tmux,{'type':kind,'id':'1','device':device,'cols':cols},ws_id=client)
+        await commands.apply_command(store,stream,tmux,{'type':kind,'id':'1','device':device,'cols':cols,'claim':True},ws_id=client)
     async def scenario():
         await command(2)
-        assert tmux.resizes==[(160,40)]
         await command(1,device='mobile',cols=60)
-        assert tmux.resizes==[(160,40)]
         await command(3,cols=100)
         await command(2,cols=190)
-        await command(1,device='mobile',cols=45)
-        assert tmux.resizes==[(160,40),(190,40)]
-        await command(1,kind='active')
-        assert stream.broadcasts[-1]['cols']==190
-        await command(1,kind='viewport-release')
-        await command(3,cols=100)
-        assert tmux.resizes[-1]==(190,40)  # the original desktop retains control
+        assert set(views.viewers('1'))=={1,2,3}   # each gets the frames
         await command(2,kind='viewport-release')
-        await command(3,cols=100)
-        assert tmux.resizes==[(160,40),(190,40),(100,40)]
-        assert stream.broadcasts[-1]['cols']==100
-        assert stream.broadcasts[-1]['gridVersion']==3
+        await command(3,cols=240)
+        assert set(views.viewers('1'))=={1,3}
     asyncio.run(scenario())
+    assert not tmux.resizes and not stream.broadcasts
 
 
-def test_geometry_bounds_and_actual_size_verification(monkeypatch):
+def test_viewport_bounds_and_viewer_leases(monkeypatch):
+    clock=[0.0]
+    monkeypatch.setattr(terminal_geometry.time,'monotonic',lambda:clock[0])
     views=Viewports();monkeypatch.setattr(commands,'viewports',views)
     s=make_session();store,stream,tmux=FakeStore({'1':s}),FakeStreamer(),SizedTmux()
-    tmux.pane_size=AsyncMock(return_value=(80,40))
     async def scenario():
         for cols in [True,5,241,'140']:
             await commands.apply_command(store,stream,tmux,{'type':'viewport','id':'1','device':'desktop','cols':cols},ws_id=1)
-        assert not tmux.resizes
+        assert not views.viewers('1')
         await commands.apply_command(store,stream,tmux,{'type':'viewport','id':'1','device':'desktop','cols':160},ws_id=1)
-        assert s.display_cols==80
-        assert stream.broadcasts[-1]['cols']==80
-        assert not s.resizing
     asyncio.run(scenario())
+    views.update('2',20)
+    assert set(views.viewers('1'))=={1} and views.sessions()=={'1','2'}
+    views.release(1)
+    assert views.sessions()=={'2'}
+    clock[0]=16   # a backgrounded or dead client stops renewing
+    assert not views.sessions()
+    assert not tmux.resizes
 
 
-def test_disconnect_and_expired_owners_release_control(monkeypatch):
-    clock=[0.0]
-    monkeypatch.setattr(terminal_geometry.time,'monotonic',lambda:clock[0])
-    views=Viewports()
-    assert views.update('1',10,150)
-    assert not views.update('1',20,120)
-    views.release(10)
-    assert views.update('1',20,120)
-    clock[0]=16
-    assert views.update('1',30,100)
-    assert set(views.viewers('1'))=={30}
-    assert not views.update('1',30,None)
-    assert views.update('1',40,140)
-
-
-def test_mobile_first_multiple_phones_expiry_and_other_sessions(monkeypatch):
-    clock=[0.0]
-    monkeypatch.setattr(terminal_geometry.time,'monotonic',lambda:clock[0])
-    views=Viewports()
-    views.update('1',10,None)
-    views.update('1',11,None)
-    assert views.target_columns('1') is None
-    views.update('1',20,180)
-    views.update('2',20,160)
-    assert views.target_columns('1')==180
-    assert views.target_columns('2')==160
-    views.release(10)
-    assert views.target_columns('1')==180
-    clock[0]=10
-    views.update('1',20,180)
-    clock[0]=16  # backgrounded/dead phone no longer sends heartbeats
-    assert views.target_columns('1')==180
-    views.release(20)
-    assert views.target_columns('1') is None
-
-
-def test_unverified_resize_pauses_frames_and_retries_on_next_viewport(monkeypatch):
+def test_unreadable_dimensions_pause_frames_and_are_read_on_the_next_viewport(monkeypatch):
     views=Viewports();monkeypatch.setattr(commands,'viewports',views)
-    s=make_session();store,stream,tmux=FakeStore({'1':s}),FakeStreamer(),SizedTmux()
+    s=make_session();s.geometry_verified=False
+    store,stream,tmux=FakeStore({'1':s}),FakeStreamer(),SizedTmux()
     tmux.pane_size=AsyncMock(side_effect=[None,(80,40)])
     async def scenario():
         await commands.apply_command(store,stream,tmux,{'type':'viewport','id':'1','device':'desktop','cols':160},ws_id=1)
         assert not stream.broadcasts
         assert not terminal_geometry.stable(s,s.grid_revision)
-        # Returning to the last known width still requires verification.
-        await commands.apply_command(store,stream,tmux,{'type':'viewport','id':'1','device':'desktop','cols':80},ws_id=1)
-        assert tmux.resizes==[(160,40),(80,40)]
+        await commands.apply_command(store,stream,tmux,{'type':'viewport','id':'1','device':'desktop','cols':160},ws_id=1)
         assert terminal_geometry.stable(s,s.grid_revision)
         assert stream.broadcasts[-1]['cols']==80
     asyncio.run(scenario())
+    assert not tmux.resizes
 
 
 def test_mobile_can_reverify_recovered_geometry_without_resizing(monkeypatch):
@@ -153,38 +113,6 @@ def test_shared_width_follows_the_window_in_use_not_one_left_open(monkeypatch):
     assert views.shared_cols==240
 
 
-def test_claim_moves_a_session_to_the_window_in_use():
-    views=Viewports()
-    views.update('1',10,240)
-    views.update('1',20,168)
-    assert views.target_columns('1')==240  # an unused second window only fits
-    views.update('1',20,168,claim=True)
-    assert views.target_columns('1')==168
-    views.update('1',10,240)  # the other window's heartbeat does not take it back
-    assert views.target_columns('1')==168
-    views.update('1',30,None,claim=True)  # a phone never owns the source
-    assert views.target_columns('1')==168
-
-
-def test_idle_target_waits_for_layout_and_for_a_session_just_left(monkeypatch):
-    clock=[100.0]
-    monkeypatch.setattr(terminal_geometry.time,'monotonic',lambda:clock[0])
-    views=Viewports()
-    assert views.idle_target('1') is None  # no desktop has reported yet
-    views.set_shared_width(168)
-    assert views.idle_target('1') is None  # still settling (e.g. a sidebar drag)
-    clock[0]+=terminal_geometry.SHARED_SETTLE_SECONDS
-    assert views.idle_target('1')==168
-    views.update('1',10,101)
-    assert views.idle_target('1') is None  # a split pane keeps fitting while shown
-    assert views.target_columns('1')==101
-    views.release(10)
-    clock[0]+=terminal_geometry.RELEASE_GRACE_SECONDS-1
-    assert views.idle_target('1') is None  # flipping tabs must not reflow it
-    clock[0]+=1
-    assert views.idle_target('1')==168
-
-
 def test_desktop_width_command_is_bounded_and_needs_no_session(monkeypatch):
     views=Viewports();monkeypatch.setattr(commands,'viewports',views)
     store,stream,tmux=FakeStore({}),FakeStreamer(),SizedTmux()
@@ -199,57 +127,6 @@ def test_desktop_width_command_is_bounded_and_needs_no_session(monkeypatch):
         assert views.shared_cols==200
     asyncio.run(scenario())
     assert not tmux.resizes
-
-
-def align_fixture(monkeypatch,session_name='term-1'):
-    clock=[100.0]
-    monkeypatch.setattr(terminal_geometry.time,'monotonic',lambda:clock[0])
-    views=Viewports();monkeypatch.setattr(streamer,'viewports',views);monkeypatch.setattr(commands,'viewports',views)
-    fake=SizedTmux();monkeypatch.setattr(streamer,'tmux',fake)
-    sent=[];monkeypatch.setattr(streamer,'broadcast',sent.append)
-    monkeypatch.setattr(streamer,'get_snapshot',AsyncMock(return_value='SNAP'))
-    s=make_session();s.id='1';s.session_name=session_name;s.resize_lock=asyncio.Lock()
-    views.set_shared_width(168)
-    clock[0]+=terminal_geometry.SHARED_SETTLE_SECONDS
-    return s,views,fake,sent,clock
-
-
-def test_idle_session_joins_the_shared_width_and_only_once(monkeypatch):
-    s,views,fake,sent,_=align_fixture(monkeypatch)
-    async def scenario():
-        assert await streamer._align_idle('1',s)
-        assert not await streamer._align_idle('1',s)
-    asyncio.run(scenario())
-    assert fake.resizes==[(168,40)]
-    assert s.display_cols==168
-    assert sent[-1]['type']=='snapshot' and sent[-1]['cols']==168
-
-
-def test_alignment_skips_fitted_and_externally_attached_sessions(monkeypatch):
-    s,views,fake,_,_=align_fixture(monkeypatch)
-    views.update('1',10,101)
-    assert not asyncio.run(streamer._align_idle('1',s))
-    views.release(10)
-    external,_,_,_,_=align_fixture(monkeypatch,session_name='my-own-tmux')
-    assert not asyncio.run(streamer._align_idle('1',external))
-    assert not fake.resizes
-
-
-def test_redraw_after_a_resize_is_neither_activity_nor_a_state_change(monkeypatch):
-    s,_,_,_,clock=align_fixture(monkeypatch)
-    s.ai_state,s.process,s.last_activity_at,s.submission_id='waiting','claude',123.0,''
-    monkeypatch.setattr(streamer._time,'monotonic',lambda:clock[0])
-    monkeypatch.setattr(streamer,'detect_state',lambda *a:'idle')
-    monkeypatch.setitem(streamer._state_samples,'1',('before-redraw',clock[0]))
-    sent=[];monkeypatch.setattr(streamer,'broadcast',sent.append)
-    monkeypatch.setattr(streamer,'get_snapshot',AsyncMock(return_value=''))
-    asyncio.run(streamer._align_idle('1',s))
-    streamer._detect_state('1',s,'cleared screen')
-    assert s.ai_state=='waiting' and not sent
-    clock[0]+=terminal_geometry.REFLOW_QUIET_SECONDS
-    streamer._detect_state('1',s,'redrawn at the new width')
-    assert s.last_activity_at==123.0  # the first sample after a redraw is a new baseline
-    streamer._state_samples.pop('1',None)
 
 
 def test_shared_width_is_relayed_to_every_agent(monkeypatch):
@@ -271,5 +148,20 @@ def test_new_session_starts_at_the_shared_width(monkeypatch):
     store=sessions.SessionStore()
     store.broadcast=lambda msg:None
     s=asyncio.run(store.spawn('/tmp','bash'))
+    assert fake.new_session.call_args.args==(s.session_name,'/tmp','bash',168,40)
     assert fake.resize_window.call_args.args==(s.session_name,168,40)
     assert s.display_cols==168
+
+
+def test_before_any_desktop_reports_a_new_session_takes_the_newest_sessions_width(monkeypatch):
+    from backend import sessions
+    views=Viewports();monkeypatch.setattr(sessions,'viewports',views)
+    fake=SimpleNamespace(new_session=AsyncMock(),is_alive=AsyncMock(return_value=True),resize_window=AsyncMock())
+    monkeypatch.setattr(sessions,'tmux',fake)
+    store=sessions.SessionStore()
+    store.broadcast=lambda msg:None
+    first=asyncio.run(store.spawn('/tmp','bash'))
+    assert first.display_cols==sessions.CANONICAL_COLS
+    first.display_cols=200   # e.g. a session recovered after a restart
+    second=asyncio.run(store.spawn('/tmp','bash'))
+    assert fake.resize_window.call_args.args==(second.session_name,200,40)

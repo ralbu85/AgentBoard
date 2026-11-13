@@ -1,5 +1,5 @@
 import {AnsiStyle,plainText,textWidth,wrapText} from './terminalText'
-import {brokenTableRows,mobileTables,splitRedrawSeam} from './mobileTables'
+import {brokenTableRows,mobileTables,splitRedrawSeam,type TableFit} from './mobileTables'
 import {mobileChrome} from './mobileChrome'
 
 const cursorTail = /\r(?:\x1b\[(\d+)([AB]))?(?:\x1b\[(\d+)C)?\x1b\[\?25([hl])$/
@@ -47,7 +47,7 @@ function repairRedraw(lines:string[],keep?:number){
   return {lines:out,from,changed}
 }
 
-export function reflowFrame(data:string, cols:number, sourceRows:number,wrappedRows:number[]=[] ) {
+export function reflowFrame(data:string, cols:number, sourceRows:number,wrappedRows:number[]=[],fit:Exclude<TableFit,'grid'>='phone') {
   const source=splitFrame(data)
   let lines=source.lines,cursor=source.cursor
   let sourceIndices=lines.map((_,i)=>i)
@@ -90,7 +90,7 @@ export function reflowFrame(data:string, cols:number, sourceRows:number,wrappedR
     if(cursor)cursor={...cursor,row:from.indexOf(cursor.row)}
     lines=repaired.lines
   }
-  const tables=mobileTables(lines,cols,cursor)
+  const tables=mobileTables(lines,cols,cursor,fit)
   const chrome=mobileChrome(lines,cols,cursor)
   const style=new AnsiStyle()
   let historyRows=0, cursorRow=0, cursorCol=0
@@ -149,7 +149,7 @@ export function fitHistoryTables(frame:SourceFrame,cols:number,sourceRows:number
   }
   const {lines:logical,from,changed}=repairRedraw(chains)
   // Only a wrapped row that starts with a box border can be part of a table to fit.
-  const tables=changed||[...joins].some(row=>/^ *[│┃║┌├└╭╰┏┣┗╔╠╚]/.test(plainText(lines[row])))?mobileTables(logical,cols,undefined,true):new Map<number,string[]>()
+  const tables=changed||[...joins].some(row=>/^ *[│┃║┌├└╭╰┏┣┗╔╠╚]/.test(plainText(lines[row])))?mobileTables(logical,cols,undefined,'grid'):new Map<number,string[]>()
   if(!tables.size&&!changed)return frame.data
   // A repaired line is drawn from its text; any other keeps tmux's rows.
   const out=logical.flatMap((text,i)=>tables.get(i)||(text===chains[from[i]]?lines.slice(spans[from[i]][0],spans[from[i]][1]+1):wrapText(text,cols).lines))

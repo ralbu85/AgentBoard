@@ -241,14 +241,15 @@ describe('independent desktop height',()=>{
     const frames:FrameRequestCallback[]=[]
     vi.stubGlobal('requestAnimationFrame',(cb:FrameRequestCallback)=>{frames.push(cb);return frames.length})
     try{
-      Object.defineProperty(container,'clientWidth',{value:400,configurable:true})
+      // Within 10% of the session's 640px: scaled (a narrower pane re-wraps instead).
+      Object.defineProperty(container,'clientWidth',{value:600,configurable:true})
       TM.refit(inst.id)
       inst.term.scrollLines(-10) // native scroll adjustment during zoom layout
       frames.shift()!(0)
       expect(atBottom(inst)).toBe(true)
       inst.term.scrollLines(-20)
       const position=viewportY(inst)
-      Object.defineProperty(container,'clientWidth',{value:320,configurable:true})
+      Object.defineProperty(container,'clientWidth',{value:580,configurable:true})
       TM.refit(inst.id)
       inst.term.scrollToBottom()
       frames.shift()!(0)

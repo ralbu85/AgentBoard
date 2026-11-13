@@ -111,7 +111,7 @@ export function TerminalPane({ sessionId }: { sessionId?: string }) {
           <button onClick={() => changeReadability({fontSize: readability.fontSize - 1})} disabled={readability.fontSize <= 12} title="터미널 글씨 작게">A−</button>
           <button onClick={() => changeReadability({fontSize: isMobile ? 12 : 15, lineHeight: 1})} title="기본 글씨 크기와 행간으로">{readability.fontSize}px</button>
           <button onClick={() => changeReadability({fontSize: readability.fontSize + 1})} disabled={readability.fontSize >= 22} title="터미널 글씨 크게">A+</button>
-          <span className="terminal-width-mode" title={isMobile?'글씨 크기를 유지하고 긴 출력을 화면 폭에 맞춰 줄바꿈합니다.':'터미널 영역 너비에 따라 열 수를 자동 조절합니다.'}>{isMobile?'자동 줄바꿈':'자동 폭'}</span>
+          <span className="terminal-width-mode" title={isMobile?'글씨 크기를 유지하고 긴 출력을 화면 폭에 맞춰 줄바꿈합니다.':'세션의 폭은 바꾸지 않습니다. 영역이 좁으면 출력을 그 폭에 맞춰 줄바꿈하고, 비슷하면 살짝 줄여 보여 줍니다.'}>{isMobile?'자동 줄바꿈':'자동 폭'}</span>
         </div>
       {activeId && (
         <div className="terminal-session-status">

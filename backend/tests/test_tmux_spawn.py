@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from backend import commands, sessions, streamer, tmux
-from backend.terminal_geometry import SHARED_SETTLE_SECONDS, Viewports
+from backend.terminal_geometry import Viewports
 
 
 @pytest.fixture
@@ -112,22 +112,24 @@ def test_invalid_folder_reports_spawn_failure_without_publishing_a_session(isola
     asyncio.run(scenario())
 
 
-def test_real_tmux_windows_converge_on_the_shared_width(isolated_tmux, monkeypatch):
+def test_real_tmux_session_keeps_the_width_it_started_at(isolated_tmux, monkeypatch):
     views = Viewports()
     monkeypatch.setattr(sessions, 'viewports', views)
-    monkeypatch.setattr(streamer, 'viewports', views)
-    monkeypatch.setattr(streamer, 'broadcast', lambda msg: None)
+    monkeypatch.setattr(commands, 'viewports', views)
+    first_size = isolated_tmux/'first-size'
     async def scenario():
         store = sessions.SessionStore()
         store.broadcast = lambda msg: None
         before = await store.spawn('/tmp', 'sleep 60')
         assert await tmux.pane_size(before.session_name) == (80, 40)
         views.set_shared_width(168)
-        views.shared_at -= SHARED_SETTLE_SECONDS
-        after = await store.spawn('/tmp', 'sleep 60')
+        # What the command sees first: it never starts small and gets resized.
+        after = await store.spawn('/tmp', f'stty size > {shlex.quote(str(first_size))}; sleep 60')
+        assert (await wait_for_file(first_size)).split() == ['40', '168']
         assert await tmux.pane_size(after.session_name) == (168, 40)
-        assert await streamer._align_idle(before.id, before)
-        assert await tmux.pane_size(before.session_name) == (168, 40)
-        assert before.display_cols == 168 and before.geometry_verified
-        assert not await streamer._align_idle(after.id, after)
-    asyncio.run(scenario())
+        stream = SimpleNamespace(get_snapshot=AsyncMock(return_value=''), broadcast=lambda msg: None)
+        for s in (before, after):
+            await commands.apply_command(store, stream, tmux, {'type': 'viewport', 'id': s.id, 'device': 'desktop', 'cols': 120, 'claim': True}, ws_id=1)
+        assert await tmux.pane_size(before.session_name) == (80, 40)
+        assert await tmux.pane_size(after.session_name) == (168, 40)
+

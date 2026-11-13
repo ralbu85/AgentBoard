@@ -1,60 +1,59 @@
 # Terminal source grid and device viewports
 
 A tmux pane has one cursor-addressed character grid. Replaying raw ANSI cursor
-updates into a differently sized client corrupts its layout. Desktop keeps that
-grid; mobile instead wraps complete captured frames into a native DOM document
-and remaps their cursor.
-Mobile preserves content and color, allowing different line/table layouts.
+updates into a differently sized client corrupts its layout. A desktop pane
+about as wide as the session keeps that grid. Mobile and narrower desktop panes
+instead wrap complete captured frames to their own width and remap the cursor.
+They preserve content and color, allowing different line and table layouts.
 
-Every session shares one source width, so output is laid out the same in every
-window whether or not anyone is looking at it. Output printed by an agent keeps
-the width it was printed at, so a session left at its own width stays visibly
-different after it is opened. Source rows stay at 40.
+A session's width is set once, when it starts, and never changes while it runs.
+It is the width of the desktop window in use, or, before any desktop has
+reported one, the width of the newest session. Sessions attached from outside
+AgentBoard keep their own size.
 
-The shared width is calculated from the terminal area and font metrics of the
-desktop window in use, between 80 and 240 columns; the sidebar and font controls
-update it. New sessions start at it, and sessions no desktop is fitting move to
-it a few at a time after the layout has been stable for 3 seconds. Recovery still
-adopts existing dimensions; those sessions join once a desktop reports a width.
-A resize makes the application redraw, so state detection pauses for 4 seconds
-and the redraw counts as neither activity nor a state change. Sessions attached
-from outside AgentBoard are not moved. With no desktop connected, nothing moves.
+The width never changes because every resize damages the session's history
+beyond repair. Claude Code clears the screen and draws the end of the
+conversation again from its top, so the rows above keep a cut-off old copy.
+tmux re-wraps every row wider than the new width. Claude Code's erase then
+miscounts those rows, overwriting some and cutting others short. In the live
+sessions captured on 2026-11-12, every table that came out broken in history was
+in a session that had been resized. Earlier policies resized less often: a
+shared width that followed the window in use, split panes fitting their own
+width while shown, and a 10% margin. Each one still broke tables.
 
-Each resize costs the reader something. Claude Code clears the screen and draws
-the end of the conversation again from its top, so the rows above keep a cut-off
-old copy. tmux re-wraps every row wider than the new width, so the tables above
-break apart. A desktop pane that stays within 10% of the session's width
-therefore keeps it: the grid scales down or leaves a margin. The shared width
-follows the same rule. A new font size or browser zoom changes the cell size and
-gets its exact width instead. Desktop viewport requests wait 400 ms, so a dragged
-divider resizes once, where it stops.
+Each viewer fits the session's width instead:
 
-When a narrower width does break a box-drawn table in history, the desktop joins
-its rows back where tmux marked them soft-wrapped and draws the table again at
-the current width, using the phone's projection with columns kept side by side.
+- **Desktop pane within 10% of the session's width:** the grid is scaled.
+- **Wider desktop pane:** the grid keeps a margin.
+- **Narrower desktop pane, split pane or grid tile:** the output is re-wrapped to
+  the pane's own width, as on a phone (below), with tables laid out again and
+  their columns kept side by side while they have room. Each update writes the
+  rows again from the first one that changed. A change above the visible rows
+  rewrites the buffer, and waits while the reader is scrolled up.
+
+Desktop font size and browser zoom change only how many columns a pane holds.
+
+History damaged by resizes before this rule keeps its damage. On the desktop's
+grid, a box-drawn table in history that a narrower width broke is joined back
+where tmux marked its rows soft-wrapped, and drawn again at the current width.
 Prose, pipe tables (usually source text there) and the source screen keep their
 rows. The soft-wrap check accepts two things a reflow leaves behind: a wide glyph
 moved off the last column with no padding cell, and an empty continuation row
 that `-J` folds away. Either one used to drop the whole frame's wrap metadata.
 
-Two more repairs apply to the desktop's history and to phones. The row above the
-redraw keeps its wrap mark, so the first redrawn table row is joined to the old
-copy (on one row once a wider reflow joins them); it is split off where a row
-with the next row's indent and column widths starts. After widening, Claude Code
-writes its first redrawn table rows broken where the old width ended, the second
-piece indented and with no wrap mark. Such a pair is joined only when the result
-has the column widths of a neighbouring row. One cut-off row per resize and the
-duplicate copy remain; they are what the application wrote.
+Two more repairs apply to the desktop's history, narrow panes and phones. The
+row above the redraw keeps its wrap mark, so the first redrawn table row is
+joined to the old copy (on one row once a wider reflow joins them). It is split
+off where a row with the next row's indent and column widths starts. After
+widening, Claude Code writes its first redrawn table rows broken where the old
+width ended, with the second piece indented and no wrap mark. Such a pair is
+joined only when the result has the column widths of a neighbouring row.
 
-A split pane or grid tile is the one exception: a session visible there fits that
-pane for as long as it is shown, while the shared width still comes from the full
-terminal area. It rejoins 30 seconds after leaving, so flipping tabs does not
-reflow it. A desktop with recent input (pointer, key or window focus in the last
-5.5 seconds) claims both the sessions it shows and the shared width. A window left
-open elsewhere keeps renewing its lease but never claims; while another window
-owns a session it fits that source grid by scaling or spare width.
+A viewport request only registers the viewer, so the session's frames are
+routed to it; desktop window input marks the window that sets the width of new
+sessions. A window left open elsewhere renews its lease but never claims.
 
-Viewport requests are debounced and renewed every five seconds. Ownership is
+Viewport requests are debounced and renewed every five seconds. A viewer is
 released when a terminal unmounts, its browser tab becomes hidden, or its socket
 disconnects. A 15-second lease also releases abandoned clients.
 
@@ -78,8 +77,9 @@ font changes reflow this source again, never already-wrapped output. Live screen
 updates replace the original source rows before reflow; if wrapping changes the
 screen height, the client rebuilds with the original history so stale screen
 rows do not become history. Trailing unused source padding is omitted on mobile,
-but content and the cursor row are kept. Desktop retains the source grid layout,
-except for history tables a narrower width broke (above).
+but content and the cursor row are kept. A desktop pane at least 90% of the
+session's width shows the source grid, except for history tables a narrower
+width broke (above).
 Table projection uses the complete cached history plus the latest source screen,
 so a table spanning that boundary keeps consistent column widths. Projection
 never replaces the cached source. Phone text uses a single native scroll surface. Enter in the mobile input card
@@ -191,9 +191,11 @@ links spanning visual wraps keep their complete destination.
 
 ## Verification
 
-Command tests check ownership, claims, the shared width and its relay to agents,
-bounds, lease expiry, actual-size verification, remote client identity, legacy
-compatibility and recovery without resizing.
+Command tests check that no viewer resizes a running session (also on real
+tmux), the start width and its relay to agents, bounds, lease expiry, actual-size
+verification, remote client identity, legacy compatibility and recovery without
+resizing. Desktop tests check scaling within 10%, re-wrapping in a narrower pane
+with tables whole, and that row-by-row updates end where a full redraw does.
 Capture tests check a consistent screen/history/cursor. Renderer tests cover
 stale frame rejection, desktop height, mobile wrapping of Hangul/emoji/combining
 characters, natural word boundaries, verified soft-wrap metadata, cursor

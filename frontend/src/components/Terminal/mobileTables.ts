@@ -127,10 +127,13 @@ function allocate(desired:number[],minimums:number[],budget:number):number[]{
 
 // Projection is indexed by ORIGINAL source row, so history/screen boundaries
 // remain meaningful even when one table row takes several phone lines.
-// `desktop` touches only box-drawn tables wider than `cols`: the source grid
-// draws the rest exactly, and a pipe table there is usually source text (a file,
-// code in a command). Columns stay side by side while they have room.
-export function mobileTables(lines:string[],cols:number,cursor?:{row:number;visible:boolean},desktop=false):Map<number,string[]>{
+// `grid` (the desktop's source grid) touches only box-drawn tables wider than
+// `cols`: the grid draws the rest exactly, and a pipe table there is usually
+// source text (a file, code in a command). `pane` (a desktop pane narrower than
+// the session) lays out tables as a phone does but keeps columns side by side
+// while they have room; a phone stacks more than five columns as records.
+export type TableFit='phone'|'pane'|'grid'
+export function mobileTables(lines:string[],cols:number,cursor?:{row:number;visible:boolean},fit:TableFit='phone'):Map<number,string[]>{
   const projected=new Map<number,string[]>(),parsed=lines.map(parse)
   if(!parsed.some(Boolean))return projected
   const styles:string[]=[],endStyles:string[]=[],state=new AnsiStyle()
@@ -148,13 +151,13 @@ export function mobileTables(lines:string[],cols:number,cursor?:{row:number;visi
     const editing=cursor?.visible&&cursor.row>=start&&cursor.row<end
     const sourceWidth=Math.max(...block.map(p=>textWidth(p.prefix)+p.widths.reduce((a,b)=>a+b,0)+count+1))
     const aligned=block.every(p=>p.widths.every((width,i)=>width===first.widths[i]))
-    if(!data.length||!verified||editing||(desktop&&first.family==='|')||(sourceWidth<=cols&&(aligned||desktop))){start=end;continue}
+    if(!data.length||!verified||editing||(fit==='grid'&&first.family==='|')||(sourceWidth<=cols&&(aligned||fit==='grid'))){start=end;continue}
     const desired=Array.from({length:count},(_,i)=>Math.max(2,...data.map(p=>textWidth(plainText(p.cells[i]).trim()))))
     const minimums=Array.from({length:count},(_,i)=>Math.min(desired[i],Math.max(2,...data.flatMap(p=>
       plainText(p.cells[i]).trim().split(/\s+/u).map(word=>Math.min(12,textWidth(word)))))))
     const indent=first.prefix.length<=4?first.prefix:''
     const budget=cols-indent.length-count*3-1
-    const stacked=(count>5&&!desktop)||budget<minimums.reduce((a,b)=>a+b,0)
+    const stacked=(count>5&&fit==='phone')||budget<minimums.reduce((a,b)=>a+b,0)
     const widths=stacked?[]:allocate(desired,minimums,budget)
     const firstData=block.findIndex(p=>p.kind==='cells')
     const header=block[firstData+1]?.kind==='border'?block[firstData]:undefined

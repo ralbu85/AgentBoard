@@ -46,8 +46,8 @@ function _sendPage(id: string, up: boolean) {
   send({ type: 'key', id, key: up ? 'PageUp' : 'PageDown' })
 }
 
-// Initial grid and fallback for older servers. The viewing desktop can change
-// source columns. Phones wrap captures locally, without changing source width.
+// Initial grid and fallback for older servers. A session keeps the width it
+// started at; phones and narrower desktop panes wrap its captures locally.
 const CANONICAL_COLS = 80
 const CANONICAL_ROWS = 40
 
@@ -77,8 +77,13 @@ interface TermInstance {
   nativeMeasure?: boolean
   followOnReveal?: boolean
   scrollEpoch?: number
-  fitCell?: string
-  fitCols?: number
+  // A desktop pane much narrower than the session: the width its output is
+  // re-wrapped to, the cached history part, what the buffer shows now, and a
+  // full rewrite held while the reader is scrolled up.
+  paneCols?: number
+  paneHistory?: ReturnType<typeof mobileHistoryTail>
+  painted?: {lines:string[];top:number;cursor:string}
+  paneStale?: boolean
 }
 
 // Only explicit navigation/reading changes this generation. A queued xterm
@@ -245,6 +250,7 @@ export function open(id: string, container: HTMLElement) {
       if(['PageUp','PageDown','Home','End'].includes(event.key))readingIntent(t)
     })
     t.term.resize(CANONICAL_COLS, CANONICAL_ROWS)
+    t.painted=undefined
     if (touchTerminal) {
       t.nativeSelection=new NativeTerminalSelection(t.el,()=>resumeNative(t))
       _setupMobileScroll(id, t)
@@ -294,9 +300,9 @@ function receiveGrid(id:string,cols=CANONICAL_COLS,rows=CANONICAL_ROWS,fullRows=
   const t=terminals.get(id)
   if(changed){
     _deferredSnapshots.delete(id);_pendingSnapshots.delete(id);_pendingScreens.delete(id)
-    if(t){t.snapshot=undefined;t.screen=undefined;t.mobileHistory=undefined;t.sourceTop=0;t.needsSnapshot=true}
+    if(t){t.snapshot=undefined;t.screen=undefined;t.mobileHistory=undefined;t.paneHistory=undefined;t.sourceTop=0;t.needsSnapshot=true}
   }
-  if(t&&!isMobile&&(t.term.cols!==cols||!old||old.rows!==rows||old.fullRows!==fullRows))t.term.resize(cols,rows)
+  if(t&&!isMobile&&t.paneCols===undefined&&(t.term.cols!==cols||!old||old.rows!==rows||old.fullRows!==fullRows))t.term.resize(cols,rows)
   if(t?.opened)refit(id)
   return true
 }
@@ -400,20 +406,39 @@ export function refit(id: string) {
     t.el.dataset.scale='1'
     return
   }
+  if(grid.dynamic){
+    requestViewport(id,desktopColumns(container.clientWidth,cellW))
+    reportSharedWidth(container,cellW)
+  }
+  // A session keeps the width it started at: every resize makes Claude Code
+  // draw its output again and tmux re-wrap the tables above it, which no
+  // display can undo. A pane within 10% scales the grid or leaves a margin; a
+  // narrower one shows the output re-wrapped to it, tables laid out again.
+  const fit=Math.floor(container.clientWidth/cellW)
+  if(fit<grid.cols*0.9){
+    const cols=Math.max(20,fit),rows=Math.max(1,Math.floor(container.clientHeight/cell.height))
+    if(t.paneCols!==cols||t.term.cols!==cols||t.term.rows!==rows){
+      const follow=!!t.followOnReveal||!isScrolledUp(id)
+      t.paneCols=cols;t.paneHistory=undefined;t.painted=undefined;t.sourceTop=0
+      t.term.resize(cols,rows)
+      _paintPane(t,follow)
+    }
+    const screen=t.el.querySelector<HTMLElement>('.xterm')
+    if(screen){screen.style.zoom='1';screen.style.width=`${cols*cellW}px`}
+    t.el.dataset.cols=String(cols)
+    t.el.dataset.rows=String(rows)
+    t.el.dataset.sourceRows=String(grid.rows)
+    t.el.dataset.scale='1'
+    return
+  }
+  const leftPane=t.paneCols!==undefined
+  if(leftPane){t.paneCols=undefined;t.paneHistory=undefined;t.painted=undefined;t.paneStale=false}
   const scale=viewportScale(container.clientWidth,grid.cols*cellW,true)
   const scaleChanged=t.el.dataset.scale!==undefined&&Number(t.el.dataset.scale)!==scale
   const followOutput=!!t.followOnReveal||!isScrolledUp(id),scrollPosition=t.term.buffer.active.viewportY
   const preserveZoomScroll=scaleChanged&&!t.needsSnapshot
-  if(grid.dynamic){
-    const fit=desktopColumns(container.clientWidth,cellW),cell=cellKey(cellW)
-    if(t.fitCell!==undefined&&t.fitCell!==cell)t.fitCols=fit
-    t.fitCell=cell
-    if(t.fitCols===grid.cols)t.fitCols=undefined
-    requestViewport(id,settledColumns(fit,t.fitCols??grid.cols))
-    reportSharedWidth(container,cellW)
-  }
   const rows=viewportRows(container.clientHeight,cell.height,scale,grid.rows,!isMobile&&!!grid.fullRows)
-  if(t.term.cols!==grid.cols||t.term.rows!==rows){
+  if(leftPane||t.term.cols!==grid.cols||t.term.rows!==rows){
     const scrolled=!t.followOnReveal&&isScrolledUp(id),position=t.term.buffer.active.viewportY
     t.term.resize(grid.cols,rows)
     // Rebuild from applied frames so extra rows contain history, not duplicates.
@@ -438,7 +463,39 @@ export function refit(id: string) {
     if(followOutput)pinBottom(t)
     else {t.term.scrollToLine(scrollPosition);t.el.scrollTop=outerScroll}
   })
-  // Only a desktop viewer negotiates the process's source columns.
+}
+
+// The session's output re-wrapped to a narrower desktop pane, as a phone shows
+// it (tables keep their columns side by side while they have room). Rows are
+// written again from the first one that changed; a change above the visible
+// rows rewrites the buffer, which waits while the reader is scrolled up.
+function _paintPane(t:TermInstance,follow:boolean){
+  const cols=t.paneCols
+  if(cols===undefined||t.snapshot===undefined)return
+  const sourceRows=grids.get(t.id)?.rows||CANONICAL_ROWS
+  const history=t.paneHistory??=mobileHistoryTail(t.snapshot,sourceRows,reflowFrame(t.snapshot.data,cols,sourceRows,t.snapshot.wrappedRows,'pane'))
+  const tail=t.screen===undefined?history.source:replaceFrameScreen(history.source,t.screen,sourceRows)
+  const frame=reflowFrame(tail.data,cols,sourceRows,tail.wrappedRows,'pane')
+  const lines=[...history.prefix,...frame.lines],rows=t.term.rows,old=t.painted
+  let k=0
+  if(old){const n=Math.min(old.lines.length,lines.length);while(k<n&&old.lines[k]===lines[k])k++}
+  let data='',top:number
+  if(old&&k>=old.top){
+    top=Math.max(old.top,lines.length-rows)
+    // Line k-1 stays where it is; a new line below the last row scrolls.
+    if(k<old.lines.length||k<lines.length)data=(k===old.top?'\x1b[0m\x1b[H':`\x1b[0m\x1b[${k-old.top};1H\r\n`)+'\x1b[J'+lines.slice(k).join('\r\n')
+  }else{
+    if(old&&!follow&&isScrolledUp(t.id)){t.paneStale=true;return}
+    top=Math.max(0,lines.length-rows)
+    data='\x1b[0m\x1b[3J\x1b[2J\x1b[H'+lines.join('\r\n')
+  }
+  const c=frame.cursor,row=c?history.prefix.length+c.row-top:-1
+  const cursor=c&&row>=0&&row<rows?`\x1b[${row+1};${Math.min(cols,c.col+1)}H\x1b[?25${c.visible?'h':'l'}`:'\x1b[?25l'
+  t.paneStale=false
+  if(!data&&old?.cursor===cursor)return
+  t.painted={lines,top,cursor}
+  const epoch=t.scrollEpoch,rewrite=!old||k<old.top
+  t.term.write(data+cursor,()=>{if(rewrite&&follow&&t.scrollEpoch===epoch)pinBottom(t)})
 }
 
 // Desktop: on a full-screen session, a mouse wheel scrolls the APP's history
@@ -508,6 +565,7 @@ export function scrollToBottom(id: string) {
     _applySnapshot(t, deferred)
     return
   }
+  if(t.paneStale){_paintPane(t,true);return}
   pinBottom(t)
 }
 
@@ -531,6 +589,7 @@ function _applySnapshot(t: TermInstance, frame: SourceFrame,follow=true) {
   t.snapshot=frame
   t.screen=undefined
   if(isMobile){_renderMobileSnapshot(t,frame,follow);return}
+  if(t.paneCols!==undefined){t.paneHistory=undefined;_paintPane(t,follow);return}
   const grid=grids.get(t.id)
   const data=fitHistoryTables(frame,t.term.cols,grid?.rows||CANONICAL_ROWS)
   t.sourceTop=grid?.fullRows?Math.max(0,Math.min(t.term.rows-grid.rows,data.split('\n').length-grid.rows)):0
@@ -593,9 +652,9 @@ export function flushDeferred(id?: string) {
   if (!id) return
   const t = terminals.get(id)
   const deferred = _deferredSnapshots.get(id)
-  if (!t?.opened || t.nativeSelection?.locked || deferred === undefined || isScrolledUp(id)) return
-  _deferredSnapshots.delete(id)
-  _applySnapshot(t, deferred)
+  if (!t?.opened || t.nativeSelection?.locked || isScrolledUp(id)) return
+  if (deferred !== undefined) { _deferredSnapshots.delete(id); _applySnapshot(t, deferred) }
+  else if (t.paneStale) _paintPane(t, true)
 }
 
 // Screen frames overwrite the source region below the extra history rows.
@@ -652,6 +711,7 @@ function _writeScreen(t:TermInstance,data:SourceFrame){
     }
     return
   }
+  if(t.paneCols!==undefined){_paintPane(t,false);return}
   // Keep the extra history rows intact; only overwrite the source screen.
   t.term.write(`\x1b[0m\x1b[${(t.sourceTop||0)+1};1H\x1b[J`+data.data)
 }

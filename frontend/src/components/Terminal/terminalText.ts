@@ -6,7 +6,11 @@ new Unicode11Addon().activate({unicode:{register(provider:IUnicodeVersionProvide
 export const cellWidth=(text:string)=>unicode.wcwidth(text.codePointAt(0)!)
 export const ansiTokens=/\x1b\[[0-?]*[ -/]*[@-~]|\x1b[()][0-2A-Z]|[^\x1b]/gu
 export const plainText=(text:string)=>text.replace(/\x1b\[[0-?]*[ -/]*[@-~]|\x1b[()][0-2A-Z]/g,'')
-export const textWidth=(text:string)=>Array.from(plainText(text)).reduce((n,char)=>n+cellWidth(char),0)
+export const textWidth=(text:string)=>{
+  let width=0
+  for(const char of text.includes('\x1b')?plainText(text):text)width+=cellWidth(char)
+  return width
+}
 const Segmenter=(Intl as unknown as {Segmenter?:new(locales?:string,options?:{granularity:string})=>{segment(text:string):Iterable<{segment:string}>}}).Segmenter
 const graphemes=Segmenter?new Segmenter(undefined,{granularity:'grapheme'}):undefined
 export function textGraphemes(text:string):string[]{
@@ -17,16 +21,19 @@ function displayTokens(text:string):string[]{
     part.startsWith('\x1b')?[part]:textGraphemes(part))
 }
 
-// Captured cells can inherit SGR attributes from preceding rows/cells. Keep a
-// bounded style state so a wrapped cell can resume its own colors after borders.
-export class AnsiStyle {
-  private values=new Map<string,string>()
-  apply(token:string){
-    if(!/^\x1b\[[0-9;:]*m$/.test(token))return
+// What one SGR sequence does to a style. Output repeats a handful of sequences
+// thousands of times, so each is read once.
+type StyleOp=['set',string,string]|['delete',string]|['clear']
+const styleOps=new Map<string,StyleOp[]>()
+function readStyle(token:string):StyleOp[]{
+  let ops=styleOps.get(token)
+  if(ops)return ops
+  ops=[]
+  if(/^\x1b\[[0-9;:]*m$/.test(token)){
     const args=token.slice(2,-1).split(';')
     for(let i=0;i<args.length;i++){
       const code=Number(args[i].split(':')[0])
-      if(code===0){this.values.clear();continue}
+      if(code===0){ops.push(['clear']);continue}
       let key=String(code),value=args[i]
       if(code===38||code===48||code===58){
         key=code===38?'fg':code===48?'bg':'ul'
@@ -37,16 +44,46 @@ export class AnsiStyle {
       }else if((code>=30&&code<=39)||(code>=90&&code<=97))key='fg'
       else if((code>=40&&code<=49)||(code>=100&&code<=107))key='bg'
       else if(code===59)key='ul'
-      else if(code===22){this.values.delete('1');this.values.delete('2');continue}
-      else if([23,24,25,27,28,29].includes(code)){this.values.delete(String(code-20));continue}
-      this.values.set(key,value)
+      else if(code===22){ops.push(['delete','1'],['delete','2']);continue}
+      else if([23,24,25,27,28,29].includes(code)){ops.push(['delete',String(code-20)]);continue}
+      ops.push(['set',key,value])
+    }
+  }
+  if(styleOps.size<4096)styleOps.set(token,ops)
+  return ops
+}
+
+// Captured cells can inherit SGR attributes from preceding rows/cells. Keep a
+// bounded style state so a wrapped cell can resume its own colors after borders.
+export class AnsiStyle {
+  private values=new Map<string,string>()
+  apply(token:string){
+    for(const op of readStyle(token)){
+      if(op[0]==='clear')this.values.clear()
+      else if(op[0]==='delete')this.values.delete(op[1])
+      else this.values.set(op[1],op[2])
     }
   }
   feed(text:string){for(const token of text.match(/\x1b\[[0-9;:]*m/g)||[])this.apply(token)}
   get prefix(){return '\x1b[0m'+(this.values.size?`\x1b[${[...this.values.values()].join(';')}m`:'')}
 }
 
+// Each snapshot repeats nearly every row of the one before, so a row is wrapped
+// once per width. Callers get their own copies (some append to the last line).
+const wrappedRows=new Map<string,{lines:string[];textStarts:number[]}>()
 export function wrapText(text:string,width:number,cursor?:number){
+  if(cursor!==undefined)return wrapRows(text,width,cursor)
+  const key=width+'\0'+text,hit=wrappedRows.get(key)
+  if(hit)return {lines:[...hit.lines],textStarts:[...hit.textStarts],cursorRow:0,cursorCol:0}
+  const result=wrapRows(text,width)
+  if(wrappedRows.size>=5000)wrappedRows.clear()
+  wrappedRows.set(key,{lines:[...result.lines],textStarts:[...result.textStarts]})
+  return result
+}
+
+function wrapRows(text:string,width:number,cursor?:number){
+  // Most rows already fit: the same result without splitting them into characters.
+  if(text&&(cursor===undefined||cursor<width)&&textWidth(text)<=width)return {lines:['\x1b[0m'+text],textStarts:[0],cursorRow:0,cursorCol:cursor??0}
   const parts=displayTokens(text),style=new AnsiStyle()
   const rows:string[]=[],starts:number[]=[],textStarts:number[]=[]
   let start=0,offset=0,textOffset=0,cursorRow=0,cursorCol=0
