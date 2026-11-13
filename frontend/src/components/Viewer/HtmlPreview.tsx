@@ -109,6 +109,28 @@ export function HtmlPreview({content, path, local = false, doc, slot, onOpenFile
   // Turning editing off commits an open block inside the page.
   useEffect(() => { reply({t: 'mode', edit: editing}) }, [editing])
 
+  // A clicked tab keeps the focus, and the tab bar takes ← → Home End for
+  // itself: a deck opened from its tab switched tabs instead of slides. The page
+  // takes the keys when its tab was clicked (clicked again, or just opened), and
+  // keeps them through its reloads. A tab reached with the keyboard (it shows
+  // its focus ring) keeps them, so the tab bar can still be walked.
+  const takeKeys = () => {
+    const frame = iframe.current, focused = document.activeElement
+    const pane = frame?.closest('.leaf-pane')
+    if (!frame || !pane || !(focused instanceof HTMLElement)) return
+    if (focused === frame || pane.contains(focused) && focused.matches('[role=tab][aria-selected=true]:not(:focus-visible)')) {
+      frame.focus({preventScroll: true})
+      frame.contentWindow?.focus()
+    }
+  }
+  useEffect(() => {
+    const pane = iframe.current?.closest('.leaf-pane')
+    if (!pane) return
+    const focused = (e: Event) => { if (e.target instanceof Element && e.target.getAttribute('role') === 'tab') takeKeys() }
+    pane.addEventListener('focusin', focused)
+    return () => pane.removeEventListener('focusin', focused)
+  }, [lib])
+
   const handlers = useRef<(m: Record<string, unknown>) => void>(() => {})
   handlers.current = m => {
     if (!lib) return
@@ -201,7 +223,7 @@ export function HtmlPreview({content, path, local = false, doc, slot, onOpenFile
       <span className="doc-note" title="같은 프로젝트 폴더의 파일과 주요 CDN(jsDelivr, unpkg, cdnjs, Google Fonts, Plotly)만 불러옵니다. 다른 사이트의 그림·스크립트와 서버 연결은 막힙니다.">다른 사이트 리소스 제외</span>
     </>, slot)}
     {lib
-      ? <iframe ref={iframe} className="html-preview-frame" title="HTML 미리보기" sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={srcDoc}/>
+      ? <iframe ref={iframe} className="html-preview-frame" title="HTML 미리보기" sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={srcDoc} onLoad={takeKeys}/>
       : <div className="viewer-empty">미리보기 준비 중…</div>}
   </>
 }
