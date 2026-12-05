@@ -9,7 +9,7 @@ const device=vi.hoisted(()=>({mobile:true}))
 // Reproduce the reported desktop: the renderer uses the coarse-pointer/mobile
 // path, but desktop chat input must still expose its keyboard shortcut.
 vi.mock('./TerminalManager',()=>({isMobileViewport:true,pageView:vi.fn()}))
-vi.mock('../../api',()=>({api:{input:vi.fn(async()=>({ok:true})),paste:vi.fn(async()=>({ok:true})),key:vi.fn()}}))
+vi.mock('../../api',()=>({api:{input:vi.fn(async()=>({ok:true})),paste:vi.fn(async()=>({ok:true})),key:vi.fn(),transcribeAvailable:vi.fn(async()=>false)}}))
 let host:HTMLDivElement,root:Root
 const key=JSON.stringify(['local','input-test','/test'])
 beforeEach(()=>{
@@ -22,7 +22,7 @@ beforeEach(()=>{
   host=document.createElement('div');document.body.append(host);root=createRoot(host)
   act(()=>root.render(createElement(InputCard,{sessionId:'input-test'})))
 })
-afterEach(()=>{act(()=>root.unmount());host.remove();useDrafts.setState({drafts:{}});vi.restoreAllMocks()})
+afterEach(()=>{act(()=>root.unmount());host.remove();useDrafts.setState({drafts:{}});localStorage.removeItem('agentboard.input.keys');vi.restoreAllMocks()})
 const enter=async(options:KeyboardEventInit={})=>{
   const textarea=host.querySelector('textarea')!;textarea.focus()
   const event=new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true,...options})
@@ -38,6 +38,26 @@ it('mobile Enter leaves native newline insertion enabled and never submits',asyn
   expect(host.querySelector('textarea')!.getAttribute('enterkeyhint')).toBe('enter')
   expect([...host.querySelectorAll('.quick-key')].some(b=>b.textContent==='⏎')).toBe(false)
   expect(host.querySelector('.send-btn')!.hasAttribute('aria-keyshortcuts')).toBe(false)
+})
+
+it('shows the key row on a phone, and folds it on a desktop until asked for',async()=>{
+  expect(host.querySelectorAll('.quick-key').length).toBeGreaterThan(0)
+  expect(host.querySelector('.keys-toggle')).toBeNull()
+  device.mobile=false
+  act(()=>root.render(createElement(InputCard,{sessionId:'input-test'})))
+  expect(host.querySelector('.quick-keys')).toBeNull()
+  const toggle=host.querySelector<HTMLButtonElement>('.keys-toggle')!
+  expect(toggle.getAttribute('aria-pressed')).toBe('false')
+  act(()=>toggle.click())
+  expect([...host.querySelectorAll('.quick-key')].map(b=>b.textContent)).toContain('Esc')
+  expect(toggle.getAttribute('aria-pressed')).toBe('true')
+  // The choice outlives the card: a session opened later starts the same way.
+  act(()=>root.unmount());root=createRoot(host)
+  act(()=>root.render(createElement(InputCard,{sessionId:'input-test'})))
+  expect(host.querySelector('.quick-keys')).not.toBeNull()
+  act(()=>host.querySelector<HTMLButtonElement>('.keys-toggle')!.click())
+  expect(host.querySelector('.quick-keys')).toBeNull()
+  expect(localStorage.getItem('agentboard.input.keys')).toBe('0')
 })
 
 it('mobile Send transmits a multiline draft exactly once and clears it only on success',async()=>{

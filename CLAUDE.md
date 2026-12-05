@@ -65,7 +65,7 @@ The hub is a pure relay for remote hosts: it never runs streamer/tmux for a remo
 - `components/Terminal/`
   - `TerminalManager.ts` — xterm.js lifecycle, mobile scroll, snapshot/screen application
   - `TerminalPane.tsx` — terminal container + scroll-to-bottom button
-  - `InputCard.tsx` — input textarea + quick keys, and 🎤 on desktop (`voiceInput.ts`: records, sends to `/api/transcribe`, puts the words at the caret)
+  - `InputCard.tsx` — input textarea + quick keys (a desktop folds them behind ⌨, remembered in `agentboard.input.keys`; phones always show them), and 🎤 on desktop (`voiceInput.ts`: records, sends to `/api/transcribe`, puts the words at the caret)
 - `components/Sidebar/` — session list with filter, mobile overlay
 - `components/Viewer/` — split layout, code editor, file content, PDF, Jupyter notebook (runs cells; markdown cells edit where they are rendered), resizer
   - `DocSurface.tsx` — every text file tab (code, LaTeX, HTML, Markdown/Quarto): one toolbar (보기 / 편집 / 나란히 / 소스, ↶, save state), one disk banner; a format only supplies its rendered view through `DocEdit`. Notebooks reuse its toolbar pieces and modes
@@ -235,6 +235,14 @@ cd frontend && npm run dev
 - **Phones have no 🎤 button.** Their keyboards already dictate into the input card.
 
 ### Mobile / UI
+- **Style with the role tokens at the top of `index.css`; don't add a value.** Rules written over time used 27 font sizes and 136 colours. Purple and blue both meant "selected", and "working" was green in one place and purple in another. Next to Paseo the app read as small and busy (2026-12-02). The roles:
+  - **Type:** six sizes, `--fs-xs` 12px to `--fs-xl` 22px, with `--fs-content` 15px for reading. A phone's text fields stay at 16px.
+  - **Surfaces, text and lines:** `--bg-*`, `--text-*`, `--border*`.
+  - **Selection:** `--selection*` for whatever is open or chosen.
+  - **States:** `--st-*` for every session state.
+  - **Accent:** `--accent` only for a surface's one primary action, links and keyboard focus.
+  - **Buttons and borders:** buttons are filled, with no outline. Borders go on inputs, cards, menus and pane edges.
+  - **Literal colours:** only in document content (code colours, callouts, diffs, PDF memos).
 - **Don't auto-reload from the client.** Slow mobile + reload script = infinite loop. Cache-bust on the server side instead.
 - **An open page keeps running the old build after a deploy.** Nothing inside it (a view's 새로고침) can show the new app. `appUpdate` compares the entry chunk the served `index.html` names with its own on WS reconnect (a deploy restarts the server) and on focus, then shows a notice with a 새로고침 button; the preview's 새로고침 reloads the app instead when it is outdated. Still user-initiated, never automatic.
 - **Don't asymmetrically resize fonts on keyboard show/hide.** Viewport jitters; users lose their place.

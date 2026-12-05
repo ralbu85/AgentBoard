@@ -25,6 +25,9 @@ const QUICK_KEYS = [
 ]
 
 const isMobile = isMobileInputDevice
+// A desktop types into the terminal itself, so its key row stays folded until asked for.
+const KEYS_PREF = 'agentboard.input.keys'
+const readKeysPref = () => { try { return localStorage.getItem(KEYS_PREF) === '1' } catch { return false } }
 
 export function InputCard({ sessionId }: Props) {
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -36,7 +39,12 @@ export function InputCard({ sessionId }: Props) {
   const [showFiles, setShowFiles] = useState(false)
   const [dragOver, setDragOver] = useState(false)
   const [uploading, setUploading] = useState(0)
-  const host = useStore(s => s.sessions[sessionId]?.host || 'local')
+  const [keysOpen, setKeysOpen] = useState(readKeysPref)
+  const toggleKeys = () => {
+    setKeysOpen(!keysOpen)
+    try { localStorage.setItem(KEYS_PREF, keysOpen ? '0' : '1') } catch { /* private mode */ }
+  }
+  const host =useStore(s => s.sessions[sessionId]?.host || 'local')
   const cwd = useStore((s) => s.sessions[sessionId]?.cwd || '~')
 
   // Close file panel on session switch
@@ -210,16 +218,18 @@ export function InputCard({ sessionId }: Props) {
           </button>
           {recording && <button className="btn voice-cancel" onPointerDown={e => e.preventDefault()} onClick={() => stopVoice(true)} title="녹음 취소" aria-label="녹음 취소">✕</button>}
         </>}
+        {!isMobile() && <button className="btn keys-toggle" aria-pressed={keysOpen} onClick={toggleKeys}
+          title={keysOpen ? '키 버튼 줄 숨기기' : '키 버튼 줄 보이기 (Esc, 화살표, Tab, 실행 중단)'} aria-label="키 버튼 줄">⌨</button>}
         <button className="btn send-btn" disabled={sending} onClick={doSend} title={isMobile()?'작성한 내용 전송':'작성한 내용 전송 (Ctrl+Enter)'} aria-keyshortcuts={isMobile()?undefined:'Control+Enter'}>Send</button>
       </div>
-      <div className="quick-keys">
+      {(isMobile() || keysOpen) && <div className="quick-keys">
         <button className="btn quick-key" title="입력창에 하이픈 두 개 삽입" onPointerDown={e => e.preventDefault()} onClick={insertDoubleHyphen}>--</button>
         {QUICK_KEYS.filter(k=>!isMobile()||k.key!=='Enter').map((k) => (
           <button key={k.key} className="btn quick-key" title={k.key==='C-c'?'복사가 아니라 실행 중단 신호를 보냅니다':undefined} onClick={() => onQuickKey(k.key)}>
             {k.label}
           </button>
         ))}
-      </div>
+      </div>}
     </div>
   )
 }
