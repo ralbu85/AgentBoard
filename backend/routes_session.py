@@ -1,3 +1,4 @@
+import re
 import time
 
 from fastapi import APIRouter, Depends, Response, Request, HTTPException
@@ -7,6 +8,7 @@ from .sessions import store
 from .models import (
     LoginRequest, SpawnRequest, InputRequest, KeyRequest, AttachRequest,
     SessionIdRequest, PushSubscribeRequest, PushUnsubscribeRequest, ProfilesRequest,
+    SESSION_NAME_PATTERN,
 )
 from .agents import registry
 from .namespace import LOCAL, split_id
@@ -108,18 +110,22 @@ async def reconnect(req: SessionIdRequest, _=Depends(verify)):
 
 @router.post("/attach")
 async def attach(req: AttachRequest, _=Depends(verify)):
-    alive = await tmux.is_alive(req.sessionName)
+    return await _attach(req.sessionName, req.cwd)
+
+
+async def _attach(name: str, cwd: str):
+    alive = await tmux.is_alive(name)
     if not alive:
         return {"ok": False, "error": "Session not found"}
     # Recheck after the await: simultaneous attach requests share one record.
-    existing = next((s for s in store.all() if s.session_name == req.sessionName), None)
+    existing = next((s for s in store.all() if s.session_name == name), None)
     if existing:
         return {"ok": True, "id": existing.id}
-    info = await tmux.display_info(req.sessionName)
-    existing = next((s for s in store.all() if s.session_name == req.sessionName), None)
+    info = await tmux.display_info(name)
+    existing = next((s for s in store.all() if s.session_name == name), None)
     if existing:
         return {"ok": True, "id": existing.id}
-    s = store.add(req.sessionName, info.get("cwd") or req.cwd, info.get("process") or config.DEFAULT_COMMAND)
+    s = store.add(name, info.get("cwd") or cwd, info.get("process") or config.DEFAULT_COMMAND)
     await streamer.start_stream(s.id, s.session_name)
     store.broadcast({
         "type": "spawned",
@@ -129,12 +135,33 @@ async def attach(req: AttachRequest, _=Depends(verify)):
     return {"id": s.id}
 
 
-@router.get("/scan")
-async def scan(_=Depends(verify)):
-    all_sessions = await tmux.list_sessions()
-    managed = {s.session_name for s in store.all()}
-    unmanaged = [s for s in all_sessions if s["sessionName"] not in managed]
-    return unmanaged
+@router.post("/attach-all")
+async def attach_all(_=Depends(verify)):
+    """Every tmux session on this computer the app doesn't show: one started
+    outside the app, or one whose record says it ended while it still runs."""
+    live = await tmux.list_sessions()
+    known = {s.session_name for s in store.all()}
+    attached, skipped = [], 0
+    for item in live:
+        name = item["sessionName"]
+        if name in known:
+            continue
+        # Session ids and names reach tmux commands; others stay out of the app.
+        if not re.fullmatch(SESSION_NAME_PATTERN, name):
+            skipped += 1
+            continue
+        result = await _attach(name, item["cwd"])
+        if result.get("id"):
+            attached.append(result["id"])
+    names = {item["sessionName"] for item in live}
+    running = {s.session_name for s in store.all() if s.status == "running"}
+    for s in store.all():
+        if s.status != "running" and s.session_name in names and s.session_name not in running:
+            if await store.reconnect(s.id):
+                await streamer.start_stream(s.id, s.session_name)
+                running.add(s.session_name)
+                attached.append(s.id)
+    return {"attached": attached, "skipped": skipped, "live": len(names)}
 
 
 @router.post("/input")

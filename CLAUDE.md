@@ -261,6 +261,7 @@ cd frontend && npm run dev
   - **Accent:** `--accent` only for a surface's one primary action, links and keyboard focus.
   - **Buttons and borders:** buttons are filled, with no outline. Borders go on inputs, cards, menus and pane edges.
   - **Literal colours:** only in document content (code colours, callouts, diffs, PDF memos).
+- **The session manager attaches; it doesn't list what to attach.** It had a separate 미연결 filter whose rows were connected one at a time, and it was always empty (0 of 39 live sessions on 2026-12-05), so its purpose was unclear ("실체가 모호하다"). Opening it, or 새로고침, now calls `/api/attach-all`, which attaches every tmux session on this computer the app doesn't show (one started outside the app, or a record marked ended whose session still runs) and says how many it attached. A live session can't be removed from the app, so nothing is attached against someone's choice; 숨김 is the way to keep one out of sight.
 - **Don't auto-reload from the client.** Slow mobile + reload script = infinite loop. Cache-bust on the server side instead.
 - **An open page keeps running the old build after a deploy.** Nothing inside it (a view's 새로고침) can show the new app. `appUpdate` compares the entry chunk the served `index.html` names with its own on WS reconnect (a deploy restarts the server) and on focus, then shows a notice with a 새로고침 button; the preview's 새로고침 reloads the app instead when it is outdated. Still user-initiated, never automatic.
 - **Don't asymmetrically resize fonts on keyboard show/hide.** Viewport jitters; users lose their place.
@@ -369,6 +370,7 @@ cd frontend && npm run dev
 - `POST /api/spawn` — `{cwd, cmd, host}` (host defaults to `local`)
 - `POST /api/kill` — `{id}` (id may be `host:localId` for a remote session)
 - `POST /api/remove` — `{id}`
+- `POST /api/attach-all` — attach every local tmux session the app doesn't show → `{attached, skipped, live}`
 - `POST /api/input` — `{id, text}`
 - `POST /api/key` — `{id, key}`
 - `GET  /api/browse?path=` — directory listing

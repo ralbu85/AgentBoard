@@ -1,7 +1,7 @@
 from pydantic import BaseModel, Field
 
 
-_SESSION_NAME_PATTERN = r"^[A-Za-z0-9_\-]{1,64}$"
+SESSION_NAME_PATTERN = r"^[A-Za-z0-9_\-]{1,64}$"
 _HOST_PATTERN = r"^local$|^[a-z0-9_-]{1,32}$"
 # Ids may be namespaced as "<host>:<localId>" for remote sessions, so the bound
 # is larger than a bare local id (host<=32 + ':' + local).
@@ -29,7 +29,7 @@ class KeyRequest(BaseModel):
     key: str = Field(min_length=1, max_length=64)
 
 class AttachRequest(BaseModel):
-    sessionName: str = Field(pattern=_SESSION_NAME_PATTERN)
+    sessionName: str = Field(pattern=SESSION_NAME_PATTERN)
     cwd: str = Field(default="", max_length=_PATH_MAX)
 
 class SessionIdRequest(BaseModel):

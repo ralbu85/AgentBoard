@@ -106,3 +106,33 @@ def test_saved_titles_are_bound_to_session_incarnation(tmp_path, monkeypatch):
     assert restored.titles['12'] == 'New session title'
     restored.set_title('12', '')
     assert restored.titles['12'] == ''
+
+
+def test_attach_all_adopts_outside_sessions_and_revives_ended_records(tmp_path, monkeypatch):
+    monkeypatch.setattr(sessions.config, 'TITLES_FILE', tmp_path / 'titles.json')
+    store = SessionStore()
+    store.sessions = {'1': Session(id='1', session_name='term-1', cwd='/a', cmd='claude'),
+                      '2': Session(id='2', session_name='work', cwd='/b', cmd='bash', status='stopped'),
+                      '3': Session(id='3', session_name='gone', cwd='/c', cmd='bash', status='stopped')}
+    store._next_id = 4
+    events = []
+    store._broadcast = events.append
+    monkeypatch.setattr(routes_session, 'store', store)
+    monkeypatch.setattr(sessions.tmux, 'list_sessions', AsyncMock(return_value=[
+        {'sessionName': 'term-1', 'cwd': '/a'}, {'sessionName': 'work', 'cwd': '/b'},
+        {'sessionName': 'outside', 'cwd': '/d'}, {'sessionName': 'odd.name', 'cwd': '/e'}]))
+    monkeypatch.setattr(sessions.tmux, 'is_alive', AsyncMock(return_value=True))
+    monkeypatch.setattr(sessions.tmux, 'display_info', AsyncMock(return_value={'cwd': '/d', 'process': 'agy'}))
+    start = AsyncMock()
+    monkeypatch.setattr(routes_session.streamer, 'start_stream', start)
+    result = asyncio.run(routes_session.attach_all())
+    outside = next(s for s in store.all() if s.session_name == 'outside')
+    assert result == {'attached': [outside.id, '2'], 'skipped': 1, 'live': 4}
+    assert outside.cwd == '/d' and outside.cmd == 'agy'
+    assert store.get('2').status == 'running' and store.get('3').status == 'stopped'
+    assert {call.args[1] for call in start.await_args_list} == {'outside', 'work'}
+    assert [e['type'] for e in events] == ['spawned', 'status']
+    # Nothing left to attach the second time.
+    start.reset_mock()
+    assert asyncio.run(routes_session.attach_all())['attached'] == []
+    start.assert_not_awaited()
