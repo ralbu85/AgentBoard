@@ -5,7 +5,7 @@ import { useStore, viewerKey, workspaceEntries, workspaceId, completionKey, sess
 const tab: ViewerTab = { id: '/project/a.py', path: '/project/a.py', name: 'a.py', type: 'code', lang: 'python', content: 'original', version: 'v1' }
 beforeEach(() => {
   localStorage.clear()
-  useStore.setState({ _sessionStateRevision:-1,workspaceActivity:{},workspaceOrderBaseline:{},_sessionViewReady:false,_sessionViewRevision:-1,_sessionOrders:{}, connection: 'online', hiddenSessions: [], sessions: {}, activeId: null, workspaceCwd: '/project', workspaceHost: 'local', _viewerState: {}, _restoredWorkspaces: {}, _completedAt: {}, workspaceFolders: [], workspaceOrder: [], hiddenWorkspaces: [], unreadCompletions: [] })
+  useStore.setState({ _sessionStateRevision:-1,workspaceActivity:{},workspaceOrderBaseline:{},_sessionViewReady:false,_sessionViewRevision:-1,_sessionOrders:{}, connection: 'online', hiddenSessions: [], sessions: {}, activeId: null, workspaceCwd: '/project', workspaceHost: 'local', _viewerState: {}, _restoredWorkspaces: {}, _completedAt: {}, workspaceFolders: [], workspaceOrder: [], hiddenWorkspaces: [], unreadCompletions: [], _sharedTabs: {}, _sharedSelected: {}, _sharedLast: null })
 })
 describe('workspace files', () => {
   it('opens and edits without an agent session', () => {
@@ -283,14 +283,18 @@ describe('closed session tabs stay closed',()=>{
     s.upsertSession({id:'1',cwd:'/project',cmd:'codex'})
     s.setActive('1');s.openTab(tab)
     const key=viewerKey(useStore.getState())
+    useStore.setState({_viewerState:{}})
     let finish!:(value:any)=>void
     const read=vi.spyOn(api,'readFile').mockImplementation(()=>new Promise(resolve=>{finish=resolve}))
     const restoring=s.restoreViewerTabs(key)
+    // The workspace shows before its file's text arrives.
+    expect(useStore.getState()._viewerState[key].tabs.find(t=>t.id===tab.id)).toMatchObject({pending:true})
     s.closeTab('terminal:1',key)
     finish({content:'restored',version:'v2'})
     await restoring
     s.ensureSessionTabs(key)
     expect(useStore.getState()._viewerState[key].tabs.map(t=>t.id)).toEqual([tab.id])
+    expect(useStore.getState()._viewerState[key].tabs[0]).toMatchObject({content:'restored',version:'v2',disk:'restored',pending:false})
     expect(workspaceEntries(useStore.getState()).flatMap(e=>e.ids)).not.toContain('1')
     expect(useStore.getState().activeId).toBeNull()
     read.mockRestore()
@@ -332,4 +336,129 @@ it('applies shared close, reopen and order without replacing file tabs or switch
   expect(useStore.getState()._viewerState[key].tabs.find(t=>t.id===tab.id)?.content).toBe('original')
   s.applySessionView({revision:1,visibility:{[one]:true},orders:{}})
   expect(useStore.getState().hiddenSessions).not.toContain(one)
+})
+
+describe('tabs shared between devices', () => {
+  const flush = async () => { for (let i = 0; i < 6; i++) await new Promise(r => setTimeout(r, 0)) }
+  const view = (revision: number, extra: object = {}) => ({revision, visibility: {}, orders: {}, ...extra})
+  const share = () => {
+    const sent: any[] = []
+    vi.spyOn(api, 'changeSessionView').mockImplementation(async (body: any) => { sent.push(body); return {ok: false} })
+    useStore.setState({_sessionViewReady: true, _sessionViewRevision: 0})
+    return sent
+  }
+  const b: ViewerTab = {id: '/project/b.md', path: '/project/b.md', name: 'b.md', type: 'markdown', lang: '', content: 'b'}
+
+  it('tells the other devices what this one opens, moves, picks and closes', async () => {
+    const sent = share(), s = useStore.getState()
+    s.upsertSession({id: '1', cwd: '/project', cmd: 'codex'}); s.setActive('1')
+    const key = viewerKey(useStore.getState())
+    useStore.setState({_restoredWorkspaces: {[key]: true}})
+    s.openTab(tab); s.reorderTab(tab.id, 'terminal:1'); s.setActive('1'); s.closeTab(tab.id)
+    await flush()
+    expect(sent.map(c => c.action)).toEqual(['tab-select', 'tab-open', 'tab-select', 'order', 'tab-order', 'tab-select', 'tab-close'])
+    expect(sent[1]).toEqual({action: 'tab-open', key, tab: {id: tab.id, type: 'code', path: tab.path, name: 'a.py', lang: 'python'}})
+    expect(sent[4].items).toEqual([tab.id, 'terminal:1'])
+    expect(typeof sent[0].device).toBe('string')
+    vi.restoreAllMocks()
+  })
+
+  it('opens a workspace from the shared list at once, and starts the list from this device when there is none', async () => {
+    const sent = share(), s = useStore.getState(), key = viewerKey(useStore.getState())
+    s.upsertSession({id: '1', cwd: '/project', cmd: 'codex'})
+    localStorage.setItem(`agentboard.viewer.${key}`, JSON.stringify({tabs: [tab]}))
+    useStore.setState({_sharedTabs: {[key]: [{id: 'terminal:1', type: 'terminal'}, {id: b.id, type: 'markdown', path: b.path, name: 'b.md'}]}, _sharedSelected: {[key]: b.id}})
+    vi.spyOn(api, 'readFile').mockResolvedValue({content: 'from disk', version: 'v9'} as any)
+    await s.restoreViewerTabs(key)
+    expect(useStore.getState()._viewerState[key]).toMatchObject({activeTabId: b.id, tabs: [{id: 'terminal:1'}, {id: b.id, content: 'from disk', version: 'v9', pending: false}]})
+    const other = workspaceId('/other')
+    localStorage.setItem(`agentboard.viewer.${other}`, JSON.stringify({tabs: [{...tab, id: '/other/x.py', path: '/other/x.py'}]}))
+    await s.restoreViewerTabs(other)
+    await flush()
+    expect(sent).toEqual([{action: 'tab-seed', key: other, tabs: [{id: '/other/x.py', type: 'code', path: '/other/x.py', name: 'a.py', lang: 'python'}]}])
+    vi.restoreAllMocks()
+  })
+
+  it('follows tabs opened and closed on another device without losing an edit or a tab it just opened', async () => {
+    share()
+    const s = useStore.getState(), key = viewerKey(useStore.getState())
+    s.openTab(tab); s.openTab(b); s.setActiveTab(tab.id)
+    useStore.setState({_restoredWorkspaces: {[key]: true}})
+    await flush()
+    vi.spyOn(api, 'readFile').mockResolvedValue({content: 'c from disk', version: 'v3'} as any)
+    const c = {id: '/project/c.py', type: 'code' as const, path: '/project/c.py', name: 'c.py'}
+    s.applySessionView(view(1, {tabs: {[key]: [{id: b.id, type: 'markdown', path: b.path, name: 'b.md'}, c]}}))
+    await flush()
+    // a.py was closed elsewhere: the tab beside it is shown; c.py opened elsewhere arrives with its text.
+    expect(useStore.getState()._viewerState[key]).toMatchObject({activeTabId: b.id, tabs: [{id: b.id, content: 'b'}, {id: c.id, content: 'c from disk', pending: false}]})
+    // Closed elsewhere while this device is still typing in it: it stays, and is shared again.
+    s.updateTab(b.id, 'typing')
+    const sent = share()
+    s.applySessionView(view(2, {tabs: {[key]: [c]}}))
+    await flush()
+    expect(useStore.getState()._viewerState[key].tabs.map(t => t.id)).toEqual([b.id, c.id])
+    expect(sent[0]).toMatchObject({action: 'tab-open', key, tab: {id: b.id}})
+    // A list older than this device's own change doesn't take back the tab it just opened.
+    let answer!: (value: any) => void
+    vi.spyOn(api, 'changeSessionView').mockImplementation(() => new Promise(resolve => { answer = resolve }))
+    s.openTab(tab)
+    s.applySessionView(view(3, {tabs: {[key]: [c]}}))
+    expect(useStore.getState()._viewerState[key].tabs.map(t => t.id)).toContain(tab.id)
+    await flush()
+    answer(view(4, {tabs: {[key]: [{id: b.id, type: 'markdown', path: b.path}, c, {id: tab.id, type: 'code', path: tab.path}]}}))
+    await flush()
+    expect(useStore.getState()._viewerState[key].tabs.map(t => t.id)).toEqual([b.id, c.id, tab.id])
+    answer({ok: false})  // the pick that followed the open
+    await flush()
+    vi.restoreAllMocks()
+  })
+
+  it('continues on the tab picked last on another device, never on its own or an older pick', async () => {
+    const sent = share(), s = useStore.getState()
+    s.upsertSession({id: '1', cwd: '/project', cmd: 'codex'}); s.upsertSession({id: '2', cwd: '/other', cmd: 'codex'})
+    s.setActive('1')
+    await flush()
+    const mine = sent[0].device, other = workspaceId('/other')
+    s.applySessionView(view(5, {last: {key: other, id: 'terminal:2', revision: 5, device: mine}}))
+    expect(s.continueElsewhere()).toBe(false)
+    s.applySessionView(view(6, {last: {key: other, id: 'terminal:2', revision: 6, device: 'phone'}}))
+    expect(s.continueElsewhere(6)).toBe(false)
+    expect(s.continueElsewhere(5)).toBe(true)
+    expect(useStore.getState()).toMatchObject({workspaceCwd: '/other', activeId: '2'})
+    vi.restoreAllMocks()
+  })
+
+  it('adds the tabs this device kept to the shared ones once, at its first start', async () => {
+    const sent: any[] = []
+    vi.spyOn(api, 'changeSessionView').mockImplementation(async (body: any) => { sent.push(body); return {...view(2, {tabs: {}}), ok: true} as any })
+    const here = workspaceId('/project'), remote = workspaceId('/far', 'office')
+    localStorage.setItem(`agentboard.viewer.${here}`, JSON.stringify({tabs: [tab, {id: 'diff:1', path: 'diff:1', name: 'diff', type: 'diff'}]}))
+    localStorage.setItem(`agentboard.viewer.${remote}`, JSON.stringify({tabs: [{id: '/far/x.md', path: '/far/x.md', name: 'x.md', type: 'markdown'},
+      {id: 'browser:1', path: 'browser:1', name: 'page', type: 'browser', browser: {history: ['https://example.com/'], index: 0}}]}))
+    localStorage.setItem('agentboard.viewer.3', JSON.stringify({tabs: [tab]}))
+    s().applySessionView(view(1, {tabs: {[here]: [{id: b.id, type: 'markdown', path: b.path, name: 'b.md'}]}}))
+    await flush()
+    expect(sent.filter(c => c.action === 'tab-seed')).toEqual([
+      {action: 'tab-seed', key: here, tabs: [{id: tab.id, type: 'code', path: tab.path, name: 'a.py', lang: 'python'}]},
+      {action: 'tab-seed', key: remote, tabs: [{id: 'browser:1', type: 'browser', path: 'browser:1', name: 'page', lang: '', browser: {history: ['https://example.com/'], index: 0}}]}])
+    expect(localStorage.getItem('agentboard.tabs.merged')).toBe('1')
+    // Once is enough: the next start follows the shared list.
+    sent.length = 0
+    useStore.setState({_sessionViewReady: false, _sessionViewRevision: -1})
+    s().applySessionView(view(3))
+    await flush()
+    expect(sent.filter(c => c.action === 'tab-seed')).toEqual([])
+    vi.restoreAllMocks()
+  })
+  it('takes the workspace list from the server and adds folders only this device had', async () => {
+    const sent = share()
+    useStore.setState({_sessionViewReady: false, workspaceFolders: ['/mine']})
+    const a = workspaceId('/a')
+    s().applySessionView(view(1, {workspaces: {folders: ['/a'], order: [a], hidden: [], baseline: {[a]: 3}}}))
+    await flush()
+    expect(useStore.getState()).toMatchObject({workspaceFolders: ['/a'], workspaceOrder: [a], workspaceOrderBaseline: {[a]: 3}})
+    expect(sent).toEqual([{action: 'workspace-seed', folders: ['/mine'], items: [], hiddenKeys: [], baseline: {}}])
+    vi.restoreAllMocks()
+  })
+  const s = () => useStore.getState()
 })

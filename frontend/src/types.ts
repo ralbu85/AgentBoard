@@ -1,3 +1,5 @@
+import type { SharedView } from './sharedTabs'
+
 export interface Session {
   id: string
   sessionName: string
@@ -65,7 +67,7 @@ export type WsMessage =
   | { type: 'status'; id: string; status: string }
   | { type: 'removed'; id: string }
   | { type: 'cwd'; id: string; cwd: string }
-  | { type:'session-view';revision:number;visibility:Record<string,boolean>;orders:Record<string,string[]> }
+  | ({ type:'session-view' } & SharedView)
   | { type: 'aiState'; id: string; state: string; completionId?: string | null }
   | { type: 'info'; id: string; process: string; createdAt: number; memKB: number; altScreen?: boolean; autoTitle?: string }
   | { type: 'title'; id: string; title: string }

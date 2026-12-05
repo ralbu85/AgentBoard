@@ -260,6 +260,8 @@ function LeafPane({ node, tabs, activeTabId, split, onClose, onSelect, onMove, o
         if(activeTab?.type!=='browser'&&href&&/^https?:\/\//i.test(href)&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&!e.altKey){e.preventDefault();if(activeTab)onSelect(node.id,activeTab.id);useStore.getState().openBrowser(href,ownerKey)}
       }}>
         {!activeTab ? <div className="viewer-empty">Drop here</div>
+          : activeTab.pending ? <div className="viewer-empty">불러오는 중…</div>
+          : activeTab.missing ? <div className="viewer-empty">파일을 읽지 못했습니다. 지워졌거나 옮겨졌을 수 있습니다.<br/>{activeTab.path}</div>
           : activeTab.type === 'terminal' ? <TerminalTab key={activeTab.sessionId} sessionId={activeTab.sessionId!} />
           : activeTab.type === 'browser' ? <BrowserPane key={activeTab.id} tab={activeTab} ownerKey={ownerKey} />
           : activeTab.type === 'diff' ? <DiffView diff={activeTab.content} />

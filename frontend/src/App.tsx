@@ -77,7 +77,9 @@ export function App() {
     let remembered: string[] = []
     try { remembered = JSON.parse(localStorage.getItem('agentboard.lastWorkspace') || '[]') } catch {}
     const previous = entries.find(e => e.host === remembered[0] && e.cwd === remembered[1])
-    if (previous) {
+    if (state.continueElsewhere()) {
+      // Opened where another device was last working.
+    } else if (previous) {
       state.setWorkspace(previous.cwd, previous.host)
       useStore.setState({activeId: previous.ids[0] || null})
     } else if (!state.activeId && ids.length > 0) {
@@ -124,9 +126,31 @@ export function App() {
     }
     navigator.serviceWorker?.addEventListener('message', onSwMsg)
 
+    // Coming back to this device (phone unlocked, window shown again) continues
+    // on the tab picked on another device meanwhile. Two windows both in view
+    // never pull each other along: only a pick made while this one was hidden counts.
+    let hiddenAt: number | null = null, waiting = 0, stopWaiting = () => {}
+    const resume = () => {
+      stopWaiting()
+      if (document.visibilityState === 'hidden') { hiddenAt ??= useStore.getState()._sessionViewRevision; return }
+      if (hiddenAt === null) return
+      const since = hiddenAt
+      hiddenAt = null
+      if (useStore.getState().continueElsewhere(since)) return
+      // The pick may arrive with the view the socket asks for on waking.
+      const unsubscribe = useStore.subscribe((s, prev) => {
+        if (s._sharedLast !== prev._sharedLast && s.continueElsewhere(since)) stopWaiting()
+      })
+      stopWaiting = () => { unsubscribe(); window.clearTimeout(waiting); stopWaiting = () => {} }
+      waiting = window.setTimeout(stopWaiting, 10000)
+    }
+    document.addEventListener('visibilitychange', resume)
+
     return () => {
       window.removeEventListener('keydown', onKey)
       navigator.serviceWorker?.removeEventListener('message', onSwMsg)
+      document.removeEventListener('visibilitychange', resume)
+      stopWaiting()
     }
   }, [authed])
 

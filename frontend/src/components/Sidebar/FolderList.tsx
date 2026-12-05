@@ -42,7 +42,7 @@ export function FolderList({ onSelect }: Props) {
     const id = entry.ids.includes(state.activeId || '') ? state.activeId
       : entry.ids.find(id => state.sessions[id].status === 'running') || entry.ids[0] || null
     const existing = state._viewerState[entry.key]
-    if (existing?.tabs.length || localStorage.getItem(`agentboard.viewer.${entry.key}`)) {
+    if (existing?.tabs.length || state._sharedTabs[entry.key]?.length || localStorage.getItem(`agentboard.viewer.${entry.key}`)) {
       useStore.setState({activeId: id})
       const selected=existing?.tabs.find(tab=>tab.id===existing.activeTabId)
       if(selected?.type==='terminal'&&selected.sessionId&&entry.ids.includes(selected.sessionId))state.acknowledgeCompletion(selected.sessionId)

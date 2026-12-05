@@ -62,3 +62,75 @@ def test_status_broadcast_cleans_tabs_but_idle_update_does_not(tmp_path,monkeypa
     assert not view.STATE_FILE.exists()
     ws.broadcast({'type':'status','id':'1','status':'completed'})
     assert view.read_state()['visibility']=={'["local","owned-test","/project"]':True}
+
+
+def _client(tmp_path, monkeypatch):
+    monkeypatch.setattr(view, 'STATE_FILE', tmp_path/'view.json')
+    events = []
+    monkeypatch.setattr(ws, 'broadcast', events.append)
+    app = FastAPI(); app.include_router(view.router)
+    client = TestClient(app)
+    client.cookies.set('token', config.AUTH_TOKEN)
+    return client, events
+
+
+def test_open_tabs_are_shared_per_workspace_and_merge_between_devices(tmp_path, monkeypatch):
+    client, events = _client(tmp_path, monkeypatch)
+    key = '["local","/연구"]'
+    post = lambda **body: client.post('/api/session-view', json=body)
+    pdf = {'id': '/연구/a.pdf', 'type': 'pdf', 'path': '/연구/a.pdf', 'name': 'a.pdf', 'content': '/api/file-raw?path=%2F%EC%97%B0%EA%B5%AC%2Fa.pdf'}
+    page = {'id': 'browser:1', 'type': 'browser', 'path': 'browser:1', 'name': 'example.com', 'browser': {'history': ['https://example.com/'], 'index': 0}}
+    # Each device adds the tabs it kept before sharing; a file both had is listed once.
+    assert post(action='tab-seed', key=key, tabs=[pdf]).status_code == 200
+    post(action='tab-seed', key=key, tabs=[{**pdf, 'id': 'other-id', 'name': 'other.pdf'}, page])
+    assert [t['id'] for t in view.read_state()['tabs'][key]] == [pdf['id'], 'browser:1']
+    # Two devices opening tabs one after the other both keep theirs.
+    post(action='tab-open', key=key, tab={'id': '/연구/b.md', 'type': 'markdown', 'path': '/연구/b.md', 'name': 'b.md'})
+    post(action='tab-open', key=key, tab=page)
+    # Opening the same file again, or navigating a page, updates it in place.
+    post(action='tab-open', key=key, tab={**pdf, 'name': 'renamed.pdf'})
+    post(action='tab-open', key=key, tab={**page, 'browser': {'history': ['https://example.com/', 'https://example.org/'], 'index': 1}})
+    tabs = view.read_state()['tabs'][key]
+    assert [t['id'] for t in tabs] == [pdf['id'], 'browser:1', '/연구/b.md']
+    assert tabs[0]['name'] == 'renamed.pdf' and tabs[1]['browser']['index'] == 1
+    # Order places terminal tabs by id among the rest; unlisted tabs stay at the end.
+    post(action='tab-order', key=key, items=['terminal:3', 'browser:1', pdf['id'], 'log:3'])
+    assert [t['id'] for t in view.read_state()['tabs'][key]] == ['terminal:3', 'browser:1', pdf['id'], '/연구/b.md']
+    post(action='tab-close', key=key, id=pdf['id'])
+    assert [t['id'] for t in view.read_state()['tabs'][key]] == ['terminal:3', 'browser:1', '/연구/b.md']
+    assert events[-1] == {'type': 'session-view', **view.read_state()}
+    # Picking a tab is kept for devices that come back, without telling every device now.
+    announced = len(events)
+    state = post(action='tab-select', key=key, id='browser:1', device='phone').json()
+    assert len(events) == announced
+    assert state['selected'] == {key: 'browser:1'}
+    assert state['last'] == {'key': key, 'id': 'browser:1', 'revision': state['revision'], 'device': 'phone'}
+
+
+def test_shared_tabs_refuse_terminal_entries_content_and_oversized_lists(tmp_path, monkeypatch):
+    client, _ = _client(tmp_path, monkeypatch)
+    post = lambda **body: client.post('/api/session-view', json=body)
+    assert post(action='tab-open', key='k', tab={'id': 'terminal:1', 'type': 'terminal'}).status_code == 422
+    assert post(action='tab-open', key='k', tab={'id': '/a', 'type': 'code', 'content': 'x' * 9000}).status_code == 422
+    assert post(action='tab-open', key='k', tab={'id': 'browser:1', 'type': 'browser', 'browser': {'history': ['https://a.test/'] * 51, 'index': 0}}).status_code == 422
+    for i in range(view.MAX_TABS):
+        assert post(action='tab-open', key='k', tab={'id': f'/f{i}', 'type': 'code', 'path': f'/f{i}'}).status_code == 200
+    assert post(action='tab-open', key='k', tab={'id': '/one-more', 'type': 'code', 'path': '/one-more'}).status_code == 400
+    assert len(view.read_state()['tabs']['k']) == view.MAX_TABS
+
+
+def test_workspace_list_is_shared_and_folders_from_every_device_join(tmp_path, monkeypatch):
+    client, _ = _client(tmp_path, monkeypatch)
+    post = lambda **body: client.post('/api/session-view', json=body)
+    a, b, c = '["local","/a"]', '["local","/b"]', '["local","/c"]'
+    post(action='workspace-seed', folders=['/a', '/b'], items=[b, a], hiddenKeys=[a], baseline={a: 10})
+    # Another device's folders join; its order and hidden list don't replace the shared ones.
+    post(action='workspace-seed', folders=['/c'], items=[c], hiddenKeys=[])
+    spaces = view.read_state()['workspaces']
+    assert spaces == {'folders': ['/a', '/b', '/c'], 'order': [b, a], 'hidden': [a], 'baseline': {a: 10}}
+    post(action='workspace-restore', key=a)
+    post(action='workspace-hide', key=c)
+    post(action='workspace-add', key='["local","/d"]', cwd='/d')
+    post(action='workspace-order', items=[a, b], baseline={a: 20, b: 5})
+    spaces = view.read_state()['workspaces']
+    assert spaces == {'folders': ['/a', '/b', '/c', '/d'], 'order': [a, b], 'hidden': [c], 'baseline': {a: 20, b: 5}}

@@ -15,7 +15,7 @@ function requestSessionSync() {
   if (!ws || ws.readyState !== WebSocket.OPEN || document.visibilityState === 'hidden') return
   if (syncDeadline) return
   const socket = ws
-  socket.send(JSON.stringify({type: 'session-sync'}))
+  socket.send(JSON.stringify({type: 'session-sync', viewRevision: useStore.getState()._sessionViewRevision}))
   syncDeadline = setTimeout(() => {
     syncDeadline = undefined
     if (ws !== socket) return

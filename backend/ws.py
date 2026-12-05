@@ -162,7 +162,11 @@ async def _handle_msg(msg: dict, ws: WebSocket):
         from .session_state import snapshot
         from .routes_session_view import get_state
         await ws.send_text(json.dumps(snapshot()))
-        await ws.send_text(json.dumps({'type': 'session-view', **(await get_state())}))
+        # The shared view holds every workspace's tabs; a page that already has
+        # this revision doesn't need it again every 15 s.
+        view = await get_state()
+        if view['revision'] != msg.get('viewRevision'):
+            await ws.send_text(json.dumps({'type': 'session-view', **view}))
         return
 
     # `active` needs cross-host coordination (only one fast-polled session per

@@ -42,6 +42,7 @@ The hub is a pure relay for remote hosts: it never runs streamer/tmux for a remo
 - `tmux.py` — async tmux command wrappers
 - `screen_guard.py` + `bin/claude` — a session's `claude` runs behind this relay, which keeps the rows Claude Code's repaints erase (stdlib only, its own process)
 - `ws.py` — WebSocket endpoint, auth check, message routing, broadcast
+- `routes_session_view.py` — what every device shows the same: session-tab visibility/order, each workspace's other open tabs, the workspace list, and the last tab picked anywhere (`.session-view.json`)
 - `routes_session.py` — REST: login, workers, spawn, kill, input, key, health
 - `routes_file.py` — REST: browse, files, read / write / upload (path-traversal safe)
 - `routes_preview.py` — read-only files of a previewed HTML page's project, under a signed expiring token (the sandboxed iframe has no cookie)
@@ -54,7 +55,7 @@ The hub is a pure relay for remote hosts: it never runs streamer/tmux for a remo
 ### Frontend (`frontend/src/`)
 - `App.tsx` — root, login flow, layout
 - `main.tsx` — entry point
-- `store.ts` — Zustand state (sessions, activeId, titles, toasts)
+- `store.ts` — Zustand state (sessions, activeId, titles, toasts); `sharedTabs.ts` — a tab as every device opens it, and merging another device's changes into this one's tabs
 - `ws.ts` — WebSocket singleton with exponential-backoff reconnect
 - `api.ts` — REST API fetch wrappers
 - `markdown.ts` — marked + KaTeX inline rendering
@@ -187,6 +188,13 @@ cd frontend && npm run dev
 - **Re-wrapping must stay cheap; it runs on every snapshot.** A 2000-row history took ~150–220 ms to re-wrap, mostly re-reading the same colour codes and measuring characters one at a time. SGR sequences are now parsed once each, rows that fit skip character splitting, and `wrapText` keeps 5000 wrapped rows. The next snapshot repeats nearly every row, so it now takes ~70 ms, with output byte-identical on the captures.
 - **Claim from recent input, never from `document.hasFocus()` or heartbeats.** A browser left open on another PC is still visible and can still report focus. With either signal, two machines fought over the width every 5 s. A claim now sets only the width new sessions start at.
 - **Batch liveness checks — one `list-sessions`, not N `has-session`.** `_poll_background` forked `tmux has-session` per session every 2 s (17 sessions = 17 forks/cycle). `list_sessions()` returns all live names in one call; empty set == server down == all dead. (The per-session `display_info`+tail capture for state detection still forks 2×/session/cycle — that's the dominant background cost, a later optimization.)
+
+### Tabs across devices
+- **Open tabs are shared; the tab in view is not.** A device's file and web tabs, their order and the workspace list used to live in that browser's localStorage, so the desktop app, Chrome and a phone each showed different tabs. They now live in `.session-view.json` (`tabs`, `workspaces`), and every device follows changes made on another. Picking a tab is stored with the device's id, but nobody follows it live, because two screens in view would pull each other along. A device that comes back continues on the last pick made elsewhere while it was away (`continueElsewhere`): a page shown again after being hidden, or opened fresh. Diffs and captured logs stay on the device that made them.
+- **The shared list starts as the union of every device's tabs.** Seeding used to be first-come: the first device to open a workspace after the change set its tabs, and file tabs open only on another device were closed there. Now each device, the first time it sees the shared list, adds every tab it kept in its own storage (`shareKeptTabs`, all workspaces at once, before the lists are applied) and the server appends those it doesn't have yet (same id or same file). The device marks this done (`agentboard.tabs.merged`) only when every workspace's tabs were accepted, so a failed start tries again.
+- **A tab another device opened arrives without its text.** It shows at once as `pending` and reads the file in parallel with the others. Restoring used to read every file one after another behind "작업 화면 복원 중…". A file that can't be read stays as a tab that says so (`missing`), so the shared list doesn't keep re-adding it.
+- **Never let a shared list close a tab being edited here.** The tab stays and is shared again, once per list that left it out, so a refused write can't loop.
+- **A list older than this device's own change must not undo it.** Changes are sent one at a time, and each request times out after 15 s so a dropped phone link can't hold the rest. While a workspace's change is unanswered, lists arriving for it are ignored; the answer reconciles it. `session-sync` sends the view only when its revision changed, since it now carries every workspace's tabs.
 
 ### File editing (DocSurface, previews, notebooks)
 - **Don't write the iframe's DOM back to the file.** Page scripts rewrite their own DOM (slide classes, wrappers, rendered math), so `outerHTML` would bake that into the source. Each start tag gets a `data-ab-i` ordinal (parse5 source offsets — same tree construction as the browser); an edit replaces only that element's inner source range, when the normalized source still equals the DOM's `before`.
@@ -365,11 +373,12 @@ cd frontend && npm run dev
 - `POST /api/push/subscribe` — `{endpoint, keys, expirationTime}` store a browser push subscription
 - `POST /api/push/unsubscribe` — `{endpoint}`
 - `GET  /api/capture?id=` — full scrollback of a local session as plain text (for "전체 로그"; remote returns an error)
+- `GET|POST /api/session-view` — shared tabs: `visibility`/`order` (sessions), `tab-open`/`tab-close`/`tab-order`/`tab-select`/`tab-seed`, `workspace-add`/`-hide`/`-restore`/`-order`/`-seed`
 - `GET  /api/health` — readiness probe (used by `deploy.sh`)
 - `GET  /api/transcribe` — `{available}`: whether this server has voice input; `POST /api/transcribe/warm` — load the model while someone speaks; `POST /api/transcribe` — raw audio body (≤25 MiB) → `{text}`
 
 ### WebSocket (`/ws`)
-- Client → server: `resize`, `active`, `resync`, `viewport`, `viewport-release`, `desktop-width`, `title`, `key`, `terminal-input`, `input`
+- Client → server: `resize`, `active`, `resync`, `viewport`, `viewport-release`, `session-sync` (`{viewRevision}`), `desktop-width`, `title`, `key`, `terminal-input`, `input`
 - Server → client: `spawned`, `snapshot`, `screen`, `stream`, `status`, `removed`, `cwd`, `aiState`, `info`, `title`, `titles` (remote msgs also carry `host`/`hostLabel`)
 
 ### WebSocket (`/agent-ws`) — remote agents only

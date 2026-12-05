@@ -154,8 +154,9 @@ Those spaces are preserved; deleting them could change words or code. This is a
 terminal-grid projection, not a lossless reconstruction of the application's
 original text stream. Applications that print explicit line breaks keep them.
 
-Session visibility/order and process state remain shared. Display scale,
-scroll position, and viewport dimensions are client concerns. Application
+Session visibility/order, every workspace's other open tabs, the workspace list
+and process state are shared. Display scale, scroll position, the tab in view
+and viewport dimensions are client concerns. Application
 history navigation (PageUp/PageDown) is still input to the shared process and
 therefore affects its output on other devices.
 

@@ -4,6 +4,7 @@ import type { Session, WsMessage, SpawnProfile, SessionStateSnapshot } from './t
 import { useToasts } from './toasts'
 import { browserUrl } from './components/Viewer/browserUrl'
 import { api, type SaveResult } from './api'
+import { mergeShared, readsFile, sharedTab, tabFromShared, isShared, type SharedTab, type SharedSelection, type SharedView } from './sharedTabs'
 
 export interface ViewerTab {
   id: string
@@ -18,6 +19,8 @@ export interface ViewerTab {
   browser?: { history: string[]; index: number }
   sessionId?: string
   viewState?: { scrollTop?: number; scrollLeft?: number; page?: number; zoom?: number; pageOffset?: number; pdfScrollLeft?: number; cursor?: number; editorScroll?: number }
+  pending?: boolean  // opened before its text arrived from disk
+  missing?: boolean  // the file could not be read
 }
 
 /** A text file on disk that the viewer edits and saves itself (not a log
@@ -36,7 +39,14 @@ interface AppState {
   _sessionViewRevision:number
   _sessionViewReady:boolean
   _sessionOrders:Record<string,string[]>
-  applySessionView:(view:{revision:number;visibility:Record<string,boolean>;orders:Record<string,string[]>})=>void
+  applySessionView:(view:SharedView)=>void
+  // Every device's open tabs per workspace, the tab last picked in each, and the last pick anywhere.
+  _sharedTabs: Record<string, SharedTab[]>
+  _sharedSelected: Record<string, string>
+  _sharedLast: SharedSelection | null
+  _reconcileTabs: (key: string) => void
+  /** Continue on this device where another device left off; false when there is nothing newer. */
+  continueElsewhere: (since?: number) => boolean
   connection: 'connecting' | 'online' | 'offline'
   hiddenSessions: string[]
   setSessionHidden: (id: string, hidden: boolean) => void
@@ -206,14 +216,81 @@ export function workspaceEntries(state: Pick<AppState, 'sessions' | 'workspaceFo
 }
 
 const restoringViewers = new Set<string>()
+// The tab to show when a workspace this device hasn't opened yet is continued from another device.
+const handoff = new Map<string, string>()
+
+// Which device picked a tab, so a device continues only from another one.
+const DEVICE = (() => {
+  try {
+    const saved = localStorage.getItem('agentboard.device')
+    if (saved) return saved
+    const id = uiId(); localStorage.setItem('agentboard.device', id); return id
+  } catch { return uiId() }
+})()
 
 let sessionViewWrites=Promise.resolve()
-function publishSessionView(change:object){
-  if(!useStore.getState()._sessionViewReady)return
+// Changes to a workspace's tabs not yet answered: a shared list that arrives
+// meanwhile predates them, so the workspace waits for the answer.
+const tabWrites = new Map<string, number>()
+const closingShared = new WeakMap<SharedTab[], Set<string>>()
+function publishSessionView(change:object, key?:string):Promise<boolean>{
+  if(!useStore.getState()._sessionViewReady)return Promise.resolve(false)
+  if(key)tabWrites.set(key,(tabWrites.get(key)||0)+1)
+  let saved=false
   sessionViewWrites=sessionViewWrites.then(async()=>{
-    const result=await api.changeSessionView(change)
-    if(result.ok!==false)useStore.getState().applySessionView(result)
-  }).catch(()=>{})
+    // A request that never answers (a dropped phone link) must not hold every later change.
+    let timer=0
+    const result=await Promise.race([api.changeSessionView(change),new Promise<{ok:false}>(resolve=>{timer=window.setTimeout(()=>resolve({ok:false}),15000)})])
+    window.clearTimeout(timer)
+    if(result.ok!==false){saved=true;useStore.getState().applySessionView(result)}
+  }).catch(()=>{}).finally(()=>{
+    if(!key)return
+    const left=(tabWrites.get(key)||1)-1
+    if(left)tabWrites.set(key,left)
+    else {tabWrites.delete(key);useStore.getState()._reconcileTabs(key)}
+  })
+  return sessionViewWrites.then(()=>saved)
+}
+
+// The first time this device sees the shared tabs, every tab it kept before
+// sharing joins them, workspace by workspace: the shared list starts as the
+// union of every device's tabs. Done once, when all of them were accepted.
+const MERGED='agentboard.tabs.merged'
+function shareKeptTabs(){
+  let keys:string[]=[]
+  try{
+    if(localStorage.getItem(MERGED))return
+    keys=Object.keys(localStorage).filter(item=>item.startsWith('agentboard.viewer.["'))
+  }catch{return}
+  const sent=keys.map(item=>{
+    const key=item.slice('agentboard.viewer.'.length)
+    let kept:ViewerTab[]=[],onHub=false
+    try{kept=JSON.parse(localStorage.getItem(item)||'null')?.tabs||[];onHub=JSON.parse(key)[0]==='local'}catch{/* not a workspace's tabs */}
+    // Files are read from the hub's disk, so a remote workspace shares only web tabs.
+    const tabs=kept.filter(tab=>onHub||tab.type==='browser')
+      .map(tab=>sharedTab({...tab,name:tab.name||'',lang:tab.lang||'',content:tab.content||''})).filter(Boolean)
+    return tabs.length?publishSessionView({action:'tab-seed',key,tabs},key):Promise.resolve(true)
+  })
+  void Promise.all(sent).then(done=>{if(done.every(Boolean))try{localStorage.setItem(MERGED,'1')}catch{/* storage disabled */}})
+}
+const publishTab=(key:string,tab:ViewerTab)=>{const entry=sharedTab(tab);if(entry)publishSessionView({action:'tab-open',key,tab:entry},key)}
+const publishSelection=(key:string,id:string)=>publishSessionView({action:'tab-select',key,id,device:DEVICE})
+
+// A tab opened from another device: its text comes from disk.
+async function readTab(key:string, tab:ViewerTab){
+  let loaded: Partial<ViewerTab>
+  try {
+    const res = await api.readFile(tab.path)
+    loaded = typeof res?.content === 'string' ? {content: res.content, version: res.version, disk: res.content} : {missing: true}
+  } catch { loaded = {missing: true} }
+  useStore.setState(state => {
+    const view = state._viewerState[key], current = view?.tabs.find(t => t.id === tab.id)
+    if (!view || !current?.pending) return {}
+    return {_viewerState: {...state._viewerState, [key]: {...view, tabs: view.tabs.map(t => t === current ? {...current, ...loaded, pending: false} : t)}}}
+  })
+}
+function rememberedView(key:string, tab:ViewerTab):ViewerTab{
+  try { const view = JSON.parse(localStorage.getItem(`agentboard.fileView.${key}:${tab.path}`) || 'null'); return view ? {...tab, viewState: view} : tab } catch { return tab }
 }
 
 export const useStore = create<AppState>((set, get) => ({
@@ -250,12 +327,62 @@ export const useStore = create<AppState>((set, get) => ({
       viewers[owner]={tabs,activeTabId:tabs.some(t=>t.id===current.activeTabId)?current.activeTabId:tabs[0]?.id||null}
     }
     const current=viewers[viewerKey(state)],selected=current?.tabs.find(t=>t.id===current.activeTabId)
+    const spaces=view.workspaces
+    if(spaces){
+      persistList('agentboard.workspaceFolders',spaces.folders);persistList('agentboard.workspaceOrder',spaces.order);persistList('agentboard.hiddenWorkspaces',spaces.hidden)
+      try{localStorage.setItem('agentboard.workspaceOrderBaseline',JSON.stringify(spaces.baseline||{}))}catch{}
+    }
+    const firstView=!state._sessionViewReady
     set({_sessionViewReady:true,_sessionViewRevision:view.revision,_sessionOrders:view.orders,hiddenSessions:[...hidden],_viewerState:viewers,
+      _sharedTabs:view.tabs||{},_sharedSelected:view.selected||{},_sharedLast:view.last||null,
+      ...(spaces?{workspaceFolders:spaces.folders,workspaceOrder:spaces.order,hiddenWorkspaces:spaces.hidden,workspaceOrderBaseline:spaces.baseline||{}}:{}),
       ...(state.activeId&&state.sessions[state.activeId]&&hidden.has(completionKey(state.sessions[state.activeId]))?{activeId:selected?.sessionId||null}:{})})
+    // Folders registered on this device before the list was shared join it.
+    if(firstView&&(!spaces||state.workspaceFolders.some(cwd=>!spaces.folders.includes(cwd))))
+      publishSessionView({action:'workspace-seed',folders:state.workspaceFolders,items:state.workspaceOrder,hiddenKeys:state.hiddenWorkspaces,baseline:state.workspaceOrderBaseline})
+    // Sent before the lists below are applied, so they wait for this device's tabs.
+    if(firstView)shareKeptTabs()
     for(const owner of Object.keys(viewers)){
       get().ensureSessionTabs(owner)
+      get()._reconcileTabs(owner)
       persistViewer(owner,get()._viewerState[owner])
     }
+  },
+  _sharedTabs:{},
+  _sharedSelected:{},
+  _sharedLast:null,
+  _reconcileTabs:key=>{
+    const state=get(),shared=state._sharedTabs[key],view=state._viewerState[key]
+    if(!shared||!view||!state._restoredWorkspaces[key]||tabWrites.get(key))return
+    const merged=mergeShared(view.tabs,shared)
+    // A tab being edited here stays open everywhere until its edit is saved:
+    // shared again once per list that left it out, so a refusal can't loop.
+    const reshared=closingShared.get(shared)||new Set<string>()
+    closingShared.set(shared,reshared)
+    for(const tab of merged.closing)if(!reshared.has(tab.id)){reshared.add(tab.id);publishTab(key,tab)}
+    if(merged.tabs===view.tabs)return
+    const tabs=merged.tabs.map(t=>merged.added.includes(t)?rememberedView(key,t):t)
+    const index=view.tabs.findIndex(t=>t.id===view.activeTabId)
+    const activeTabId=tabs.some(t=>t.id===view.activeTabId)?view.activeTabId:tabs[Math.min(Math.max(index,0),tabs.length-1)]?.id||null
+    const next={tabs,activeTabId}
+    set({_viewerState:{...state._viewerState,[key]:next}})
+    persistViewer(key,next)
+    for(const tab of tabs)if(tab.pending&&merged.added.some(t=>t.id===tab.id))void readTab(key,tab)
+  },
+  continueElsewhere:(since=-1)=>{
+    const state=get(),last=state._sharedLast
+    if(!last||last.device===DEVICE||last.revision<=since)return false
+    const entry=workspaceEntries(state).find(e=>e.key===last.key)
+    const sessionId=last.id.startsWith('terminal:')?last.id.slice('terminal:'.length):null
+    if(!entry||(sessionId&&!entry.ids.includes(sessionId)))return false
+    const view=state._viewerState[entry.key]
+    if(view&&!view.tabs.some(t=>t.id===last.id))return false
+    if(!view)handoff.set(entry.key,last.id)
+    persistList('agentboard.lastWorkspace',[entry.host,entry.cwd])
+    set({workspaceCwd:entry.cwd,workspaceHost:entry.host,
+      activeId:sessionId||(entry.ids.includes(state.activeId||'')?state.activeId:entry.ids[0]||null),
+      ...(view?{_viewerState:{...state._viewerState,[entry.key]:{...view,activeTabId:last.id}}}:{})})
+    return true
   },
   connection: 'online',
   hiddenSessions: readStringList('agentboard.hiddenSessions'),
@@ -339,12 +466,14 @@ export const useStore = create<AppState>((set, get) => ({
     const hidden = state.hiddenWorkspaces.filter(key => key !== workspaceId(cwd))
     persistList('agentboard.workspaceFolders', next)
     persistList('agentboard.hiddenWorkspaces', hidden)
+    publishSessionView({action: 'workspace-add', key: workspaceId(cwd), cwd})
     return { workspaceFolders: next, hiddenWorkspaces: hidden }
   }),
   removeWorkspaceFolder: (cwd, host = 'local') => set((state) => {
     const key = workspaceId(cwd, host)
     const hidden = [...new Set([...state.hiddenWorkspaces, key])]
     persistList('agentboard.hiddenWorkspaces', hidden)
+    publishSessionView({action: 'workspace-hide', key})
     const updates: Partial<AppState> = { hiddenWorkspaces: hidden }
     if (viewerKey(state) === key) {
       const next = workspaceEntries({ ...state, hiddenWorkspaces: hidden })[0]
@@ -362,6 +491,7 @@ export const useStore = create<AppState>((set, get) => ({
     persistList('agentboard.workspaceOrder', next)
     const baseline = {...state.workspaceActivity}
     try { localStorage.setItem('agentboard.workspaceOrderBaseline', JSON.stringify(baseline)) } catch {}
+    publishSessionView({action: 'workspace-order', items: next, baseline})
     return { workspaceOrder: next, workspaceOrderBaseline: baseline }
   }),
   restoreWorkspace: (key) => set(state => {
@@ -373,6 +503,9 @@ export const useStore = create<AppState>((set, get) => ({
     persistList('agentboard.workspaceFolders', folders)
     const order = entry && !state.workspaceOrder.includes(key) ? [...workspaceEntries(state, true).map(e => e.key)] : state.workspaceOrder
     persistList('agentboard.workspaceOrder', order)
+    // Opening a listed workspace changes nothing to share.
+    if (hidden.length !== state.hiddenWorkspaces.length || folders !== state.workspaceFolders || order !== state.workspaceOrder)
+      publishSessionView({action: 'workspace-restore', key, cwd: folders !== state.workspaceFolders ? entry?.cwd : '', items: order !== state.workspaceOrder ? order : []})
     return { hiddenWorkspaces: hidden, workspaceFolders: folders, workspaceOrder: order }
   }),
   loadProfiles: async () => {
@@ -393,12 +526,13 @@ export const useStore = create<AppState>((set, get) => ({
     const key = workspaceId(session.cwd || '~', session.host || 'local')
     persistList('agentboard.lastWorkspace', [session.host || 'local', session.cwd || '~'])
     const hidden = state.hiddenWorkspaces.filter(k => k !== key)
-    if (hidden.length !== state.hiddenWorkspaces.length) persistList('agentboard.hiddenWorkspaces', hidden)
+    if (hidden.length !== state.hiddenWorkspaces.length) { persistList('agentboard.hiddenWorkspaces', hidden); publishSessionView({action: 'workspace-restore', key}) }
     const current = state._viewerState[key] || { tabs: [], activeTabId: null }
     const tabId = `terminal:${id}`
     const tab: ViewerTab = { id: tabId, path: tabId, name: sessionLabel(session, state.titles), content: '', type: 'terminal', lang: '', sessionId: id! }
     const tabs = current.tabs.some(t => t.id === tabId) ? current.tabs : [...current.tabs, tab]
     if (state._restoredWorkspaces[key]) persistViewer(key, { tabs, activeTabId: tabId })
+    if (current.activeTabId !== tabId || state.activeId !== id) publishSelection(key, tabId)
     return { hiddenSessions, activeId: id, workspaceCwd: session.cwd || '~', workspaceHost: session.host || 'local', hiddenWorkspaces: hidden,
       _viewerState: { ...state._viewerState, [key]: { tabs, activeTabId: tabId } } }
   }),
@@ -410,6 +544,7 @@ export const useStore = create<AppState>((set, get) => ({
     if (tab.name === name && tab.browser?.history[tab.browser.index] === url) return {}
     const next = {...view, tabs:view.tabs.map(t=>t.id===id?{...t,name,browser:{history:[url],index:0}}:t)}
     persistViewer(key,next)
+    publishTab(key,next.tabs.find(t=>t.id===id)!)
     return {_viewerState:{...state._viewerState,[key]:next}}
   }),
 
@@ -420,7 +555,7 @@ export const useStore = create<AppState>((set, get) => ({
     const existing = state._viewerState[key]?.tabs.find(t=>t.type==='browser' && t.browser?.history[t.browser.index]===url)
     if (existing) {
       const current=state._viewerState[key], next={...current,activeTabId:existing.id}
-      set({_viewerState:{...state._viewerState,[key]:next}});persistViewer(key,next);return
+      set({_viewerState:{...state._viewerState,[key]:next}});persistViewer(key,next);publishSelection(key,existing.id);return
     }
     const id = `browser:${uiId()}`
     state.openTab({id,path:id,name:url?new URL(url).host:'새 웹 탭',type:'browser',content:'',lang:'',browser:{history:url?[url]:[],index:url?0:-1}},key)
@@ -435,6 +570,7 @@ export const useStore = create<AppState>((set, get) => ({
       return {...tab,name:new URL(url).host,browser:{history,index:history.length-1}}
     })
     const next={...current,tabs};persistViewer(key,next)
+    const moved=tabs.find(t=>t.id===id);if(moved)publishTab(key,moved)
     return {_viewerState:{...state._viewerState,[key]:next}}
   }),
   stepBrowser: (id, delta, key) => set(state => {
@@ -446,6 +582,7 @@ export const useStore = create<AppState>((set, get) => ({
       return url?{...tab,name:new URL(url).host,browser:{...tab.browser,index}}:tab
     })
     const next={...current,tabs};persistViewer(key,next)
+    const moved=tabs.find(t=>t.id===id);if(moved)publishTab(key,moved)
     return {_viewerState:{...state._viewerState,[key]:next}}
   }),
 
@@ -458,11 +595,16 @@ export const useStore = create<AppState>((set, get) => ({
       try { tab = {...tab, viewState: JSON.parse(localStorage.getItem(`agentboard.fileView.${activeId}:${tab.path}`) || 'null') || tab.viewState} } catch {}
       if (tab.version !== undefined && !tab.dirty && tab.disk === undefined) tab = {...tab, disk: tab.content}
     }
+    // A tab another device opened, whose text hasn't arrived here, takes the text just read.
+    const filled = existing && (existing.pending || existing.missing) && !tab.pending && tab.version !== undefined
+      ? {...existing, content: tab.content, version: tab.version, disk: tab.content, pending: false, missing: false} : existing
     const nextVs = existing
-      ? { ...cur, activeTabId: existing.id }
+      ? { tabs: filled === existing ? cur.tabs : cur.tabs.map(t => t === existing ? filled! : t), activeTabId: existing.id }
       : { tabs: [...cur.tabs, tab], activeTabId: tab.id }
     set({ _viewerState: { ..._viewerState, [activeId]: nextVs } })
     persistViewer(activeId, nextVs)
+    if (!existing) publishTab(activeId, tab)
+    if (cur.activeTabId !== nextVs.activeTabId) publishSelection(activeId, nextVs.activeTabId)
   },
 
   closeTab: (id, key) => {
@@ -484,6 +626,7 @@ export const useStore = create<AppState>((set, get) => ({
       const nextVs = { tabs: next, activeTabId: nextActive }
       set({ _viewerState: { ..._viewerState, [activeId]: nextVs } })
       persistViewer(activeId, nextVs)
+      if (tab && isShared(tab)) publishSessionView({action: 'tab-close', key: activeId, id}, activeId)
     }
     const tab = get()._viewerState[activeId]?.tabs.find(t => t.id === id)
     if (tab?.dirty && isEditableFile(tab)) {
@@ -576,25 +719,35 @@ export const useStore = create<AppState>((set, get) => ({
       }
       saved = {tabs: legacyTabs, activeTabId: legacyTabs[0]?.id}
     }
+    // Every device opens the workspace's shared tabs; tabs kept here before
+    // sharing start the shared list when it has none yet.
+    const shared = state._sharedTabs[key]
+    const terminal = (id: string, sessionId?: string): ViewerTab | null => {
+      const session = sessionId ? get().sessions[sessionId] : undefined
+      if (!session || get().hiddenSessions.includes(completionKey(session)) || workspaceId(session.cwd || '~', session.host || 'local') !== key) return null
+      return {id, path: id, name: sessionLabel(session, get().titles), type: 'terminal', content: '', lang: '', sessionId}
+    }
+    let onHub = false
+    try { onHub = JSON.parse(key)[0] === 'local' } catch { /* not a workspace key */ }
     const restored: ViewerTab[] = []
-    for (const tab of saved.tabs || []) {
+    for (const tab of shared ? shared.map(tabFromShared) : saved.tabs || []) {
+      if (tab.type === 'terminal') {
+        const open = terminal(tab.id, tab.sessionId || tab.id.slice('terminal:'.length))
+        if (open) restored.push(open)
+        continue
+      }
       if (tab.type === 'browser') {
         const history=(tab.browser?.history||[]).map(browserUrl).filter((url):url is string=>!!url).slice(-50)
         const index=Math.max(-1,Math.min(history.length-1,tab.browser?.index??history.length-1))
         restored.push({...tab,content:'',browser:{history,index}});continue
       }
-      if (tab.type === 'terminal') {
-        const session = tab.sessionId ? get().sessions[tab.sessionId] : undefined
-        if (session && !get().hiddenSessions.includes(completionKey(session)) && workspaceId(session.cwd || '~', session.host || 'local') === key) restored.push({...tab, content: ''})
-        continue
-      }
-      try { if (JSON.parse(key)[0] !== 'local') continue } catch { continue }
+      // Files are read from the hub's disk, so a remote workspace has none.
+      if (!onHub || tab.type === 'diff' || tab.id.startsWith('log:')) continue
       if (tab.type === 'pdf' || tab.type === 'image') { restored.push({...tab, content: tab.content || ''}); continue }
-      try {
-        const res = await api.readFile(tab.path)
-        restored.push({...tab, content: res.content || '', version: res.version, disk: res.content || ''})
-      } catch { /* file disappeared */ }
+      if (readsFile(tab)) restored.push(shared ? rememberedView(key, tab) : {...tab, content: '', pending: true})
     }
+    if (!shared && get()._sessionViewReady)
+      publishSessionView({action: 'tab-seed', key, tabs: restored.map(sharedTab).filter(Boolean)}, key)
     set(current => {
       const latest = current._viewerState[key]
       const latestTabs = latest?.tabs || []
@@ -603,8 +756,10 @@ export const useStore = create<AppState>((set, get) => ({
         const session=current.sessions[t.sessionId]
         return !!session && !current.hiddenSessions.includes(completionKey(session))
       })
-      const chosen = latest === baseline ? saved?.activeTabId : latest?.activeTabId
-      const activeTabId = tabs.some(t => t.id === chosen) ? chosen! : tabs[0]?.id || null
+      // This device's last tab here, unless it is continuing another device's.
+      const choices = [handoff.get(key), latest === baseline ? saved?.activeTabId : latest?.activeTabId, current._sharedSelected[key]]
+      handoff.delete(key)
+      const activeTabId = choices.find(id => id && tabs.some(t => t.id === id)) || tabs[0]?.id || null
       const active = tabs.find(t => t.id === activeTabId)
       const vs = { tabs, activeTabId }
       persistViewer(key, vs)
@@ -613,6 +768,8 @@ export const useStore = create<AppState>((set, get) => ({
     })
     restoringViewers.delete(key)
     if(get()._sessionOrders[key]?.length)get().ensureSessionTabs(key)
+    // The workspace shows at once; each file's text follows from disk.
+    await Promise.all((get()._viewerState[key]?.tabs || []).filter(t => t.pending).map(t => readTab(key, t)))
   },
 
   ensureSessionTabs: (key) => set(state => {
@@ -651,6 +808,7 @@ export const useStore = create<AppState>((set, get) => ({
     tabs.splice(tabs.findIndex(t => t.id === target) + (after ? 1 : 0), 0, item)
     const order=tabs.filter(t=>t.type==='terminal'&&t.sessionId&&state.sessions[t.sessionId]).map(t=>completionKey(state.sessions[t.sessionId!]))
     publishSessionView({action:'order',key,items:order})
+    publishSessionView({action:'tab-order',key,items:tabs.filter(t=>t.type==='terminal'||isShared(t)).map(t=>t.id)},key)
     const next = {...current, tabs}; persistViewer(key, next)
     return {_viewerState: {...state._viewerState, [key]: next}}
   }),
@@ -662,6 +820,7 @@ export const useStore = create<AppState>((set, get) => ({
     const nextVs = { ...cur, activeTabId: id }
     set({ _viewerState: { ..._viewerState, [activeId]: nextVs } })
     persistViewer(activeId, nextVs)
+    if (cur.activeTabId !== id) publishSelection(activeId, id)
   },
 
   removeSession: (id) => {
