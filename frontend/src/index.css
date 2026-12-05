@@ -2211,7 +2211,8 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 .conversation-picker select { width:100%; min-width:0; padding:8px; background:var(--bg-secondary); color:var(--text-primary); border:1px solid var(--border); border-radius:var(--radius-sm); }
 .conversation-notice { margin:0; padding:6px 0; font-size:var(--fs-sm); color:var(--text-secondary); }
 .conversation-previous { display:block; margin:0 auto 16px; }
-.conversation-latest { position:absolute; bottom:12px; right:16px; border-radius:var(--radius-full); background:var(--bg-tertiary); border:1px solid var(--border-strong); }
+/* Above the footer line. */
+.conversation-view > .scroll-bottom-btn { bottom:32px; }
 .conversation-fallback { margin:0; padding:6px 12px; font-size:var(--fs-xs); color:var(--text-secondary); border-bottom:1px solid var(--border); }
 /* The live bottom of the terminal under a conversation: status, input box, questions. */
 .terminal-tail { flex:0 0 auto; max-height:45%; display:flex; flex-direction:column; border-top:1px solid var(--border); background:var(--bg-primary); }

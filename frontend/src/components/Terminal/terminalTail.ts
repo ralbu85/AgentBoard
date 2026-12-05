@@ -10,6 +10,8 @@ const rule = (line: string) => { const text = line.trim(); return text.length >=
 // An answer's own bullet (●, ⏺, ⎿) is the conversation's, not status.
 const status = (line: string) => /^\s*[·✢✳✶✻✽*\u2801-\u28ff]\s+\S/.test(line) || /esc to (interrupt|cancel)/i.test(line)
 const promptLead = /^\s*[›❯>](\s|$)/
+// Lines hanging under a status line: Antigravity's "└ …", Claude Code's "⎿ Tip: …".
+const hanging = (line: string) => /^\s*[└├│⎿]/.test(line)
 
 /** Where the bottom part of a screen starts that only the terminal shows. */
 export function tailStart(lines: string[]): number {
@@ -30,9 +32,11 @@ export function tailStart(lines: string[]): number {
     for (let i = end - 1; i >= Math.max(0, end - 8); i--) if (promptLead.test(lines[i])) { prompt = i; break }
     start = prompt >= 0 ? prompt : Math.max(0, end - 8)
   }
-  // The status line above it ("✻ Thinking… · esc to interrupt"), across one blank row.
-  for (let i = start - 1, blanks = 0; i >= Math.max(0, start - 3); i--) {
+  // The status line above it ("✻ Thinking… · esc to interrupt", "⣽  Reading… 2m 17s") with
+  // the lines hanging under it, across one blank row. Hanging lines alone are the answer's.
+  for (let i = start - 1, blanks = 0; i >= Math.max(0, start - 6); i--) {
     if (!lines[i].trim()) { if (++blanks > 1) break; continue }
+    if (hanging(lines[i])) continue
     if (status(lines[i])) start = i
     break
   }

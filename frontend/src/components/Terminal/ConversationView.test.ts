@@ -7,6 +7,7 @@ let container:HTMLDivElement,root:Root
 beforeEach(()=>{
   ;(globalThis as any).IS_REACT_ACT_ENVIRONMENT=true
   container=document.createElement('div');document.body.append(container);root=createRoot(container)
+  vi.stubGlobal('ResizeObserver',class {observe(){} disconnect(){}})
 })
 afterEach(()=>{act(()=>root.unmount());container.remove();vi.unstubAllGlobals();vi.useRealTimers()})
 it('renders safe Markdown without automatic remote image requests or unsafe links',()=>{

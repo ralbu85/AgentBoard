@@ -11,6 +11,7 @@ interface ToolRun extends Entry {result?:Entry}
 type Item = {kind:'entry';entry:Entry} | {kind:'tools';id:string;runs:ToolRun[]}
 
 const POLL = 2000
+const PROVIDERS: Record<string, string> = {claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity'}
 const order=(id:string)=>{const [offset,index]=id.split(':').map(Number);return offset*1000+(index||0)}
 
 export function conversationHtml(text:string){
@@ -97,14 +98,17 @@ function ToolGroup({runs,detail}:{runs:ToolRun[];detail:(run:ToolRun)=>Promise<{
 
 export function ConversationView({sessionId,onUnavailable}:{sessionId:string;onUnavailable?:()=>void}){
   const [page,setPage]=useState<Page>(),[error,setError]=useState(''),[loading,setLoading]=useState(true)
-  const [pick,setPick]=useState(false),[revision,setRevision]=useState(0),[newer,setNewer]=useState(false)
+  const [pick,setPick]=useState(false),[revision,setRevision]=useState(0),[newer,setNewer]=useState(false),[away,setAway]=useState(false)
   const area=useRef<HTMLDivElement>(null),current=useRef<Page|undefined>(undefined),busy=useRef(false),alive=useRef(0)
+  // A session opens at its latest message and stays there until the reader scrolls up.
+  const follow=useRef(true)
   const unavailable=useRef(onUnavailable);unavailable.current=onUnavailable
   const atBottom=()=>!area.current||area.current.scrollHeight-area.current.clientHeight-area.current.scrollTop<24
   const selecting=()=>{const selection=window.getSelection();return !!(selection&&!selection.isCollapsed&&area.current?.contains(selection.anchorNode))}
   const url=(query='')=>`/api/conversations/${encodeURIComponent(sessionId)}${query}`
   const apply=(next:Page,how:'replace'|'older'|'newer')=>{
-    const el=area.current,follow=atBottom()&&!selecting(),oldHeight=el?.scrollHeight||0,oldTop=el?.scrollTop||0
+    const el=area.current,stick=how==='replace'||how==='newer'&&follow.current&&!selecting(),oldHeight=el?.scrollHeight||0,oldTop=el?.scrollTop||0
+    if(how==='older')follow.current=false
     const existing=current.current
     if(existing&&how!=='replace'){
       const merged=new Map([...existing.entries,...next.entries].map(e=>[e.id,e]))
@@ -112,16 +116,16 @@ export function ConversationView({sessionId,onUnavailable}:{sessionId:string;onU
         before:how==='older'?next.before:existing.before,end:how==='newer'?next.end:existing.end}
     }
     current.current=next;setPage(next);setError('')
-    if(how==='newer'&&next.entries.length!==existing?.entries.length&&!follow)setNewer(true)
+    if(how==='newer'&&next.entries.length!==existing?.entries.length&&!stick)setNewer(true)
     requestAnimationFrame(()=>{
       if(!el||el!==area.current)return
       if(how==='older')el.scrollTop=oldTop+el.scrollHeight-oldHeight
-      else if(how==='replace'||follow)el.scrollTop=el.scrollHeight
+      else if(stick)el.scrollTop=el.scrollHeight
     })
   }
   useEffect(()=>{
     const generation=++alive.current,controller=new AbortController()
-    current.current=undefined;setPage(undefined);setLoading(true);setError('');setNewer(false);busy.current=false
+    current.current=undefined;setPage(undefined);setLoading(true);setError('');setNewer(false);setAway(false);busy.current=false;follow.current=true
     const get=async(query:string)=>{
       const response=await fetch(url(query),{credentials:'include',signal:controller.signal,cache:'no-store'})
       const data=await response.json()
@@ -159,6 +163,16 @@ export function ConversationView({sessionId,onUnavailable}:{sessionId:string;onU
     document.addEventListener('visibilitychange',shown)
     return()=>{controller.abort();clearInterval(timer);document.removeEventListener('visibilitychange',shown);alive.current++}
   },[sessionId,revision])
+  // The strip below appearing, code colours and diagrams drawn late: heights change
+  // after a page is shown, so a view at the bottom is put back there.
+  useEffect(()=>{
+    const el=area.current
+    if(!el)return
+    const keep=new ResizeObserver(()=>{if(follow.current&&!selecting())el.scrollTop=el.scrollHeight})
+    keep.observe(el)
+    if(el.firstElementChild)keep.observe(el.firstElementChild)
+    return()=>keep.disconnect()
+  },[])
   const previous=async()=>{
     if(page?.before==null||busy.current)return
     const generation=alive.current;busy.current=true;setLoading(true)
@@ -191,12 +205,12 @@ export function ConversationView({sessionId,onUnavailable}:{sessionId:string;onU
         <p>{page?.reason||'이 터미널에서 사용한 대화를 선택하세요.'}</p>
         <select aria-label="연결할 원본 대화" value={page?.binding==='manual'?page.source:''} disabled={loading} onChange={event=>void bind(event.target.value)}>
           <option value="">자동 연결</option>
-          {page?.choices.map(choice=><option key={choice.key} value={choice.key}>{choice.provider} · {choice.timestamp.slice(0,16).replace('T',' ')} · {choice.id.slice(0,8)}</option>)}
+          {page?.choices.map(choice=><option key={choice.key} value={choice.key}>{PROVIDERS[choice.provider]||choice.provider} · {choice.timestamp.slice(0,16).replace('T',' ')} · {choice.id.slice(0,8)}</option>)}
         </select>
       </div>}
     </div>}
     {loading&&!page&&<p className="conversation-notice" role="status">대화를 불러오는 중…</p>}
-    <div className="conversation-scroll" ref={area} onScroll={()=>{if(newer&&atBottom())setNewer(false)}}><div className="conversation-column">
+    <div className="conversation-scroll" ref={area} onScroll={()=>{const bottom=atBottom();follow.current=bottom;setAway(!bottom);if(bottom)setNewer(false)}}><div className="conversation-column">
       {page?.before!=null&&<button className="btn conversation-previous" disabled={loading} onClick={()=>void previous()}>이전 대화 불러오기</button>}
       {page?.available&&!items.length&&<p className="conversation-notice">아직 표시할 메시지가 없습니다.</p>}
       {items.map(item=>item.kind==='tools'
@@ -208,9 +222,13 @@ export function ConversationView({sessionId,onUnavailable}:{sessionId:string;onU
         :<p key={item.entry.id} className="conversation-notice">{item.entry.text}</p>)}
     </div></div>
     <div className="conversation-footer">
-      {page?.available&&<span>{page.provider} · {page.binding==='manual'?'선택한 대화':'자동 연결'}</span>}
-      <button className="btn btn-xs" onClick={()=>setPick(v=>!v)}>대화 연결</button>
+      {page?.available&&<span>{PROVIDERS[page.provider||'']||page.provider} · {page.binding==='manual'?'직접 고른 대화':'자동으로 찾은 대화'}</span>}
+      {/* A conversation found automatically can't be swapped by hand; only a chosen one can. */}
+      {page?.binding==='manual'&&<button className="btn btn-xs" onClick={()=>setPick(v=>!v)}>다른 대화 고르기</button>}
     </div>
-    {newer&&<button className="btn conversation-latest" onClick={()=>{area.current?.scrollTo({top:area.current.scrollHeight});setNewer(false)}}>새 메시지 ↓</button>}
+    {(away||newer)&&<button className="scroll-bottom-btn" aria-label="맨 아래로" title="맨 아래로"
+      onClick={()=>{follow.current=true;area.current?.scrollTo({top:area.current.scrollHeight});setNewer(false);setAway(false)}}>
+      <span className="sb-arrow">↓</span><span className="sb-text">{newer?' 새 메시지':' 맨아래'}</span>
+    </button>}
   </div>
 }

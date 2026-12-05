@@ -30,6 +30,14 @@ describe('the bottom part of the screen only the terminal shows', () => {
     expect(working.slice(tailStart(working))).toEqual(['⣷  Working...', rule, '>', rule, 'esc to cancel                    auto · Gemini 4 Neon · low'])
     const idle = [...answer, rule, '>', rule, '? for shortcuts                  auto · Gemini 4 Neon · low']
     expect(tailStart(idle)).toBe(answer.length)
+    // The status line keeps its elapsed time and the line hanging under it.
+    const busy = [...answer, '● Ran 1 command (ls)', '⣽  Reading the notes to check the table... 2m 17s', '└ Tip: press ctrl+o to expand', rule, '>', rule, 'esc to cancel']
+    expect(busy.slice(tailStart(busy))[0]).toMatch(/^⣽ .*2m 17s$/)
+    const tip = [...answer, '✻ Thinking… (12s · esc to interrupt)', '  ⎿  Tip: use /clear', '', rule, '❯ ', rule, '  ? for shortcuts']
+    expect(tip.slice(tailStart(tip))[0]).toMatch(/^✻ Thinking/)
+    // A tool's output hanging under the answer's bullet stays in the conversation.
+    const output = [...answer, '⏺ Bash(ls)', '  ⎿  a.txt', '', rule, '❯ ', rule, '  ? for shortcuts']
+    expect(tailStart(output)).toBe(output.length - 4)
   })
   it('never takes numbered text for a question', () => {
     expect(choices(['  2. second step only'])).toEqual([])
