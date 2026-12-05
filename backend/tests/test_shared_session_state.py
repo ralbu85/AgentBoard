@@ -168,3 +168,28 @@ def test_remote_offline_inventory_is_identical_for_new_and_existing_devices(tmp_
     assert not state.snapshot(registry.mirror())['sessions'][0]['completionUnread']
     conn.update_from({'type': 'session-inventory', 'sessions': []})
     assert state.snapshot(registry.mirror())['sessions'] == []
+
+
+def test_a_screen_only_viewer_gets_each_snapshot_cut_to_its_screen_rows(monkeypatch):
+    monkeypatch.setattr(ws.push, 'maybe_push', lambda msg: None)
+    async def scenario():
+        class Socket:
+            client_state = SimpleNamespace(name='CONNECTED')
+            def __init__(self):
+                self.send_text = AsyncMock()
+        strip, terminal = Socket(), Socket()
+        monkeypatch.setattr(ws, 'clients', {strip, terminal})
+        monkeypatch.setattr(ws, '_viewers_of', lambda pid: [strip, terminal])
+        await ws._handle_msg({'type': 'screen-only', 'id': '3', 'on': True}, strip)
+        rows = [f'history {i}' for i in range(5)] + ['screen 1', 'screen 2']
+        snapshot = {'type': 'snapshot', 'id': '3', 'rows': 2, 'data': '\r\n'.join(rows) + '\r\x1b[1A', 'wrappedRows': [1, 5]}
+        ws.broadcast(snapshot)
+        await asyncio.sleep(0)
+        assert json.loads(strip.send_text.call_args.args[0]) == {**snapshot, 'type': 'screen', 'data': 'screen 1\r\nscreen 2\r\x1b[1A', 'wrappedRows': [0]}
+        assert json.loads(terminal.send_text.call_args.args[0]) == snapshot
+        # Back in the terminal, the whole history arrives again.
+        await ws._handle_msg({'type': 'screen-only', 'id': '3', 'on': False}, strip)
+        ws.broadcast(snapshot)
+        await asyncio.sleep(0)
+        assert json.loads(strip.send_text.call_args.args[0]) == snapshot
+    asyncio.run(scenario())

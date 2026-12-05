@@ -42,6 +42,7 @@ The hub is a pure relay for remote hosts: it never runs streamer/tmux for a remo
 - `tmux.py` — async tmux command wrappers
 - `screen_guard.py` + `bin/claude` — a session's `claude` runs behind this relay, which keeps the rows Claude Code's repaints erase (stdlib only, its own process)
 - `ws.py` — WebSocket endpoint, auth check, message routing, broadcast
+- `conversations.py` + `routes_conversation.py` — an agent's transcript as the 대화 view shows it (messages, one-line tool runs, commands), read from where the last read ended; the session's transcript comes from `task_titles.exact_source`; `antigravity.py` reads Antigravity's (`agy`) conversations, SQLite files of protobuf steps
 - `routes_session_view.py` — what every device shows the same: session-tab visibility/order, each workspace's other open tabs, the workspace list, and the last tab picked anywhere (`.session-view.json`)
 - `routes_session.py` — REST: login, workers, spawn, kill, input, key, health
 - `routes_file.py` — REST: browse, files, read / write / upload (path-traversal safe)
@@ -65,7 +66,7 @@ The hub is a pure relay for remote hosts: it never runs streamer/tmux for a remo
 - `types.ts`, `globals.d.ts` — shared types
 - `components/Terminal/`
   - `TerminalManager.ts` — xterm.js lifecycle, mobile scroll, snapshot/screen application
-  - `TerminalPane.tsx` — terminal container + scroll-to-bottom button
+  - `TerminalPane.tsx` — terminal container + scroll-to-bottom button; an agent session opens on 대화 (`ConversationView.tsx`, remembered in `agentboard.output.view`) with the terminal's live bottom under it (`TerminalTail.tsx`, `terminalTail.ts`)
   - `InputCard.tsx` — input textarea + quick keys (a desktop folds them behind ⌨, remembered in `agentboard.input.keys`; phones always show them), and 🎤 on desktop (`voiceInput.ts`: records, sends to `/api/transcribe`, puts the words at the caret)
 - `components/Sidebar/` — session list with filter, mobile overlay
 - `components/Viewer/` — split layout, code editor, file content, PDF, Jupyter notebook (runs cells; markdown cells edit where they are rendered), resizer
@@ -118,7 +119,7 @@ cd frontend && npm run dev
 - Native iPhone selection/menu stays enabled. Copy maps visual wrapping back to source text.
 - Enter in the phone input adds a newline; only Send submits.
 - Mobile never resizes the shared PTY or automatically shrinks the font.
-- Original-message reading is available through the authenticated conversation view.
+- Agent sessions read from their transcript (대화) by default on every device; the terminal is one click away.
 - See `docs/terminal-viewports.md` for source limitations and verification status.
 - All browsers, including demos/tests, must follow `AGENTS.md`: non-root and sandbox enabled.
 
@@ -188,6 +189,15 @@ cd frontend && npm run dev
 - **Re-wrapping must stay cheap; it runs on every snapshot.** A 2000-row history took ~150–220 ms to re-wrap, mostly re-reading the same colour codes and measuring characters one at a time. SGR sequences are now parsed once each, rows that fit skip character splitting, and `wrapText` keeps 5000 wrapped rows. The next snapshot repeats nearly every row, so it now takes ~70 ms, with output byte-identical on the captures.
 - **Claim from recent input, never from `document.hasFocus()` or heartbeats.** A browser left open on another PC is still visible and can still report focus. With either signal, two machines fought over the width every 5 s. A claim now sets only the width new sessions start at.
 - **Batch liveness checks — one `list-sessions`, not N `has-session`.** `_poll_background` forked `tmux has-session` per session every 2 s (17 sessions = 17 forks/cycle). `list_sessions()` returns all live names in one call; empty set == server down == all dead. (The per-session `display_info`+tail capture for state detection still forks 2×/session/cycle — that's the dominant background cost, a later optimization.)
+
+### Conversation view (대화) and the terminal's bottom
+- **An agent's text comes from its transcript; the terminal can't give paragraphs back.** Claude Code breaks its answer into rows at the session's width and ends each row with a newline. In 12 live sessions on 2026-12-05, tmux marked 0–1 of ~3000 rows as soft-wrapped. A phone or a narrow pane wraps those rows again and can't tell a paragraph's end from a width break, which is where "여기저기서 깨진다" came from. Every re-wrap repair stays a guess. The transcript keeps the original markdown, so agent sessions open on 대화 and each device lays it out at its own width (tables and code scroll inside their own block). The terminal is one click away, remembered in `agentboard.output.view`. A session whose transcript isn't found falls back to it on its own.
+- **Find the transcript through Claude Code's per-process registry, never the newest file.** Claude closes its log between writes, so searching open descriptors matched 4 of 31 live agent sessions. `task_titles.exact_source` matched 27 in ~3 ms: it reads `~/.claude/sessions/<pid>.json` and accepts it only when the process start time matches. The 4 it missed had two agents in one pane or no registry; they fall back to choosing by hand.
+- **Bind `agy` by its presence lock, never by an open conversation file.** Antigravity keeps each conversation in `~/.gemini/antigravity-cli/conversations/<id>.db` (SQLite, one protobuf step per row; `antigravity.py` reads the fields matched on CLI 1.5.23). After `/clear` it still holds the old file open, but it moves its `presence/<id>.lock` to the new conversation, so the lock names the one on screen. It bound 3 of 4 live `agy` sessions on 2026-12-05; the fourth held no lock. A tool step is written again when it finishes and an answer while it streams (status 2 and 8; 3, 6, 7 are final), so `end` is the first step that may still change. A failed command is still a finished step: its result says `Command exited with code N`.
+- **Read a transcript from where the last read ended.** The first 대화 view repeated three things on every 3 s poll: it scanned every transcript of every project (158 files, 3.6 GB), read the process table twice, and parsed the last 4 MB. That was ~0.3 s of CPU and 31–114 KB per viewer. A page now returns its `end`, and `?after=<end>` reads only the records appended since: 0.1 ms and ~100 bytes when nothing is new. A first page takes ~35 ms and ~40 KB.
+- **Conversation text is ~1.5% of a transcript.** Tool results are 65% and reasoning 12%. A page carries messages and one-line tool runs (name, what it acted on, ✓/✕). A run's input and output are read only when it is opened (`/tool`). Reasoning is never shown.
+- **What exists only on the terminal stays live under the conversation.** That is the status line, the input box, and any question the agent asks (permission prompts, choice lists, the folder-trust question). `terminalTail` starts the strip at Claude's input-box rule, at a question's rule, or at Codex's prompt, with the status line above it. It re-wraps the strip like the phone does. Numbered choices become buttons that send their digit.
+- **The strip needs screens, not history.** The page sends `screen-only`, and the server cuts each snapshot it sends that page to the screen rows: 220–330 KB becomes ~5 KB. The server forgets this on a reconnect, so `ws.ts` sends it again before `active`.
 
 ### Tabs across devices
 - **Open tabs are shared; the tab in view is not.** A device's file and web tabs, their order and the workspace list used to live in that browser's localStorage, so the desktop app, Chrome and a phone each showed different tabs. They now live in `.session-view.json` (`tabs`, `workspaces`), and every device follows changes made on another. Picking a tab is stored with the device's id, but nobody follows it live, because two screens in view would pull each other along. A device that comes back continues on the last pick made elsewhere while it was away (`continueElsewhere`): a page shown again after being hidden, or opened fresh. Diffs and captured logs stay on the device that made them.
@@ -373,12 +383,14 @@ cd frontend && npm run dev
 - `POST /api/push/subscribe` — `{endpoint, keys, expirationTime}` store a browser push subscription
 - `POST /api/push/unsubscribe` — `{endpoint}`
 - `GET  /api/capture?id=` — full scrollback of a local session as plain text (for "전체 로그"; remote returns an error)
+- `GET  /api/conversations/{id}?before=&after=&source=&limit=` — the session's transcript: the latest page, an older page (`before`), or what was appended since a page's `end` (`after`); `PUT` chooses one by hand when none is found
+- `GET  /api/conversations/{id}/tool?at=&tool=&source=` — one tool run's input and output
 - `GET|POST /api/session-view` — shared tabs: `visibility`/`order` (sessions), `tab-open`/`tab-close`/`tab-order`/`tab-select`/`tab-seed`, `workspace-add`/`-hide`/`-restore`/`-order`/`-seed`
 - `GET  /api/health` — readiness probe (used by `deploy.sh`)
 - `GET  /api/transcribe` — `{available}`: whether this server has voice input; `POST /api/transcribe/warm` — load the model while someone speaks; `POST /api/transcribe` — raw audio body (≤25 MiB) → `{text}`
 
 ### WebSocket (`/ws`)
-- Client → server: `resize`, `active`, `resync`, `viewport`, `viewport-release`, `session-sync` (`{viewRevision}`), `desktop-width`, `title`, `key`, `terminal-input`, `input`
+- Client → server: `resize`, `active`, `resync`, `viewport`, `viewport-release`, `screen-only` (`{id, on}`: this page shows only the screen's bottom, so snapshots reach it cut to the screen rows), `session-sync` (`{viewRevision}`), `desktop-width`, `title`, `key`, `terminal-input`, `input`
 - Server → client: `spawned`, `snapshot`, `screen`, `stream`, `status`, `removed`, `cwd`, `aiState`, `info`, `title`, `titles` (remote msgs also carry `host`/`hostLabel`)
 
 ### WebSocket (`/agent-ws`) — remote agents only

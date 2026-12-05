@@ -12,6 +12,18 @@ for part in "${parts[@]}"; do
 done
 real=$(PATH=$rest command -v claude) || { echo "claude: command not found" >&2; exit 127; }
 if [ -t 0 ] && [ -t 1 ] && [ -n "$TMUX_PANE" ] && [ -x "$AGENTBOARD_PYTHON" ]; then
+  # A Claude Code that inherits another one's child-session marker saves no
+  # transcript, and the 대화 view needs it. A marker set by a Claude Code that
+  # isn't this pane's ancestor came in through the tmux server's environment.
+  if [ -n "$CLAUDE_CODE_CHILD_SESSION$CLAUDE_PID" ]; then
+    pid=$$ ancestor=
+    while [ "${pid:-1}" -gt 1 ]; do
+      [ "$pid" = "$CLAUDE_PID" ] && ancestor=1 && break
+      stat=$(cat "/proc/$pid/stat" 2>/dev/null) || break
+      read -ra fields <<< "${stat##*) }"; pid=${fields[1]}
+    done
+    [ -z "$ancestor" ] && unset CLAUDECODE CLAUDE_CODE_CHILD_SESSION CLAUDE_CODE_ENTRYPOINT CLAUDE_CODE_EXECPATH CLAUDE_CODE_SESSION_ATTENDED CLAUDE_CODE_SESSION_ID CLAUDE_PID
+  fi
   # The name tmux reports for the pane; tmux.display_info shows it as claude.
   exec -a agentboard-guard "$AGENTBOARD_PYTHON" -I "$guard" "$real" "$@"
 fi

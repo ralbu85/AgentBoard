@@ -6,10 +6,18 @@ import { notifyActive } from '../../ws'
 import * as TM from './TerminalManager'
 import { AgentIcon } from '../AgentIcon'
 import {ConversationView} from './ConversationView'
+import {TerminalTail} from './TerminalTail'
+import type {Session} from '../../types'
 import { SessionStatusBadge } from '../SessionStatusBadge'
 import { sessionStatus } from '../../sessionStatus'
 
 import '@xterm/xterm/css/xterm.css'
+
+// An agent's output reads best from its transcript (대화); the terminal stays
+// one click away and is what every other program shows.
+const OUTPUT_VIEW = 'agentboard.output.view'
+const prefersTerminal = () => { try { return localStorage.getItem(OUTPUT_VIEW) === 'terminal' } catch { return false } }
+export const isAgentSession = (s?: Session) => !!s && (s.host || 'local') === 'local' && /claude|codex|antigravity|(?:^|[\s/])agy(?=\s|$)/i.test(`${s.process || ''} ${s.cmd || ''}`)
 
 export function TerminalPane({ sessionId }: { sessionId?: string }) {
   const containerRef = useRef<HTMLDivElement>(null)
@@ -18,11 +26,19 @@ export function TerminalPane({ sessionId }: { sessionId?: string }) {
   const [readability, setReadability] = useState(TM.getReadability)
   const changeReadability = (patch: Partial<ReturnType<typeof TM.getReadability>>) => { TM.setReadability(patch); setReadability(TM.getReadability()) }
   const [showScrollBtn, setShowScrollBtn] = useState(false)
-  const [conversation,setConversation]=useState(false)
   const isMobile = TM.isMobileViewport
   const currentState = useStore(s => activeId ? s.effectiveState(activeId) : null)
   const agentSession = useStore(s => activeId ? s.sessions[activeId] : undefined)
   const stateInfo = sessionStatus(agentSession, currentState)
+  const agent = isAgentSession(agentSession)
+  const [choice, setChoice] = useState<'conversation' | 'terminal' | null>(null)
+  const [fallback, setFallback] = useState(false)
+  useEffect(() => { setChoice(null); setFallback(false) }, [activeId])
+  const conversation = choice ? choice === 'conversation' : agent && !prefersTerminal() && !fallback
+  const choose = (view: 'conversation' | 'terminal') => {
+    setChoice(view); setFallback(false)
+    try { localStorage.setItem(OUTPUT_VIEW, view) } catch { /* private mode */ }
+  }
   // Full-screen apps scroll via the app (PageUp forwarded), so xterm's own
   // scroll state can't tell us — always offer the jump-to-bottom button there.
   const btnVisible = showScrollBtn || !!altScreen
@@ -104,29 +120,33 @@ export function TerminalPane({ sessionId }: { sessionId?: string }) {
     <div className="terminal-pane-shell">
       <div className="terminal-toolbar">
         {activeId&&<div className="terminal-reading-mode" aria-label="출력 보기">
-          <button aria-pressed={!conversation} onClick={()=>setConversation(false)}>터미널</button>
-          <button aria-pressed={conversation} disabled={agentSession?.host!=='local'&&!!agentSession?.host} onClick={()=>setConversation(true)} title="원본 대화를 화면 폭에 맞춰 읽기">대화</button>
+          <button aria-pressed={!conversation} onClick={()=>choose('terminal')}>터미널</button>
+          <button aria-pressed={conversation} disabled={agentSession?.host!=='local'&&!!agentSession?.host} onClick={()=>choose('conversation')} title="에이전트가 쓴 원문을 이 화면 폭에 맞춰 읽기">대화</button>
         </div>}
-        <div className="terminal-font-controls" aria-label="터미널 가독성 설정">
+        {!conversation && <div className="terminal-font-controls" aria-label="터미널 가독성 설정">
           <button onClick={() => changeReadability({fontSize: readability.fontSize - 1})} disabled={readability.fontSize <= 12} title="터미널 글씨 작게">A−</button>
           <button onClick={() => changeReadability({fontSize: isMobile ? 12 : 15, lineHeight: 1})} title="기본 글씨 크기와 행간으로">{readability.fontSize}px</button>
           <button onClick={() => changeReadability({fontSize: readability.fontSize + 1})} disabled={readability.fontSize >= 22} title="터미널 글씨 크게">A+</button>
           <span className="terminal-width-mode" title={isMobile?'글씨 크기를 유지하고 긴 출력을 화면 폭에 맞춰 줄바꿈합니다.':'세션의 폭은 바꾸지 않습니다. 영역이 좁으면 출력을 그 폭에 맞춰 줄바꿈하고, 비슷하면 살짝 줄여 보여 줍니다.'}>{isMobile?'자동 줄바꿈':'자동 폭'}</span>
-        </div>
+        </div>}
       {activeId && (
         <div className="terminal-session-status">
           <AgentIcon session={agentSession} />
           <SessionStatusBadge status={stateInfo} />
         </div>
       )}
-      {canFullLog && (
+      {canFullLog && !conversation && (
         <button className="full-log-btn" onClick={openFullLog} title="전체 스크롤백을 뷰어에서 열기">
           📜 전체 로그
         </button>
       )}
-      {activeId && !isMobile && <button className="select-text-btn" onMouseDown={e=>e.preventDefault()} onClick={()=>void TM.copySelection(activeId)} title="선택한 텍스트 복사 (Ctrl+C / Cmd+C)">선택 복사</button>}
+      {activeId && !isMobile && !conversation && <button className="select-text-btn" onMouseDown={e=>e.preventDefault()} onClick={()=>void TM.copySelection(activeId)} title="선택한 텍스트 복사 (Ctrl+C / Cmd+C)">선택 복사</button>}
       </div>
-      {conversation&&activeId?<ConversationView key={activeId} sessionId={activeId}/>:<div ref={containerRef} className="terminal-container">
+      {fallback && !conversation && <p className="conversation-fallback">이 세션의 대화 기록을 찾지 못해 터미널로 보여 줍니다. <button className="btn btn-xs" onClick={()=>choose('conversation')}>대화 직접 선택</button></p>}
+      {conversation&&activeId?<>
+        <ConversationView key={activeId} sessionId={activeId} onUnavailable={()=>{ if (!choice) setFallback(true) }}/>
+        <TerminalTail key={`tail:${activeId}`} sessionId={activeId}/>
+      </>:<div ref={containerRef} className="terminal-container">
       {btnVisible && (
         <button
           className="scroll-bottom-btn"

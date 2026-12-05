@@ -160,35 +160,59 @@ and viewport dimensions are client concerns. Application
 history navigation (PageUp/PageDown) is still input to the shared process and
 therefore affects its output on other devices.
 
-## Separate mobile conversation view
+## Agent sessions read from their transcript (대화)
 
-The terminal toolbar now offers a separate **대화** view on both device layouts.
-It reads original user/assistant messages from local Codex/Claude JSONL records,
-so paragraphs and code wrap at the viewing device's width independently of tmux.
-The terminal remains available for shells, tools, interactive prompts and agents
-without supported records. This view does not reconstruct missing source data or
-display hidden reasoning/tool payloads.
+The terminal grid cannot give an agent's paragraphs back. Claude Code breaks
+each answer into rows at the session's width and ends every row with a newline;
+in 12 live sessions (2026-12-05) tmux marked 0–1 of about 3,000 rows as
+soft-wrapped. Every narrower view above re-wraps rows whose original breaks are
+lost. Antigravity (`agy`) writes its answers the same way (0–16 soft wraps in
+three live sessions). So a Claude, Codex or Antigravity session on the hub opens
+on **대화**: its own
+transcript, rendered as Markdown at the viewing device's width. Wide tables and
+code scroll inside their own block. Tool runs fold into one line each (name,
+what it acted on, ✓/✕), and their input and output are read only when opened.
+Reasoning is never shown. **터미널** shows the grid described above; the choice
+is remembered per device (`agentboard.output.view`), and every other program
+shows the terminal.
 
-Automatic binding requires an open transcript file descriptor or an explicit
-resume/session identifier in the nearest agent process. Transcript metadata must
-match the workspace. A latest-file/mtime heuristic is never used. If ownership
-cannot be established, users explicitly choose a conversation from that workspace.
-Manual bindings include pane and agent process start identities, so replacing an
-agent or reusing a terminal ID does not restore the previous conversation.
+The session's transcript is found through the agent's own process. An open log
+descriptor, or Claude Code's per-process registry (`~/.claude/sessions/<pid>.json`)
+when its process start time matches, identifies it. On 2026-12-05 this matched
+27 of 31 live agent sessions in about 3 ms each. The rest (two agents in one
+pane, no registry) fall back to choosing a transcript from the workspace by
+hand; the newest file is never assumed. Without a transcript the pane shows the
+terminal and says why.
 
-The authenticated API uses byte-offset pagination and stable record IDs. Old
-requests are discarded after session/source changes. Reading/selection pauses
-local updates. Source records larger than the bounded reading window may be
-omitted with an explicit notice. Remote-host transcripts are not relayed yet.
-Raw HTML is sanitized, automatic resource loads are stripped, and links require
-HTTP(S). Conversation responses are not HTTP-cached.
+Antigravity keeps each conversation in its own SQLite file
+(`~/.gemini/antigravity-cli/conversations/<id>.db`), one protobuf step per row;
+`backend/antigravity.py` reads the fields matched on CLI 1.5.23 (the user's
+text, the answer, tool calls and results, compactions). A running `agy` holds a
+lock in `presence/` for the conversation on screen only and moves it on
+`/clear`, while it keeps the old file open; the lock, not an open file, binds
+the pane. On 2026-12-05 this bound 3 of 4 live `agy` sessions; the fourth held
+no lock and falls back to choosing by hand. Steps are numbered, and a step is
+written again while its tool runs or its answer streams, so a page's `end` is the
+first step that may still change and the next read starts there.
 
-Native mobile Copy now maps selected display rows back to their logical source,
-preserving spaces, Unicode and actual newlines without adding display-wrap
-newlines to commands/URLs. Verified tmux soft wraps join; explicit breaks remain.
-Reformatted tables/status decorations retain their displayed representation when
-copied; use the original conversation view for original message text. HTTP(S)
-links spanning visual wraps keep their complete destination.
+A page returns its `end`, and the view then asks only for records appended after
+it, every 2 s: about 0.1 ms and 100 bytes when nothing is new. An offset that is
+not a record boundary, or a transcript replaced since, starts the page again.
+Remote-host transcripts are not relayed yet; those sessions show the terminal.
+
+What exists only on the terminal stays live under the conversation: the status
+line, the input box and any question the agent asks. The strip starts at Claude
+Code's or Antigravity's input-box rule, at a question's rule, or at Codex's
+prompt, with the status line (including Antigravity's braille spinner) above it, and is re-wrapped like the phone's view. Numbered choices
+also appear as buttons that send their digit. The page marks the session
+`screen-only`, so each snapshot reaches it cut to the screen rows (about 5 KB
+instead of 220–330 KB of history); the mark is sent again after a reconnect.
+
+Native Copy in the terminal maps selected display rows back to their logical
+source, preserving spaces, Unicode and actual newlines without adding
+display-wrap newlines to commands/URLs. Verified tmux soft wraps join; explicit
+breaks remain. HTTP(S) links spanning visual wraps keep their complete
+destination.
 
 ## Verification
 

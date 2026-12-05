@@ -175,7 +175,7 @@ function readWorkspaceBaseline(): Record<string, number> {
 
 export function sessionLabel(session: Session, titles: Record<string, string>): string {
   const manual = titles[session.id]?.trim()
-  const generic = /^(?:(?:claude|codex|terminal|bash|zsh)\s*[·# ]*\d+|#\d+\s*(?:claude|codex|terminal|bash|zsh))$/i
+  const generic = /^(?:(?:claude|codex|agy|terminal|bash|zsh)\s*[·# ]*\d+|#\d+\s*(?:claude|codex|agy|terminal|bash|zsh))$/i
   if (manual && !generic.test(manual)) return manual
   if (session.taskTitle?.trim()) return session.taskTitle.trim()
   if (session.autoTitle?.trim()) return session.autoTitle.trim()

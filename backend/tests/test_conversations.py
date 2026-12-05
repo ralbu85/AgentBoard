@@ -39,13 +39,18 @@ def test_inventory_matches_cwd_and_excludes_symlinks_and_nested_agents(tmp_path,
     assert found['codex:'+ID][0] == good
 
 
+def texts(page):
+    return [e['text'] for e in page['entries'] if e['kind'] == 'message']
+
+
 def test_transcript_preserves_original_text_and_filters_hidden_and_system_content(tmp_path):
     text = 'An original paragraph without terminal wrapping.\n\n    code()'
     path = write(tmp_path/'log.jsonl', [meta(), message('private', channel='analysis'),
-                                    message('system instructions', role='system'), message(text)])
+                                    message('system instructions', role='system'), message(text),
+                                    message('<environment_context>cwd</environment_context>', role='user')])
     page = c.transcript(path, 'codex')
-    assert [m['text'] for m in page['messages']] == [text]
-    assert page['before'] is None
+    assert texts(page) == [text]
+    assert page['before'] is None and page['end'] == path.stat().st_size
 
 
 def test_byte_pagination_is_stable_when_file_grows_and_ignores_partial_append(tmp_path):
@@ -54,38 +59,99 @@ def test_byte_pagination_is_stable_when_file_grows_and_ignores_partial_append(tm
     with path.open('a') as stream:
         stream.write(json.dumps(message('6'))+'\n'+ '{"type":')
     older = c.transcript(path, 'codex', before=page['before'], limit=3)
-    assert [m['text'] for m in older['messages']] == ['0','1','2']
-    assert [m['text'] for m in page['messages']] == ['3','4','5']
-    assert c.transcript(path, 'codex')['messages'][-1]['text'] == '6'
+    assert texts(older) == ['0','1','2']
+    assert texts(page) == ['3','4','5']
+    assert texts(c.transcript(path, 'codex'))[-1] == '6'
 
 
-def test_claude_skips_thinking_tools_and_sidechains(tmp_path):
-    content = [{'type':'thinking','thinking':'private'}, {'type':'tool_use','name':'exec'}, {'type':'text','text':'visible'}]
-    path = write(tmp_path/'claude.jsonl', [{'type':'assistant','message':{'role':'assistant','content':content}},
-        {'type':'user','isSidechain':True,'message':{'role':'user','content':'child'}}])
-    assert [m['text'] for m in c.transcript(path,'claude')['messages']] == ['visible']
+def test_reading_after_a_page_returns_only_what_was_appended(tmp_path):
+    path = write(tmp_path/'log.jsonl', [meta(), message('first')])
+    page = c.transcript(path, 'codex')
+    assert c.transcript(path, 'codex', after=page['end'])['entries'] == []
+    with path.open('a') as stream:
+        stream.write(json.dumps(message('second')) + '\n' + '{"type":"response_item","payl')
+    newer = c.transcript(path, 'codex', after=page['end'])
+    assert texts(newer) == ['second']
+    # The unfinished record is read once it is complete.
+    with path.open('a') as stream:
+        stream.write('oad":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"third"}]}}\n')
+    assert texts(c.transcript(path, 'codex', after=newer['end'])) == ['third']
+    # An offset that is not a record boundary, or beyond the file, starts over.
+    assert c.transcript(path, 'codex', after=page['end'] - 3)['reset']
+    assert c.transcript(path, 'codex', after=path.stat().st_size + 10)['reset']
 
 
-def setup_route(tmp_path, monkeypatch):
-    path = write(tmp_path/'log.jsonl', [meta(),message('correct conversation')])
-    candidates = {'codex:'+ID:(path,{'provider':'codex','id':ID,'timestamp':''})}
-    monkeypatch.setattr(routes,'context',AsyncMock(return_value=(SimpleNamespace(),1,candidates,'owner')))
-    monkeypatch.setattr(c,'bindings',SimpleNamespace(values={}))
-    return candidates
+def claude(role, content, **extra):
+    return {'type': role, 'timestamp': '2026-12-05T00:00:00Z', 'message': {'role': role, 'content': content}, **extra}
 
 
-def test_no_latest_file_fallback_when_process_ownership_is_unavailable(tmp_path, monkeypatch):
-    setup_route(tmp_path,monkeypatch)
-    monkeypatch.setattr(c,'exact_candidate',lambda *_:None)
-    result = asyncio.run(routes.read('1',before=None,source=None))
-    assert result['available'] is False and result['messages'] == []
+def test_claude_shows_messages_tool_runs_commands_and_compactions_but_never_reasoning(tmp_path):
+    path = write(tmp_path/'claude.jsonl', [
+        claude('user', 'Fix the tests'),
+        claude('assistant', [{'type': 'thinking', 'thinking': 'private'}, {'type': 'text', 'text': 'Running them.'},
+                             {'type': 'tool_use', 'id': 'toolu_1', 'name': 'Bash', 'input': {'command': 'npm test\n--silent', 'description': 'x'}}]),
+        claude('user', [{'type': 'tool_result', 'tool_use_id': 'toolu_1', 'is_error': True, 'content': 'failed'}]),
+        claude('user', 'child', isSidechain=True),
+        claude('user', 'injected', isMeta=True),
+        claude('user', '<command-name>/compact</command-name>\n<command-message>compact</command-message>\n<command-args>keep tests</command-args>'),
+        claude('user', '<local-command-stdout>\x1b[2mCompacted\x1b[0m</local-command-stdout>'),
+        claude('user', '<local-command-caveat>Caveat: generated by local commands</local-command-caveat>'),
+        claude('user', 'Summary of earlier conversation', isCompactSummary=True),
+    ])
+    shown = [{k: v for k, v in e.items() if k not in ('id', 'timestamp')} for e in c.transcript(path, 'claude')['entries']]
+    assert shown == [
+        {'kind': 'message', 'role': 'user', 'text': 'Fix the tests'},
+        {'kind': 'message', 'role': 'assistant', 'text': 'Running them.'},
+        {'kind': 'tool', 'tool': 'toolu_1', 'name': 'Bash', 'summary': 'npm test --silent'},
+        {'kind': 'result', 'tool': 'toolu_1', 'error': True},
+        {'kind': 'command', 'text': '/compact keep tests'},
+        {'kind': 'output', 'text': 'Compacted'},
+        {'kind': 'compact'},
+    ]
+
+
+def test_tool_details_are_read_only_when_opened(tmp_path):
+    path = write(tmp_path/'claude.jsonl', [
+        claude('assistant', [{'type': 'tool_use', 'id': 'toolu_1', 'name': 'Read', 'input': {'file_path': '/project/a.py'}}]),
+        claude('assistant', [{'type': 'text', 'text': 'meanwhile'}]),
+        claude('user', [{'type': 'tool_result', 'tool_use_id': 'toolu_1', 'content': [{'type': 'text', 'text': 'x' * 60}]}]),
+    ])
+    tool = next(e for e in c.transcript(path, 'claude')['entries'] if e['kind'] == 'tool')
+    detail = c.tool_detail(path, 'claude', int(tool['id'].split(':')[0]), 'toolu_1', size_limit=40)
+    assert json.loads(detail['input']) == {'file_path': '/project/a.py'}
+    assert detail['output'].startswith('x' * 40) and '20자 생략' in detail['output'] and detail['done'] and not detail['error']
+    assert c.tool_detail(path, 'claude', 5, 'toolu_1') is None
+
+
+def setup_route(tmp_path, monkeypatch, exact=True):
+    path = write(tmp_path/'log.jsonl', [meta(), message('correct conversation')])
+    candidates = {'codex:'+ID: (path, {'provider': 'codex', 'id': ID, 'timestamp': ''})}
+    monkeypatch.setattr(routes, 'context', AsyncMock(return_value=(SimpleNamespace(cwd='/project', session_name='term-1'), 1)))
+    monkeypatch.setattr(routes, 'manual', AsyncMock(return_value=(candidates, 'owner')))
+    monkeypatch.setattr(routes.task_titles, 'exact_source', lambda *_: (path, 'codex', '1:1') if exact else None)
+    monkeypatch.setattr(c, 'bindings', SimpleNamespace(values={}))
+    return path
+
+
+def test_the_agents_own_transcript_is_read_and_nothing_is_guessed_without_it(tmp_path, monkeypatch):
+    setup_route(tmp_path, monkeypatch)
+    result = asyncio.run(routes.read('1', before=None, after=None, source_id=None, limit=40))
+    assert result['available'] and result['binding'] == 'automatic' and result['source'] == 'codex:'+ID
+    assert texts(result) == ['correct conversation']
+    setup_route(tmp_path, monkeypatch, exact=False)
+    result = asyncio.run(routes.read('1', before=None, after=None, source_id=None, limit=40))
+    assert result['available'] is False and result['entries'] == [] and result['choices'][0]['key'] == 'codex:'+ID
+    c.bindings.values['owner'] = 'codex:'+ID
+    assert asyncio.run(routes.read('1', before=None, after=None, source_id=None, limit=40))['binding'] == 'manual'
 
 
 def test_stale_pagination_source_is_rejected_after_session_changes(tmp_path, monkeypatch):
-    setup_route(tmp_path,monkeypatch)
-    monkeypatch.setattr(c,'exact_candidate',lambda *_:'codex:'+ID)
+    setup_route(tmp_path, monkeypatch)
     with pytest.raises(HTTPException) as error:
-        asyncio.run(routes.read('1',before=123,source='codex:'+OTHER))
+        asyncio.run(routes.read('1', before=123, after=None, source_id='codex:'+OTHER, limit=40))
+    assert error.value.status_code == 409
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(routes.tool('1', at=0, tool_id='x', source_id='codex:'+OTHER))
     assert error.value.status_code == 409
 
 

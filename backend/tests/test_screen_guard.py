@@ -171,3 +171,28 @@ def test_claude_in_a_session_runs_behind_the_guard_only_on_its_terminal(private_
     run('new-session', '-d', '-s', 'p', '-x', '80', '-y', '20', shell('echo | claude ' + shlex.quote(str(root/'pipe')) + ' | cat'))
     wait_for(lambda: (root/'pipe').exists() and 'args:' in (root/'pipe').read_text(), 'piped claude never ran')
     assert tmux.GUARD_NAME not in (root/'pipe').read_text()
+
+
+@pytest.mark.skipif(not shutil.which('script'), reason='needs script(1) for a terminal')
+def test_wrapper_keeps_arguments_and_drops_only_a_marker_from_outside_the_pane(tmp_path):
+    """A child-session marker stops Claude Code saving its transcript (the 대화 view)."""
+    wrapper = GUARD.parent / 'bin' / 'claude'
+    real = tmp_path / 'bin'
+    real.mkdir()
+    (real / 'claude').write_text('#!/bin/sh\nexit 0\n')
+    python = tmp_path / 'python'
+    python.write_text('#!/bin/sh\nshift 3\nprintf "args=%s|" "$@"\necho "marker=${CLAUDE_CODE_CHILD_SESSION:-none}"\n')
+    for path in (real / 'claude', python):
+        path.chmod(0o755)
+    outsider = subprocess.Popen(['sleep', '30'])
+    try:
+        def run(claude_pid):
+            env = {'PATH': f'{wrapper.parent}:{real}:/usr/bin:/bin', 'TMUX_PANE': '%9', 'AGENTBOARD_PYTHON': str(python),
+                   'CLAUDE_CODE_CHILD_SESSION': '1', 'CLAUDE_PID': str(claude_pid), 'HOME': str(tmp_path)}
+            command = shlex.join([str(wrapper), '--model', 'two words'])
+            out = subprocess.run(['script', '-qec', command, '/dev/null'], env=env, capture_output=True, text=True, timeout=20).stdout
+            return out.replace('\r', '').strip()
+        assert run(outsider.pid) == 'args=--model|args=two words|marker=none'
+        assert run(os.getpid()) == 'args=--model|args=two words|marker=1'   # a real parent keeps it
+    finally:
+        outsider.kill()

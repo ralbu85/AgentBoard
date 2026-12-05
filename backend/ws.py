@@ -20,6 +20,28 @@ _lock = asyncio.Lock()
 # tell an agent to drop back to background polling once its last viewer leaves.
 _ws_remote: dict[int, tuple[str, str]] = {}
 _ws_viewports: dict[int, set[tuple[str, str]]] = {}
+# Sessions a browser shows only the bottom of (the conversation view's live
+# strip): each snapshot reaches it cut down to the screen rows, not 2000 rows.
+_ws_screen_only: dict[int, set[tuple[str, str]]] = {}
+
+
+def _screen_of(msg: dict) -> dict:
+    """A snapshot's current screen as a screen frame (its last `rows` rows; the
+    cursor suffix moves relatively from the last row, so it stays correct)."""
+    rows = msg.get('data', '').split('\r\n')
+    first = max(0, len(rows) - int(msg.get('rows') or 40))
+    out = {**msg, 'type': 'screen', 'data': '\r\n'.join(rows[first:])}
+    if isinstance(msg.get('wrappedRows'), list):
+        out['wrappedRows'] = [row - first for row in msg['wrappedRows'] if row >= first]
+    return out
+
+
+def _screen_only(ws_id: int, msg: dict) -> bool:
+    return msg.get('type') == 'snapshot' and split_id(msg.get('id', '')) in _ws_screen_only.get(ws_id, ())
+
+
+def _for(ws_id: int, msg: dict) -> dict:
+    return _screen_of(msg) if _screen_only(ws_id, msg) else msg
 
 
 # Per-session frame types: heavy and only meaningful to a client actually
@@ -72,10 +94,15 @@ def broadcast(msg: dict):
     data = json.dumps(msg)
     targets = _viewers_of(msg.get("id", "")) if msg.get("type") in _ROUTED_TYPES else clients
     dead = []
+    screen = None
     for ws in list(targets):
         try:
             if ws.client_state.name == "CONNECTED":
-                asyncio.create_task(_safe_send(ws, data))
+                payload = data
+                if _screen_only(id(ws), msg):
+                    screen = screen or json.dumps(_screen_of(msg))
+                    payload = screen
+                asyncio.create_task(_safe_send(ws, payload))
         except Exception as e:
             log.debug("broadcast: dropping dead client: %s", e)
             dead.append(ws)
@@ -147,6 +174,7 @@ async def handle_ws(ws: WebSocket):
         async with _lock:
             clients.discard(ws)
         streamer.remove_client(id(ws))
+        _ws_screen_only.pop(id(ws), None)
         await _release_remote(id(ws))
         for host in {h for h, _ in _ws_viewports.pop(id(ws), set()) if h != LOCAL}:
             await registry.send(host, {'type':'viewport-release', 'id':'', 'wsId':id(ws)})
@@ -167,6 +195,14 @@ async def _handle_msg(msg: dict, ws: WebSocket):
         view = await get_state()
         if view['revision'] != msg.get('viewRevision'):
             await ws.send_text(json.dumps({'type': 'session-view', **view}))
+        return
+
+    if msg_type == 'screen-only':
+        views = _ws_screen_only.setdefault(id(ws), set())
+        if msg.get('on'):
+            views.add((host, local_id))
+        else:
+            views.discard((host, local_id))
         return
 
     # `active` needs cross-host coordination (only one fast-polled session per
@@ -199,7 +235,7 @@ async def _handle_msg(msg: dict, ws: WebSocket):
 
     async def reply(m: dict):
         try:
-            await ws.send_text(json.dumps(m))
+            await ws.send_text(json.dumps(_for(id(ws), m)))
         except Exception as e:
             log.debug("ws reply failed: %s", e)
 
@@ -220,7 +256,7 @@ async def _handle_active(host: str, local_id: str, ws: WebSocket):
 
     async def reply(m: dict):
         try:
-            await ws.send_text(json.dumps(m))
+            await ws.send_text(json.dumps(_for(id(ws), m)))
         except Exception as e:
             log.debug("ws reply failed: %s", e)
 

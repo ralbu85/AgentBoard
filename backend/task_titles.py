@@ -15,7 +15,7 @@ from pathlib import Path
 import re
 import time
 
-from . import conversations
+from . import antigravity, conversations
 from .session_activity import request_hash
 
 MAX_READ = 256 * 1024
@@ -75,8 +75,7 @@ def nearest_agents(root_pid):
             seen.add(pid)
             process = PROC / str(pid)
             try:
-                executable = os.path.basename((process/'cmdline').read_bytes().split(b'\0')[0].decode(errors='replace')).lower()
-                provider = 'codex' if 'codex' in executable else 'claude' if 'claude' in executable else ''
+                provider = conversations.provider_of((process/'cmdline').read_bytes().split(b'\0')[0].decode(errors='replace'))
                 if provider:
                     generation = (process/'stat').read_text().rsplit(')', 1)[1].split()[19]
                     agents.append((process, provider, f'{pid}:{generation}'))
@@ -100,17 +99,31 @@ def exact_source(pid, cwd):
     root = conversations.ROOTS[provider].resolve()
     paths = set()
     expected_id = None
-    try:
-        for fd in (process/'fd').iterdir():
-            try:
-                path = fd.readlink()
-                if (path.suffix == '.jsonl' and path.is_absolute() and 'subagents' not in path.parts
-                        and not path.is_symlink() and path.resolve().is_relative_to(root)):
-                    paths.add(path.resolve())
-            except OSError:
-                continue
-    except OSError:
-        return None
+    # agy keeps a presence lock open for the conversation on screen only.
+    if provider == 'antigravity':
+        try:
+            conversation = antigravity.current(process, (root.parent/'presence').resolve())
+        except OSError:
+            return None
+        if not conversation or not conversations.UUID.fullmatch(conversation):
+            return None
+        path = root/f'{conversation}.db'
+        if path.is_symlink() or not path.is_file():
+            return None
+        paths.add(path)
+        expected_id = conversation
+    else:
+        try:
+            for fd in (process/'fd').iterdir():
+                try:
+                    path = fd.readlink()
+                    if (path.suffix == '.jsonl' and path.is_absolute() and 'subagents' not in path.parts
+                            and not path.is_symlink() and path.resolve().is_relative_to(root)):
+                        paths.add(path.resolve())
+                except OSError:
+                    continue
+        except OSError:
+            return None
     # Claude closes its log between writes. Its per-PID registry is exact
     # evidence only when procStart matches the currently running process.
     # A stale PID file from an earlier incarnation is never accepted.
@@ -204,7 +217,8 @@ class Reader:
         for sid, pid, cwd, created_at in sessions:
             try:
                 source = exact_source(pid, cwd)
-                if not source:
+                # Antigravity isn't asked for a task label; its steps aren't JSONL.
+                if not source or source[1] == 'antigravity':
                     continue
                 path, provider, generation = source
                 key = (sid, created_at, generation, str(path))

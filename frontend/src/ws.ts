@@ -43,6 +43,18 @@ export const terminalHandlers = {
   onStream: null as ((id: string, data: string, cols?:number, rows?:number, fullRows?:boolean, gridVersion?:number, dynamicWidth?:boolean, wrappedRows?:number[]) => void) | null,
 }
 
+// Sessions shown only as their screen's bottom rows (the conversation view's
+// live strip). The server then cuts each snapshot to the screen; it forgets
+// this on reconnect, so it is sent again before `active`.
+const screenOnly = new Set<string>()
+export type ScreenFrame = {data: string; rows?: number; wrappedRows?: number[]; snapshot: boolean}
+export const screenListeners = new Map<string, Set<(frame: ScreenFrame) => void>>()
+export const connectListeners = new Set<() => void>()
+export function setScreenOnly(id: string, on: boolean) {
+  if (on) screenOnly.add(id); else screenOnly.delete(id)
+  if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({type: 'screen-only', id, on}))
+}
+
 // Debug counters (accessible from console/tests)
 window.__wsDebug = { screenCount: 0, lastScreenId: '', lastScreenLen: 0, snapshotCount: 0 }
 
@@ -73,6 +85,7 @@ export function initWs() {
   ws.onopen = () => {
     if (ws !== socket) return
     _retryDelay = 1000  // reset backoff on successful connect
+    for (const id of screenOnly) socket.send(JSON.stringify({type: 'screen-only', id, on: true}))
     // Always re-send current active session on (re)connect
     const activeId = _pendingActive || useStore.getState().activeId
     if (activeId) {
@@ -85,6 +98,7 @@ export function initWs() {
       const msg = _pendingSend.shift()!
       ws!.send(JSON.stringify(msg))
     }
+    connectListeners.forEach(listener => listener())
     requestSessionSync()
     void checkForUpdate(true)   // a deploy restarts the server: this page may now be the old app
   }
@@ -128,12 +142,14 @@ export function initWs() {
     if (msg.type === 'snapshot') {
       window.__wsDebug.snapshotCount++
       terminalHandlers.onSnapshot?.(msg.id, msg.data, msg.cols, msg.rows, msg.fullRows, msg.gridVersion, msg.dynamicWidth, msg.wrappedRows)
+      screenListeners.get(msg.id)?.forEach(listener => listener({data: msg.data, rows: msg.rows, wrappedRows: msg.wrappedRows, snapshot: true}))
     } else if (msg.type === 'screen') {
       const d = window.__wsDebug
       d.screenCount++
       d.lastScreenId = msg.id
       d.lastScreenLen = msg.data?.length || 0
       terminalHandlers.onScreen?.(msg.id, msg.data, msg.cols, msg.rows, msg.fullRows, msg.gridVersion, msg.dynamicWidth, msg.wrappedRows)
+      screenListeners.get(msg.id)?.forEach(listener => listener({data: msg.data, rows: msg.rows, wrappedRows: msg.wrappedRows, snapshot: false}))
     }
 
     // Route state updates to Zustand store
