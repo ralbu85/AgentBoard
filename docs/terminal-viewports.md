@@ -172,9 +172,9 @@ on **대화**: its own
 transcript, rendered as Markdown at the viewing device's width. Wide tables and
 code scroll inside their own block. Tool runs fold into one line each (name,
 what it acted on, ✓/✕), and their input and output are read only when opened.
-Reasoning is never shown. **터미널** shows the grid described above; the choice
-is remembered per device (`agentboard.output.view`), and every other program
-shows the terminal.
+Reasoning is never shown. **터미널** shows the grid described above until
+another session or tab is opened (the choice isn't remembered), and every other
+program shows the terminal.
 
 The session's transcript is found through the agent's own process. An open log
 descriptor, or Claude Code's per-process registry (`~/.claude/sessions/<pid>.json`)

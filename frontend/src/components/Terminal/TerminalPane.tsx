@@ -14,9 +14,9 @@ import { sessionStatus } from '../../sessionStatus'
 import '@xterm/xterm/css/xterm.css'
 
 // An agent's output reads best from its transcript (대화); the terminal stays
-// one click away and is what every other program shows.
-const OUTPUT_VIEW = 'agentboard.output.view'
-const prefersTerminal = () => { try { return localStorage.getItem(OUTPUT_VIEW) === 'terminal' } catch { return false } }
+// one click away and is what every other program shows. 터미널 lasts while the
+// session is in view: remembered, one click left every agent session on the
+// terminal from then on, as if the update had been undone.
 export const isAgentSession = (s?: Session) => !!s && (s.host || 'local') === 'local' && /claude|codex|antigravity|(?:^|[\s/])agy(?=\s|$)/i.test(`${s.process || ''} ${s.cmd || ''}`)
 
 export function TerminalPane({ sessionId }: { sessionId?: string }) {
@@ -31,14 +31,13 @@ export function TerminalPane({ sessionId }: { sessionId?: string }) {
   const agentSession = useStore(s => activeId ? s.sessions[activeId] : undefined)
   const stateInfo = sessionStatus(agentSession, currentState)
   const agent = isAgentSession(agentSession)
-  const [choice, setChoice] = useState<'conversation' | 'terminal' | null>(null)
-  const [fallback, setFallback] = useState(false)
-  useEffect(() => { setChoice(null); setFallback(false) }, [activeId])
-  const conversation = choice ? choice === 'conversation' : agent && !prefersTerminal() && !fallback
-  const choose = (view: 'conversation' | 'terminal') => {
-    setChoice(view); setFallback(false)
-    try { localStorage.setItem(OUTPUT_VIEW, view) } catch { /* private mode */ }
-  }
+  // Both name their session, so the render right after a switch can't apply the last one's.
+  const [choice, setChoice] = useState<{id?: string | null; view: 'conversation' | 'terminal'} | null>(null)
+  const [fallback, setFallback] = useState<string | null>(null)
+  useEffect(() => { setChoice(null); setFallback(null) }, [activeId])
+  const picked = choice?.id === activeId ? choice.view : null
+  const conversation = picked ? picked === 'conversation' : agent && fallback !== activeId
+  const choose = (view: 'conversation' | 'terminal') => { setChoice({id: activeId, view}); setFallback(null) }
   // Full-screen apps scroll via the app (PageUp forwarded), so xterm's own
   // scroll state can't tell us — always offer the jump-to-bottom button there.
   const btnVisible = showScrollBtn || !!altScreen
@@ -142,9 +141,9 @@ export function TerminalPane({ sessionId }: { sessionId?: string }) {
       )}
       {activeId && !isMobile && !conversation && <button className="select-text-btn" onMouseDown={e=>e.preventDefault()} onClick={()=>void TM.copySelection(activeId)} title="선택한 텍스트 복사 (Ctrl+C / Cmd+C)">선택 복사</button>}
       </div>
-      {fallback && !conversation && <p className="conversation-fallback">이 세션의 대화 기록을 찾지 못해 터미널로 보여 줍니다. <button className="btn btn-xs" onClick={()=>choose('conversation')}>대화 직접 선택</button></p>}
+      {fallback === activeId && !conversation && <p className="conversation-fallback">이 세션의 대화 기록을 찾지 못해 터미널로 보여 줍니다. <button className="btn btn-xs" onClick={()=>choose('conversation')}>대화 직접 선택</button></p>}
       {conversation&&activeId?<>
-        <ConversationView key={activeId} sessionId={activeId} onUnavailable={()=>{ if (!choice) setFallback(true) }}/>
+        <ConversationView key={activeId} sessionId={activeId} onUnavailable={()=>{ if (!picked) setFallback(activeId) }}/>
         <TerminalTail key={`tail:${activeId}`} sessionId={activeId}/>
       </>:<div ref={containerRef} className="terminal-container">
       {btnVisible && (
