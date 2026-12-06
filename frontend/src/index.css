@@ -3,20 +3,21 @@
    role it plays; a new value here is a design decision, not a fix. */
 
 :root {
-  /* Surfaces, darkest first */
-  --bg-primary: #101014;    /* page, terminal, document */
-  --bg-secondary: #18181c;  /* chrome: header, sidebars, toolbars, tab bars, menus */
-  --bg-tertiary: #1f1f24;   /* controls and cards on the chrome */
-  --bg-hover: #26262c;      /* hover and pressed fill */
+  /* Surfaces, darkest first. A dark grey, not black, under an off-white: near-white
+     on near-black (16:1) glared and tired the eyes. Text is ~12:1 on the page. */
+  --bg-primary: #1b1c20;    /* page, terminal, document */
+  --bg-secondary: #222328;  /* chrome: header, sidebars, toolbars, tab bars, menus */
+  --bg-tertiary: #2a2b31;   /* controls and cards on the chrome */
+  --bg-hover: #33343b;      /* hover and pressed fill */
   --backdrop: rgba(0, 0, 0, 0.55);
   /* Lines group things: inputs, cards, menus, pane edges. Buttons have none. */
-  --border: #2c303a;
-  --border-strong: #3f4655;
-  --border-subtle: rgba(255, 255, 255, 0.04);
+  --border: #3a3d46;
+  --border-strong: #4d525e;
+  --border-subtle: rgba(255, 255, 255, 0.05);
   /* Text */
-  --text-primary: #ececf1;
-  --text-secondary: #b1b9c9;
-  --text-muted: #929aab;
+  --text-primary: #d5d7dd;
+  --text-secondary: #aab0bd;
+  --text-muted: #8f96a4;
   --text-selection: #494173;
   /* Accent: the one primary action on a surface, links, keyboard focus */
   --accent: #7c6cf0;
@@ -39,18 +40,23 @@
   /* PDF and code memos */
   --memo: #d99a00; --memo-light: #ffd84d; --on-memo: #1d1500;
 
-  /* Type: five sizes for the interface and one for reading. Text fields on
-     phones stay at 16px: Safari zooms the page into anything smaller. */
+  /* Type: one face and five sizes for the interface, one for reading. Text fields
+     on phones stay at 16px: Safari zooms the page into anything smaller. */
   --fs-xs: 12px;       /* counts, badges, hints, metadata */
-  --fs-sm: 13px;       /* toolbar controls, tabs, list rows, code */
-  --fs-base: 14px;     /* names, inputs, menus, dialogs */
-  --fs-content: 15px;  /* text to read: documents, the conversation */
+  --fs-sm: 13px;       /* toolbar controls, secondary rows, code */
+  --fs-base: 14px;     /* names (sessions in the list, tabs), menus, dialogs */
+  --fs-content: 15px;  /* text to read and write: documents, the conversation, the input */
   --fs-lg: 17px;       /* dialog titles, icon glyphs */
   --fs-xl: 22px;       /* page titles */
 
   /* Spacing and corners */
   --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px;
   --radius-xs: 4px; --radius-sm: 6px; --radius: 8px; --radius-lg: 12px; --radius-full: 999px;
+
+  /* Pretendard everywhere but code: its Hangul and Latin are drawn together, and it
+     looks the same on every device (Windows otherwise mixed Segoe UI with Malgun Gothic). */
+  --font-sans: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont,
+    system-ui, "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
 
   /* Monospace stack. Leads with ui-monospace (SF Mono on iOS / Cascadia on
      Windows) — far cleaner than the generic `monospace` (Courier) that phones
@@ -89,8 +95,10 @@
 html { height: var(--vvh, 100dvh); overflow: hidden; overscroll-behavior: none; }
 html, body, #root, .app { width:100%; min-width:0; max-width:100%; }
 body, #root, .app { height: 100%; }
+/* Buttons and fields take the page's face; browsers give them the system's. */
+button, input, textarea, select { font-family: inherit; }
 body {
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  font-family: var(--font-sans);
   background: var(--bg-primary);
   color: var(--text-primary);
   overflow: hidden;
@@ -467,7 +475,7 @@ body {
   border-radius: var(--radius-sm);
 }
 .session-tab:hover { background: var(--bg-hover); color: var(--text-secondary); }
-.session-tab-title { font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session-tab-title { font-size: var(--fs-base); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session-tab-close {
   display:inline-flex; align-items:center; justify-content:center; width:22px; height:24px;
   border: none; background: transparent; color: var(--text-secondary); cursor: pointer;
@@ -869,7 +877,7 @@ body {
   background: var(--bg-primary); color: var(--text-primary);
   border-radius: var(--radius-lg); padding: 7px 12px;
   font-family: inherit;
-  font-size: var(--fs-base); line-height: 1.45;
+  font-size: var(--fs-content); line-height: 1.5;
   max-height: 160px; outline: none;
   transition: border-color 0.15s, box-shadow 0.15s;
 }
@@ -1276,7 +1284,6 @@ tr.ln-memo:hover .fv-line-content::after { opacity: 1; }
 .md-rendered {
   padding: 24px 32px; font-size: var(--fs-content); line-height: 1.8;
   color: var(--text-primary); max-width: 800px; overflow-y: auto; height: 100%;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 }
 .md-rendered h1 { font-size: 1.75em; margin: 32px 0 12px; font-weight: 700; }
 .md-rendered h2 { font-size: 1.4em; margin: 24px 0 10px; font-weight: 600; border-bottom: 1px solid var(--border); padding-bottom: 6px; }
@@ -1701,7 +1708,7 @@ details.qmd-cell[open] > summary { margin-bottom: 4px; }
 .workspace-session { display: flex; align-items: center; gap: 6px; width: 100%; padding: 8px 5px; border: none; border-radius: var(--radius-xs); background: transparent; color: var(--text-secondary); cursor: pointer; text-align: left; }
 .workspace-session:hover, .workspace-session.selected { background: var(--bg-hover); color: var(--text-primary); }
 .workspace-session.has-unread { background: var(--st-done-bg); }
-.workspace-session-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-sm); }
+.workspace-session-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-base); }
 .workspace-session-status { font-size: var(--fs-xs); flex-shrink: 0; color: var(--text-muted); }
 .workspace-session.has-unread .workspace-session-status { color: var(--st-done); }
 .workspace-session .session-dot { background: var(--text-muted); }
@@ -1981,7 +1988,7 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 .workspace-session-group .workspace-sessions:empty { display:none; }
 .workspace-session-group .workspace-session { position:relative; min-width:0; align-items:center; border-radius:var(--radius-sm); color:var(--text-secondary); }
 .workspace-session-details { display:flex; flex-direction:column; flex:1; min-width:0; }
-.workspace-session-details .workspace-session-name { font-size:var(--fs-sm); line-height:20px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; overflow-wrap:normal; }
+.workspace-session-details .workspace-session-name { font-size:var(--fs-base); line-height:20px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; overflow-wrap:normal; }
 .workspace-session-status { max-width:none; white-space:nowrap; font-size:var(--fs-xs); line-height:20px; }
 .workspace-picker-select:focus-visible { outline:1px solid var(--selection); outline-offset:-1px; }
 @media(max-width:768px){
@@ -2139,7 +2146,6 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 @media(max-width:768px){
  .workspace-state-filter { min-height:44px; font-size:var(--fs-sm); }
  .workspace-session-group .workspace-session,.workspace-session-group .workspace-session.has-unread { min-height:40px; }
- .workspace-session-details .workspace-session-name { font-size:var(--fs-base); }
  .workspace-session-group .workspace-session .workspace-session-status { font-size:var(--fs-xs); line-height:20px; }
 }
 
@@ -2165,36 +2171,47 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 .conversation-view { position:relative; display:flex; flex-direction:column; flex:1; min-width:0; min-height:0; overflow:hidden; }
 .conversation-controls { display:flex; flex-direction:column; gap:6px; padding:8px 12px; border-bottom:1px solid var(--border); font-size:var(--fs-xs); }
 .conversation-scroll { overflow-y:auto; overflow-x:hidden; min-height:0; flex:1; padding:16px 16px 8px; touch-action:pan-y pinch-zoom; overscroll-behavior:contain; }
-.conversation-column { display:flex; flex-direction:column; max-width:820px; margin:0 auto; }
-/* What I asked sits right in a filled block; the agent's answer is plain text. */
-.conversation-message { min-width:0; margin-bottom:16px; }
-.conversation-message.role-user { align-self:flex-end; max-width:85%; padding:9px 13px; border-radius:var(--radius-lg); background:var(--bg-tertiary); }
-.conversation-message.role-user .conversation-message-body { font-size:var(--fs-base); }
-.conversation-message-body { font-size:var(--fs-content); line-height:1.6; overflow-wrap:break-word; user-select:text; -webkit-user-select:text; }
+/* Left-aligned like the toolbar, the strip and the input under it: centred in a
+   wide pane, it floated apart from them. Text stops at a reading length (about
+   50 Hangul a line); tables and code may use the whole width. */
+.conversation-column { --measure:calc(var(--fs-content) * 50); display:flex; flex-direction:column; }
+/* What I asked sits at the right end of the text in a card; the agent's answer is plain text. */
+.conversation-message { min-width:0; margin-bottom:20px; }
+.conversation-message.role-user { display:flex; justify-content:flex-end; max-width:var(--measure); }
+.conversation-message.role-user > .conversation-message-body { min-width:0; max-width:85%; padding:9px 13px; border:1px solid var(--border); border-radius:var(--radius-lg); background:var(--bg-tertiary); }
+.conversation-message-body { font-size:var(--fs-content); line-height:1.7; overflow-wrap:break-word; user-select:text; -webkit-user-select:text; }
+/* The reset leaves blocks no margin, so paragraphs ran into each other. */
+.conversation-message-body :where(p, ul, ol, pre, blockquote, hr, .conversation-table) { margin:0 0 .8em; }
+.conversation-message-body li + li { margin-top:.3em; }
+.conversation-message-body li > :is(ul, ol) { margin:.3em 0 0; }
+.conversation-message-body :is(p, ul, ol, blockquote, h1, h2, h3, h4) { max-width:var(--measure); }
 .conversation-message-body > :first-child { margin-top:0; }
 .conversation-message-body > :last-child { margin-bottom:0; }
 .conversation-message-body h1, .conversation-message-body h2, .conversation-message-body h3 { margin:1.1em 0 .5em; line-height:1.3; }
 .conversation-message-body h1 { font-size:1.3em; } .conversation-message-body h2 { font-size:1.15em; } .conversation-message-body h3 { font-size:1.05em; }
 .conversation-message-body ul, .conversation-message-body ol { padding-left:1.4em; }
-/* Code and wide tables scroll inside their own block; the text around them keeps the screen's width. */
-.conversation-message-body pre { white-space:pre; overflow-x:auto; max-width:100%; padding:10px 12px; border-radius:var(--radius); background:var(--bg-secondary); font-size:var(--fs-sm); line-height:1.5; }
+/* Code and wide tables scroll inside their own block, past the text's width if the pane has room;
+   short ones line up with the text. Code has a border: its fill barely differs from the page. */
+.conversation-message-body pre { white-space:pre; overflow-x:auto; width:fit-content; min-width:min(100%, var(--measure)); max-width:100%; padding:10px 12px; border:1px solid var(--border); border-radius:var(--radius); background:var(--bg-secondary); font-size:var(--fs-sm); line-height:1.5; }
 .conversation-message-body code { font-family:var(--font-mono); font-size:.92em; }
 .conversation-message-body :not(pre) > code { padding:1px 5px; border-radius:var(--radius-xs); background:var(--bg-tertiary); overflow-wrap:anywhere; }
-.conversation-table { max-width:100%; overflow-x:auto; margin:.8em 0; }
-.conversation-message-body table { border-collapse:collapse; min-width:100%; font-size:var(--fs-sm); }
+.conversation-table { max-width:100%; overflow-x:auto; }
+.conversation-message-body table { border-collapse:collapse; min-width:min(100%, var(--measure)); font-size:var(--fs-base); }
 .conversation-message-body th, .conversation-message-body td { border:1px solid var(--border); padding:6px 9px; text-align:left; vertical-align:top; min-width:4em; max-width:28em; }
 .conversation-message-body th { background:var(--bg-secondary); }
-.conversation-message-body blockquote { margin:.8em 0; padding-left:12px; border-left:3px solid var(--border-strong); color:var(--text-secondary); }
+.conversation-message-body blockquote { padding-left:12px; border-left:3px solid var(--border-strong); color:var(--text-secondary); }
 .conversation-message-body a { color:var(--accent); }
-.conversation-tools, .conversation-tool-group { list-style:none; margin-top:0; margin-bottom:12px; padding:0; }
+.conversation-tools, .conversation-tool-group { list-style:none; max-width:var(--measure); margin-top:0; margin-bottom:12px; padding:0; }
 .conversation-tools .conversation-tools { margin:2px 0 0 18px; }
-.conversation-tool-line { display:flex; align-items:baseline; gap:8px; width:100%; min-width:0; padding:3px 6px; border:0; border-radius:var(--radius-sm); background:transparent; color:var(--text-secondary); font-size:var(--fs-sm); text-align:left; cursor:pointer; }
+/* Tool runs outnumber messages and stay quiet: colour marks only one still running or failed. */
+.conversation-tool-line { display:flex; align-items:baseline; gap:8px; width:100%; min-width:0; padding:3px 6px; border:0; border-radius:var(--radius-sm); background:transparent; color:var(--text-muted); font-size:var(--fs-sm); text-align:left; cursor:pointer; }
 .conversation-tool-line:hover { background:var(--bg-hover); color:var(--text-primary); }
-.conversation-tool-mark { flex:0 0 1em; color:var(--st-done); }
+.conversation-tool-line:hover .conversation-tool-name { color:var(--text-primary); }
+.conversation-tool-mark { flex:0 0 1em; }
 .conversation-tool.running > .conversation-tool-line .conversation-tool-mark { color:var(--st-working); }
 .conversation-tool-group.running > .conversation-tool-line .conversation-tool-mark { color:var(--st-working); }
 .conversation-tool.failed > .conversation-tool-line .conversation-tool-mark, .conversation-tool-group.failed > .conversation-tool-line .conversation-tool-mark { color:var(--red); }
-.conversation-tool-name { flex:0 0 auto; font-weight:600; color:var(--text-primary); }
+.conversation-tool-name { flex:0 0 auto; font-weight:600; color:var(--text-secondary); }
 .conversation-tool-summary { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-family:var(--font-mono); font-size:var(--fs-xs); }
 .conversation-tool-detail { margin:4px 0 8px 22px; }
 .conversation-tool-detail pre { max-height:320px; overflow:auto; margin:0 0 6px; padding:8px 10px; border-radius:var(--radius); background:var(--bg-secondary); font-size:var(--fs-xs); white-space:pre-wrap; overflow-wrap:anywhere; }
@@ -2202,7 +2219,7 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 .conversation-command { margin-bottom:8px; font-size:var(--fs-sm); color:var(--text-secondary); }
 .conversation-command code { padding:2px 6px; border-radius:var(--radius-xs); background:var(--bg-tertiary); font-family:var(--font-mono); }
 .conversation-output { max-height:240px; overflow:auto; margin-bottom:12px; padding:8px 10px; border-radius:var(--radius); background:var(--bg-secondary); color:var(--text-secondary); font-size:var(--fs-xs); white-space:pre-wrap; overflow-wrap:anywhere; }
-.conversation-divider { display:flex; align-items:center; gap:10px; margin-bottom:16px; color:var(--text-muted); font-size:var(--fs-xs); }
+.conversation-divider { display:flex; align-items:center; gap:10px; max-width:var(--measure); margin-bottom:16px; color:var(--text-muted); font-size:var(--fs-xs); }
 .conversation-divider::before, .conversation-divider::after { content:''; flex:1; border-top:1px solid var(--border); }
 .conversation-footer { display:flex; align-items:center; gap:8px; justify-content:flex-end; padding:2px 12px; color:var(--text-muted); font-size:var(--fs-xs); }
 .conversation-footer > span { margin-right:auto; }
@@ -2210,9 +2227,9 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 .conversation-picker p { margin:0 0 6px; color:var(--text-secondary); }
 .conversation-picker select { width:100%; min-width:0; padding:8px; background:var(--bg-secondary); color:var(--text-primary); border:1px solid var(--border); border-radius:var(--radius-sm); }
 .conversation-notice { margin:0; padding:6px 0; font-size:var(--fs-sm); color:var(--text-secondary); }
-.conversation-previous { display:block; margin:0 auto 16px; }
-/* Above the footer line. */
-.conversation-view > .scroll-bottom-btn { bottom:32px; }
+.conversation-previous { display:block; margin:0 0 16px; }
+/* Above the footer line, when there is one. */
+.conversation-footer ~ .scroll-bottom-btn { bottom:32px; }
 .conversation-fallback { margin:0; padding:6px 12px; font-size:var(--fs-xs); color:var(--text-secondary); border-bottom:1px solid var(--border); }
 /* The live bottom of the terminal under a conversation: status, input box, questions. */
 .terminal-tail { flex:0 0 auto; max-height:45%; display:flex; flex-direction:column; border-top:1px solid var(--border); background:var(--bg-primary); }

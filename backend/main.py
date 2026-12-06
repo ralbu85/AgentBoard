@@ -1,5 +1,6 @@
 import asyncio
 import mimetypes
+import re
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -113,10 +114,14 @@ if _frontend_dist.exists():
             static = (_frontend_dist / full_path).resolve()
             if static.is_file() and static.is_relative_to(dist_root):
                 mime = mimetypes.guess_type(str(static))[0] or "application/octet-stream"
+                # A font folder named with its version never changes, and a Korean
+                # page needs dozens of its pieces: fetch them once, not every load.
+                parts = static.relative_to(dist_root).parts
+                versioned = len(parts) > 2 and parts[0] == "fonts" and re.fullmatch(r"[a-z]+-\d+(\.\d+)+", parts[1])
                 return Response(
                     content=static.read_bytes(),
                     media_type=mime,
-                    headers={"Cache-Control": "no-cache, must-revalidate"},
+                    headers={"Cache-Control": "public, max-age=31536000, immutable" if versioned else "no-cache, must-revalidate"},
                 )
         return _serve_index()
 

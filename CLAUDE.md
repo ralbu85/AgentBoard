@@ -124,7 +124,7 @@ cd frontend && npm run dev
 - All browsers, including demos/tests, must follow `AGENTS.md`: non-root and sandbox enabled.
 
 ### Caching
-- All assets: `Cache-Control: no-cache, no-store, must-revalidate`
+- All assets: `Cache-Control: no-cache, no-store, must-revalidate`, except a font folder named with its version (`fonts/pretendard-1.3.9/`): a Korean page needs dozens of Pretendard's pieces (unicode-range subsets), so they are cached for a year. A new version goes in a new folder.
 - Fixed filenames (`app.js`, `index.css`) — no content hashes
 - Cache-bust via `?v=<timestamp>` injected by `deploy.sh`
 - **NEVER add client-side `setTimeout` auto-reload** — loops on slow mobile
@@ -199,6 +199,7 @@ cd frontend && npm run dev
 - **Conversation text is ~1.5% of a transcript.** Tool results are 65% and reasoning 12%. A page carries messages and one-line tool runs (name, what it acted on, ✓/✕). A run's input and output are read only when it is opened (`/tool`). Reasoning is never shown.
 - **What exists only on the terminal stays live under the conversation.** That is the status line, the input box, and any question the agent asks (permission prompts, choice lists, the folder-trust question). `terminalTail` starts the strip at Claude's input-box rule, at a question's rule, or at Codex's prompt, with the status line above it. It re-wraps the strip like the phone does. Numbered choices become buttons that send their digit. Antigravity puts its elapsed time and current activity on its status line (a braille spinner) and often a `└ …` line under it; Claude Code sometimes adds `⎿ Tip: …`. Lines hanging under a status line belong to it, or the strip drops the status line and only the input box is left ("agy는 경과시간과 작업내용이 밑에서 안 나온다").
 - **Hold the conversation at its bottom until the reader scrolls up.** It was scrolled down once, when a page arrived. The strip appearing under it, code colours and diagrams drawn later then changed the heights, and a tab switch left the last lines out of view ("탭 전환 시 맨 밑을 볼 수 있게"). A ResizeObserver puts a view that was at the bottom back there; scrolling up lets go, and ↓ 맨아래 (shown whenever the view isn't at the bottom) takes hold again.
+- **Lay the conversation out like a document, not a centred chat.** In a wide pane its centred 820px column floated apart from the left-aligned toolbar, strip and input ("중앙정렬되어 있어서 어색", 2026-12-06). It now starts at the left. Text stops at `--measure` (50 × `--fs-content`, about 50 Hangul a line), and tables and code may run past it to the pane's width. The global reset had also left paragraphs and list items with no space between them. Code blocks get a border, since their fill is 1.07:1 against the page. Tool runs outnumber messages about 4 to 1 (147 to 40 on one page), so they are muted, and colour marks only a run still going or one that failed. The provider line under the conversation shows only for a conversation chosen by hand.
 - **The strip needs screens, not history.** The page sends `screen-only`, and the server cuts each snapshot it sends that page to the screen rows: 220–330 KB becomes ~5 KB. The server forgets this on a reconnect, so `ws.ts` sends it again before `active`.
 
 ### Tabs across devices
@@ -256,7 +257,8 @@ cd frontend && npm run dev
 
 ### Mobile / UI
 - **Style with the role tokens at the top of `index.css`; don't add a value.** Rules written over time used 27 font sizes and 136 colours. Purple and blue both meant "selected", and "working" was green in one place and purple in another. Next to Paseo the app read as small and busy (2026-12-02). The roles:
-  - **Type:** six sizes, `--fs-xs` 12px to `--fs-xl` 22px, with `--fs-content` 15px for reading. A phone's text fields stay at 16px.
+  - **Type:** one face, Pretendard (`--font-sans`), everywhere but code and terminals (D2Coding). Windows had mixed Segoe UI with Malgun Gothic, and every device drew Hangul differently. Buttons and fields inherit it; browsers otherwise give them the system's face. Six sizes, `--fs-xs` 12px to `--fs-xl` 22px. What is read and what is typed share `--fs-content` 15px (the conversation, documents, the input). Names (sessions in the list, tabs) use `--fs-base` 14px, and secondary rows and code use `--fs-sm` 13px. Raising only the reading size (16px) made the input smaller than the text it answers. A phone's text fields stay at 16px.
+  - **Colour:** a dark grey page (`#1b1c20`) under off-white text (`#d5d7dd`), ~12:1. Near-white on near-black (16:1) glared and tired the eyes ("검은색에 하얀 글씨 눈이 피로", 2026-12-06). The terminal's background and default text in `TerminalManager`/`MobileTerminalView`, and the page's first paint in `index.html`, repeat these two values.
   - **Surfaces, text and lines:** `--bg-*`, `--text-*`, `--border*`.
   - **Selection:** `--selection*` for whatever is open or chosen.
   - **States:** `--st-*` for every session state.

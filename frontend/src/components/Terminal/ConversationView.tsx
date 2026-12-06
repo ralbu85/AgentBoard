@@ -221,11 +221,12 @@ export function ConversationView({sessionId,onUnavailable}:{sessionId:string;onU
         :item.entry.kind==='compact'?<p key={item.entry.id} className="conversation-divider">이전 대화를 요약했습니다</p>
         :<p key={item.entry.id} className="conversation-notice">{item.entry.text}</p>)}
     </div></div>
-    <div className="conversation-footer">
-      {page?.available&&<span>{PROVIDERS[page.provider||'']||page.provider} · {page.binding==='manual'?'직접 고른 대화':'자동으로 찾은 대화'}</span>}
-      {/* A conversation found automatically can't be swapped by hand; only a chosen one can. */}
-      {page?.binding==='manual'&&<button className="btn btn-xs" onClick={()=>setPick(v=>!v)}>다른 대화 고르기</button>}
-    </div>
+    {/* A conversation found automatically can't be swapped by hand, and its line
+        only took a row from the text; a chosen one says so and can be swapped. */}
+    {page?.available&&page.binding==='manual'&&<div className="conversation-footer">
+      <span>{PROVIDERS[page.provider||'']||page.provider} · 직접 고른 대화</span>
+      <button className="btn btn-xs" onClick={()=>setPick(v=>!v)}>다른 대화 고르기</button>
+    </div>}
     {(away||newer)&&<button className="scroll-bottom-btn" aria-label="맨 아래로" title="맨 아래로"
       onClick={()=>{follow.current=true;area.current?.scrollTo({top:area.current.scrollHeight});setNewer(false);setAway(false)}}>
       <span className="sb-arrow">↓</span><span className="sb-text">{newer?' 새 메시지':' 맨아래'}</span>

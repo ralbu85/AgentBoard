@@ -35,7 +35,7 @@ function attributes(sgr:string){
     else if(n===39)delete style.color
     else if(n===49)delete style.backgroundColor
   }
-  if(inverse){const fg=style.color||'#ececf1';style.color=style.backgroundColor||'#101014';style.backgroundColor=fg}
+  if(inverse){const fg=style.color||'#d5d7dd';style.color=style.backgroundColor||'#1b1c20';style.backgroundColor=fg}
   return style
 }
 
