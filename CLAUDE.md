@@ -124,7 +124,7 @@ cd frontend && npm run dev
 - All browsers, including demos/tests, must follow `AGENTS.md`: non-root and sandbox enabled.
 
 ### Caching
-- All assets: `Cache-Control: no-cache, no-store, must-revalidate`, except a font folder named with its version (`fonts/pretendard-1.3.9/`): a Korean page needs dozens of Pretendard's pieces (unicode-range subsets), so they are cached for a year. A new version goes in a new folder.
+- All assets: `Cache-Control: no-cache, no-store, must-revalidate`, except a font folder named with its version (`fonts/pretendard-1.3.9/`): a Korean page needs dozens of Pretendard's pieces (unicode-range subsets), so the server marks them cacheable for a year. A new version goes in a new folder. The nginx gateway on this box still adds `no-store` to every response (`port_12019.conf`), so until its `location` exempts that folder a page fetches them again on each load (~670 KB, 25 of 92 pieces, for a typical Korean page).
 - Fixed filenames (`app.js`, `index.css`) — no content hashes
 - Cache-bust via `?v=<timestamp>` injected by `deploy.sh`
 - **NEVER add client-side `setTimeout` auto-reload** — loops on slow mobile
