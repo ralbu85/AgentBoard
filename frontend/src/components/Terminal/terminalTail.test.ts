@@ -1,5 +1,5 @@
-import {describe, expect, it} from 'vitest'
-import {choices, tailFrame, tailStart} from './terminalTail'
+import {describe, expect, it, vi} from 'vitest'
+import {choices, keyInput, tailFrame, tailStart, typing} from './terminalTail'
 
 const rule = '─'.repeat(120)
 const answer = ['● Here is the answer.', '', '  | a | b |', '  |---|---|', '', '  Last paragraph of the answer.', '']
@@ -54,5 +54,64 @@ describe('the strip frame', () => {
     expect(frame.rows).toBe(4)
     expect(frame.wrappedRows).toEqual([1])
     expect(frame.plain[3]).toBe('footer')
+  })
+})
+
+const press = (key: string, more: Partial<KeyboardEvent> = {}) => ({key, code: /^[a-z]$/.test(key) ? `Key${key.toUpperCase()}` : key, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...more})
+
+describe('typing into the session from the strip', () => {
+  it('sends the bytes xterm sends for keys that type no text', () => {
+    expect(keyInput(press('Enter'))).toBe('\r')
+    expect(keyInput(press('Backspace'))).toBe('\x7f')
+    expect(keyInput(press('Escape'))).toBe('\x1b')
+    expect(keyInput(press('Tab', {shiftKey: true}))).toBe('\x1b[Z')
+    expect(keyInput(press('ArrowUp'))).toBe('\x1b[A')
+    expect(keyInput(press('ArrowLeft', {ctrlKey: true}))).toBe('\x1b[1;5D')
+    expect(keyInput(press('Delete'))).toBe('\x1b[3~')
+    expect(keyInput(press('a', {ctrlKey: true}))).toBe('\x01')
+    // Under the Korean IME the key is a jamo; the code still names the letter.
+    expect(keyInput({...press('ㅁ', {ctrlKey: true}), code: 'KeyA'})).toBe('\x01')
+  })
+  it('leaves text, copy, paste, the sidebar and ⌘ keys to the browser', () => {
+    for (const key of [press('a'), press('한'), press(' '), press('c', {ctrlKey: true}), press('v', {ctrlKey: true}), press('b', {ctrlKey: true}), press('Enter', {metaKey: true}), press('r', {ctrlKey: true, shiftKey: true})])
+      expect(keyInput(key)).toBeNull()
+  })
+  it('sends Korean syllables once committed and keeps Enter after them', () => {
+    vi.useFakeTimers()
+    const sent: string[] = []
+    const field = {value: ''}
+    const type = typing(field, data => sent.push(data))
+    // 한 is composed, then committed as 글 starts.
+    type.compositionStart(); field.value = '한'; type.input(true)
+    type.compositionEnd(); type.compositionStart(); field.value = '한글'; type.input(true)
+    vi.runAllTimers()
+    expect(sent).toEqual(['한'])
+    expect(field.value).toBe('한글')
+    // Enter commits 글 (keydown 229 is the IME's), then arrives as its own key.
+    expect(type.key({...press('Enter'), isComposing: true, keyCode: 229})).toBe(false)
+    type.compositionEnd()
+    expect(type.key(press('Enter'))).toBe(true)
+    vi.runAllTimers()
+    expect(sent).toEqual(['한', '글', '\r'])
+    expect(field.value).toBe('')
+    vi.useRealTimers()
+  })
+  it('sends an Enter the IME let through as a line break as the Enter key', () => {
+    vi.useFakeTimers()
+    const sent: string[] = []
+    const field = {value: ''}
+    const type = typing(field, data => sent.push(data))
+    type.compositionStart(); field.value = '네'; type.input(true)
+    type.compositionEnd(); field.value = '네\n'; type.input(false)
+    vi.runAllTimers()
+    expect(sent).toEqual(['네', '\r'])
+  })
+  it('sends plain text as typed and a paste as one block', () => {
+    const sent: string[] = []
+    const field = {value: ''}
+    const type = typing(field, data => sent.push(data))
+    field.value = 'y'; type.input(false)
+    type.paste('line one\nline two')
+    expect(sent).toEqual(['y', 'line one\rline two'])
   })
 })

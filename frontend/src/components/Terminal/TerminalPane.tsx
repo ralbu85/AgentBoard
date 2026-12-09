@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type MouseEvent } from 'react'
 import { useStore, sessionLabel } from '../../store'
 import { api } from '../../api'
 import { useToasts } from '../../toasts'
@@ -38,6 +38,14 @@ export function TerminalPane({ sessionId }: { sessionId?: string }) {
   const picked = choice?.id === activeId ? choice.view : null
   const conversation = picked ? picked === 'conversation' : agent && fallback !== activeId
   const choose = (view: 'conversation' | 'terminal') => { setChoice({id: activeId, view}); setFallback(null) }
+  // A click in the conversation or its strip sends the keyboard to the session,
+  // as a click in the terminal does; a drag that selected text keeps it for copying.
+  const keys = useRef<HTMLTextAreaElement>(null)
+  const typeHere = (event: MouseEvent) => {
+    const target = event.target as Element
+    if (!target.closest('.conversation-scroll, .terminal-tail-screen') || target.closest('a, button, input, select, textarea, summary, [role="button"]')) return
+    if (window.getSelection()?.isCollapsed !== false) keys.current?.focus({preventScroll: true})
+  }
   // Full-screen apps scroll via the app (PageUp forwarded), so xterm's own
   // scroll state can't tell us — always offer the jump-to-bottom button there.
   const btnVisible = showScrollBtn || !!altScreen
@@ -116,7 +124,7 @@ export function TerminalPane({ sessionId }: { sessionId?: string }) {
   }
 
   return (
-    <div className="terminal-pane-shell">
+    <div className="terminal-pane-shell" onClick={conversation ? typeHere : undefined}>
       <div className="terminal-toolbar">
         {activeId&&<div className="terminal-reading-mode" aria-label="출력 보기">
           <button aria-pressed={!conversation} onClick={()=>choose('terminal')}>터미널</button>
@@ -144,7 +152,7 @@ export function TerminalPane({ sessionId }: { sessionId?: string }) {
       {fallback === activeId && !conversation && <p className="conversation-fallback">이 세션의 대화 기록을 찾지 못해 터미널로 보여 줍니다. <button className="btn btn-xs" onClick={()=>choose('conversation')}>대화 직접 선택</button></p>}
       {conversation&&activeId?<>
         <ConversationView key={activeId} sessionId={activeId} onUnavailable={()=>{ if (!picked) setFallback(activeId) }}/>
-        <TerminalTail key={`tail:${activeId}`} sessionId={activeId}/>
+        <TerminalTail key={`tail:${activeId}`} sessionId={activeId} keys={keys}/>
       </>:<div ref={containerRef} className="terminal-container">
       {btnVisible && (
         <button

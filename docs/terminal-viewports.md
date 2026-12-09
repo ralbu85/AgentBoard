@@ -208,6 +208,13 @@ also appear as buttons that send their digit. The page marks the session
 `screen-only`, so each snapshot reaches it cut to the screen rows (about 5 KB
 instead of 220–330 KB of history); the mark is sent again after a reconnect.
 
+On a desktop the conversation also takes the keyboard, as the terminal does. A
+click in it or in the strip focuses a hidden field, and keys reach the session
+as xterm would send them; page keys scroll the conversation. Korean text goes
+once the IME commits each syllable. Only unit tests cover the key bytes and the
+composition order so far; IME behaviour differs by browser and OS and has not
+been checked in a real browser. Phones keep the input card.
+
 Native Copy in the terminal maps selected display rows back to their logical
 source, preserving spaces, Unicode and actual newlines without adding
 display-wrap newlines to commands/URLs. Verified tmux soft wraps join; explicit
