@@ -237,6 +237,21 @@ it('새로고침 reads an HTML file from disk at once, not the copy the tab hold
   expect(host.querySelector('iframe')?.getAttribute('srcdoc')).toContain('agent')
 })
 
+it('새로고침 reads a Markdown file from disk at once and fetches its pictures again', async () => {
+  mount('Old.\n\n![](fig.png)\n', 'notes.md')
+  const picture = () => host.querySelector('.md-rendered img')?.getAttribute('src')
+  expect(picture()).toBe(`/api/file-raw?path=${encodeURIComponent('/lec/fig.png')}`)
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => url.startsWith('/api/file?')
+    ? {ok: true, json: async () => ({content: 'Agent.\n\n![](fig.png)\n', version: 'v9'})} : {ok: false}))
+  await act(async () => { button('새로고침').click() })
+  await flush()
+  expect(content()).toBe('Agent.\n\n![](fig.png)\n')
+  await vi.waitFor(() => expect(host.querySelector('.md-rendered')?.textContent).toContain('Agent.'))
+  // A redrawn figure keeps its file name; a new address makes the browser fetch it again.
+  expect(new URL(picture()!, location.origin).searchParams.get('path')).toBe('/lec/fig.png')
+  expect(picture()).toContain('_r=1')
+})
+
 it('previews an HTML page with its project\'s files and opens a linked page in a tab', async () => {
   localStorage.removeItem('agentboard.doc.mode.html')
   vi.stubGlobal('fetch', vi.fn(async (url: string) => url.startsWith('/api/preview-base?')

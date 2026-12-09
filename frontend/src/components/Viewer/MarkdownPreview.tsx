@@ -6,6 +6,7 @@ import {useToasts} from '../../toasts'
 import {writeClipboard} from '../Terminal/clipboard'
 import {MOD, readPref, writePref} from './docSync'
 import {deleteBlock, dirOf, insertAfter, isQuarto, locateBlock, renderBlocks, replaceBlock, resolvePath, toggleTask, type MdBlock} from './markdownBlocks'
+import {checkForUpdate, reloadApp} from '../../appUpdate'
 import {enhance} from './markdownEnhance'
 import {useQuartoSources} from './quartoSources'
 import {INLINE_KINDS, inlineModel, normalize, readInline, readTyped} from './markdownInline'
@@ -156,9 +157,26 @@ export function MarkdownPreview({content, filePath, attachments, doc, slot, dela
     const timer = window.setTimeout(() => setShown(content), delay)
     return () => window.clearTimeout(timer)
   }, [content, editor, delay])
-  const sources = useQuartoSources(shown, filePath, quarto && local)
+  // 새로고침: the file, its includes, saved outputs and pictures as they are on
+  // disk now, in the app as it is served now. The file follows the disk by
+  // itself, but not while an editor is open, and a redrawn picture keeps its address.
+  const [fresh, setFresh] = useState(0)
+  const refresh = async () => {
+    if (await checkForUpdate(true)) { void reloadApp(); return }
+    await doc?.reread()
+    setFresh(n => n + 1)
+  }
+  const sources = useQuartoSources(shown, filePath, quarto && local, fresh)
   const rendered = useMemo(() => renderBlocks(shown, {filePath, quarto, tasks: writable && editing, attachments, sources}), [shown, filePath, quarto, writable, editing, attachments, sources])
   useLayoutEffect(() => { if (bodyRef.current) enhance(bodyRef.current) }, [rendered.html])
+  useLayoutEffect(() => {
+    if (!fresh || !bodyRef.current) return
+    for (const img of bodyRef.current.querySelectorAll<HTMLImageElement>('img[src^="/api/file-raw?"]')) {
+      const url = new URL(img.getAttribute('src')!, location.origin)
+      url.searchParams.set('_r', String(fresh))
+      img.setAttribute('src', url.pathname + url.search)
+    }
+  }, [rendered.html, fresh])
   useEffect(() => { doc?.setPaused(() => !!editorRef.current || pending.current !== null); return () => doc?.setPaused(null) }, [])
   const toast = (text: string) => useToasts.getState().push(text)
 
@@ -370,6 +388,7 @@ export function MarkdownPreview({content, filePath, attachments, doc, slot, dela
   const crlf = writable && !rendered.blocks.length && shown.includes('\r')
   return <>
     {slot && createPortal(<>
+      <button className="doc-tool" onClick={() => void refresh()} title="파일을 디스크에서 다시 읽고 그림·포함 파일·저장된 실행 결과도 다시 불러오기">새로고침</button>
       {crlf && <span className="doc-note">CRLF 줄바꿈 파일은 소스에서만 고칠 수 있습니다</span>}
       {onContextMenu && <button className="doc-tool" onMouseDown={e=>e.preventDefault()} onClick={handleContextMenu} title="문장을 선택한 뒤 메모 추가">선택에 메모</button>}
       <button className="md-zoom-btn" onClick={zoomOut} title="축소">−</button>

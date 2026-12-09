@@ -7,8 +7,9 @@ const NESTING = 4
 
 /** The files a Quarto document draws from: what it includes (nested, read-only)
  *  and the outputs its last run saved. Both follow the disk, so a re-render or
- *  an agent's edit to an included file shows without reopening the tab. */
-export function useQuartoSources(src: string, filePath: string | undefined, enabled: boolean): QuartoSources {
+ *  an agent's edit to an included file shows without reopening the tab; a new
+ *  `refresh` (새로고침) reads them again at once. */
+export function useQuartoSources(src: string, filePath: string | undefined, enabled: boolean, refresh = 0): QuartoSources {
   const [includes, setIncludes] = useState<Record<string, string>>({})
   const [frozen, setFrozen] = useState<FrozenRun | null>(null)
   const [watched, setWatched] = useState<string[]>([])
@@ -40,7 +41,7 @@ export function useQuartoSources(src: string, filePath: string | undefined, enab
       setWatched([...Object.keys(found), ...(typeof run?.results === 'string' ? [run.results] : [])])
     })()
     return () => { alive = false }
-  }, [wanted, filePath, enabled, changes])
+  }, [wanted, filePath, enabled, changes, refresh])
 
   // Reload when any of them changes on disk.
   useEffect(() => {
