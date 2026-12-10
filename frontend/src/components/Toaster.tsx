@@ -1,13 +1,15 @@
 import { reloadApp, useAppUpdate } from '../appUpdate'
 import { useToasts } from '../toasts'
+import { Transfers } from './Transfers'
 
 export function Toaster() {
   const toasts = useToasts((s) => s.toasts)
   const dismiss = useToasts((s) => s.dismiss)
   const outdated = useAppUpdate((s) => s.outdated)
-  if (toasts.length === 0 && !outdated) return null
+  // Always mounted: uploads keep their guard (leaving the page, stray drops) with nothing to show.
   return (
     <div className="toaster">
+      <Transfers />
       {outdated && (
         <div className="toast toast-info app-update" role="status">
           <span>AgentBoard가 새 버전으로 바뀌었습니다. 이 화면은 이전 버전입니다.</span>

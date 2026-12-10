@@ -15,6 +15,8 @@ import { TerminalPane } from '../Terminal/TerminalPane'
 import { InputCard } from '../Terminal/InputCard'
 import { leaves, mapTree, moveTab, newLeaf, readLayout, saveLayout, syncTree, type PaneNode, type TreeNode, type DropZone } from './layout'
 import { NotebookView } from './NotebookView'
+import { useNotebooks } from './notebookRuntime'
+import { downloadFile, downloadText } from '../../transfers'
 
 const EMPTY_TABS: ViewerTab[] = []
 
@@ -207,14 +209,20 @@ function LeafPane({ node, tabs, activeTabId, split, onClose, onSelect, onMove, o
     }
   }
 
-  const downloadTab = () => {
+  // ↓ saves a file as it is on disk (a tab with unsaved edits saves first); a
+  // notebook as this page holds it, outputs included; a diff or log as shown.
+  const downloadTab = async () => {
     if (!activeTab) return
-    if (activeTab.type === 'pdf' || activeTab.type === 'image') {
-      const a = document.createElement('a'); a.href = activeTab.content.split('&_t=')[0]; a.download = activeTab.name; a.click()
-    } else {
-      const blob = new Blob([activeTab.content], { type: 'text/plain;charset=utf-8' })
-      const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = activeTab.name; a.click(); URL.revokeObjectURL(url)
-    }
+    const onDisk = activeTab.path.startsWith('/')
+    if (activeTab.type === 'notebook') {
+      downloadText(activeTab.name, useNotebooks.getState().records[activeTab.path]?.content || activeTab.content, 'application/x-ipynb+json')
+    } else if ((activeTab.type === 'pdf' || activeTab.type === 'image') && onDisk) {
+      downloadFile(activeTab.path)
+    } else if (isEditableFile(activeTab)) {
+      const saved = activeTab.dirty ? await useStore.getState().saveTab(activeTab.id, ownerKey) : null
+      if (saved && !saved.ok) { useToasts.getState().push('저장하지 못해 이 탭의 내용을 내려받습니다.'); downloadText(activeTab.name, activeTab.content); return }
+      downloadFile(activeTab.path)
+    } else downloadText(activeTab.name, activeTab.content)
   }
 
   const [copied, setCopied] = useState(false)
@@ -245,7 +253,7 @@ function LeafPane({ node, tabs, activeTabId, split, onClose, onSelect, onMove, o
           <button className="vtab-action vtab-action-split" title="상하 분할 (선택한 탭을 아래로)" disabled={node.tabIds.length<2} onClick={()=>activeTab&&onMove(activeTab.id,node.id,'bottom')}>⬒</button>
           {split&&<button className="vtab-action vtab-action-split" title="분할 합치기" onClick={onMerge}>▣</button>}
           {isTextTab && <button className="vtab-action" onClick={copyContent} title="Copy">{copied ? '✓' : '⎘'}</button>}
-          {activeTab?.type !== 'terminal' && activeTab?.type !== 'browser' && <button className="vtab-action" onClick={downloadTab} title="Download">↓</button>}
+          {activeTab?.type !== 'terminal' && activeTab?.type !== 'browser' && <button className="vtab-action" onClick={() => void downloadTab()} title="내려받기">↓</button>}
           {activeTab?.type !== 'terminal' && activeTab?.type !== 'browser' && !followsDisk && <button className="vtab-action" onClick={refreshTab} title="Refresh">↻</button>}
           {isTextTab && memos.length > 0 && (
             <MemoChatButton ownerKey={ownerKey} count={memos.length} disabled={notesBusy} compose={memoRequest} />

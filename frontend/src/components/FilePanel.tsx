@@ -8,14 +8,18 @@ import { isQuarto, renderBlocks } from './Viewer/markdownBlocks'
 import { sanitize } from '../sanitize'
 import { PdfViewer } from './PdfViewer'
 import { NotebookPreview } from './Viewer/NotebookView'
+import { downloadFile, downloadText, upload, useTransfers } from '../transfers'
+import { useToasts } from '../toasts'
 
 type PreviewType = 'code' | 'markdown' | 'latex' | 'pdf' | 'image' | 'notebook'
 
 // ── Tree Node component (VS Code style) ──
-function TreeDir({ dirPath, name, depth, onFileClick, refresh, bump }: {
+function TreeDir({ dirPath, name, depth, onFileClick, refresh, bump, onUpload, dropDir }: {
   dirPath: string; name: string; depth: number
   onFileClick: (path: string, entry: FileEntry) => void
   refresh: number; bump: () => void
+  onUpload: (dir: string) => void   // pick files to put in this folder
+  dropDir: string | null            // the folder files dragged over the tree would go to
 }) {
   const [open, setOpen] = useState(() => depth === 0 || localStorage.getItem('agentboard.tree:' + dirPath) === 'open')
   const [entries, setEntries] = useState<FileEntry[]>([])
@@ -40,7 +44,7 @@ function TreeDir({ dirPath, name, depth, onFileClick, refresh, bump }: {
   return (
     <>
       {depth > 0 && (
-        <div className="tree-row tree-dir" style={{ paddingLeft: depth * 12 + 4 }} onClick={toggle}>
+        <div className={`tree-row tree-dir${dropDir === dirPath ? ' drop-target' : ''}`} data-dir={dirPath} style={{ paddingLeft: depth * 12 + 4 }} onClick={toggle}>
           <span className={`tree-arrow ${open ? 'open' : ''}`}>{'▶'}</span>
           <svg className="tree-icon" width="14" height="14" viewBox="0 0 20 20" fill="none">
             <path d="M2 5C2 4 3 3 4 3H8L10 5H16C17 5 18 6 18 7V15C18 16 17 17 16 17H4C3 17 2 16 2 15V5Z"
@@ -49,6 +53,7 @@ function TreeDir({ dirPath, name, depth, onFileClick, refresh, bump }: {
           </svg>
           <span className="tree-name tree-dirname">{name}</span>
           <RowActions>
+            <button title="이 폴더에 파일 올리기" onClick={() => onUpload(dirPath)}>⬆</button>
             <button title="새 폴더" onClick={() => doMkdir(dirPath, bump)}>＋</button>
             <button title="이름 변경" onClick={() => doRename(dirPath, name, bump)}>✎</button>
             <button title="삭제" onClick={() => doDelete(dirPath, name, bump)}>🗑</button>
@@ -58,10 +63,10 @@ function TreeDir({ dirPath, name, depth, onFileClick, refresh, bump }: {
       {open && entries.map(entry => {
         const full = `${dirPath}/${entry.name}`
         if (entry.type === 'dir') {
-          return <TreeDir key={entry.name} dirPath={full} name={entry.name} depth={depth + 1} onFileClick={onFileClick} refresh={refresh} bump={bump} />
+          return <TreeDir key={entry.name} dirPath={full} name={entry.name} depth={depth + 1} onFileClick={onFileClick} refresh={refresh} bump={bump} onUpload={onUpload} dropDir={dropDir} />
         }
         return (
-          <div key={entry.name} className="tree-row tree-file" style={{ paddingLeft: (depth + 1) * 12 + 4 }}
+          <div key={entry.name} className="tree-row tree-file" data-dir={dirPath} style={{ paddingLeft: (depth + 1) * 12 + 4 }}
             onClick={() => onFileClick(full, entry)}>
             <span className="tree-arrow-space" />
             <svg className="tree-icon" width="14" height="14" viewBox="0 0 20 20" fill="none">
@@ -71,7 +76,7 @@ function TreeDir({ dirPath, name, depth, onFileClick, refresh, bump }: {
             <span className="tree-name">{entry.name}</span>
             <span className="tree-size">{fmtSize(entry.size)}</span>
             <RowActions>
-              <button title="다운로드" onClick={() => doDownload(full, entry.name)}>⬇</button>
+              <button title="다운로드" onClick={() => downloadFile(full)}>⬇</button>
               <button title="이름 변경" onClick={() => doRename(full, entry.name, bump)}>✎</button>
               <button title="삭제" onClick={() => doDelete(full, entry.name, bump)}>🗑</button>
             </RowActions>
@@ -100,12 +105,6 @@ async function doDelete(fullPath: string, name: string, onDone: () => void) {
   if (!window.confirm(`삭제: ${name}\n되돌릴 수 없습니다.`)) return
   const res = await api.delete(fullPath)
   if (res?.ok !== false) onDone()
-}
-function doDownload(fullPath: string, name: string) {
-  const a = document.createElement('a')
-  a.href = `/api/file-raw?path=${encodeURIComponent(fullPath)}`
-  a.download = name
-  a.click()
 }
 async function doMkdir(parentPath: string, onDone: () => void) {
   const nn = window.prompt(`새 폴더 이름 (${parentPath.split('/').pop() || parentPath} 안에)`)?.trim()
@@ -314,64 +313,44 @@ export function FilePanel({ initialPath, onClose }: Props) {
     }
   }
 
-  const [dragOver, setDragOver] = useState(false)
-  const [uploading, setUploading] = useState(0)
   const [refresh, setRefresh] = useState(0)
   const bump = useCallback(() => setRefresh((n) => n + 1), [])
 
-  const [transfers, setTransfers] = useState<{ name: string; progress: number; status: string }[]>([])
-  const uploadController = useRef<AbortController | null>(null)
-  useEffect(() => () => uploadController.current?.abort(), [])
-
-  async function uploadFiles(files: FileList | File[], targetDir?: string) {
-    if (uploadController.current) return
-    const arr = Array.from(files)
-    if (!arr.length) return
-    const controller = new AbortController()
-    uploadController.current = controller
-    setUploading(arr.length)
-    setTransfers(arr.map(f => ({ name: f.name, progress: 0, status: '대기' })))
-    const update = (index: number, patch: Partial<{ progress: number; status: string }>) =>
-      setTransfers(rows => rows.map((row, i) => i === index ? { ...row, ...patch } : row))
-    try {
-      for (let i = 0; i < arr.length; i++) {
-        if (controller.signal.aborted) { update(i, { status: '취소됨' }); continue }
-        update(i, { status: '전송 중' })
-        const result = await api.upload(targetDir || initialPath, arr[i], controller.signal, progress => update(i, { progress }))
-        update(i, { status: result.ok ? '완료' : result.error || '실패', ...(result.ok ? { progress: 100 } : {}) })
-      }
-      bump()
-    } finally {
-      uploadController.current = null
-      setUploading(0)
-    }
+  // Uploads run in the page's queue (transfers.ts), so closing this panel or
+  // switching workspace doesn't stop them; the tree reloads as each one lands.
+  const landed = useTransfers(s => s.landed)
+  useEffect(() => { if (landed) bump() }, [landed])
+  const pickDir = useRef(initialPath)
+  const pick = (dir: string) => { pickDir.current = dir; fileInputRef.current?.click() }
+  function handleUpload(ev: React.ChangeEvent<HTMLInputElement>) {
+    if (ev.target.files?.length) upload(pickDir.current, ev.target.files)
+    ev.target.value = ''
   }
 
-  async function handleUpload(ev: React.ChangeEvent<HTMLInputElement>) {
-    if (!ev.target.files || ev.target.files.length === 0) return
-    await uploadFiles(ev.target.files)
-    if (fileInputRef.current) fileInputRef.current.value = ''
-  }
-
+  // Files dragged over the tree go to the folder under the pointer (a file's
+  // row means its folder), anywhere else in the panel to the workspace folder.
+  const [dropDir, setDropDir] = useState<string | null>(null)
+  const dirAt = (e: React.DragEvent) => (e.target as Element).closest?.('[data-dir]')?.getAttribute('data-dir') || initialPath
   const onDragOver = (e: React.DragEvent) => {
-    if (e.dataTransfer.types.includes('Files')) {
-      e.preventDefault()
-      e.stopPropagation()
-      setDragOver(true)
-    }
+    if (!e.dataTransfer.types.includes('Files')) return
+    e.preventDefault()
+    e.stopPropagation()
+    e.dataTransfer.dropEffect = 'copy'
+    const dir = dirAt(e)
+    if (dir !== dropDir) setDropDir(dir)
   }
   const onDragLeave = (e: React.DragEvent) => {
-    e.preventDefault()
-    e.stopPropagation()
-    if (e.currentTarget === e.target) setDragOver(false)
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropDir(null)
   }
   const onDrop = (e: React.DragEvent) => {
+    if (!e.dataTransfer.types.includes('Files')) return
     e.preventDefault()
     e.stopPropagation()
-    setDragOver(false)
-    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-      uploadFiles(e.dataTransfer.files)
-    }
+    setDropDir(null)
+    const items = [...e.dataTransfer.items]
+    const files = [...e.dataTransfer.files].filter((_, i) => !items[i]?.webkitGetAsEntry?.()?.isDirectory)
+    if (files.length < e.dataTransfer.files.length) useToasts.getState().push('폴더는 올릴 수 없습니다. 압축하거나 안의 파일을 골라 올려 주세요.')
+    upload(dirAt(e), files)
   }
 
   // Highlighted code (async lazy load)
@@ -414,11 +393,8 @@ export function FilePanel({ initialPath, onClose }: Props) {
             )}
             <button className="fv-btn" title="Download" onClick={() => {
               if (preview.type === 'pdf' || preview.type === 'image') {
-                const a = document.createElement('a'); a.href = preview.content.split('&_t=')[0]; a.download = preview.name; a.click()
-              } else {
-                const blob = new Blob([preview.content], { type: 'text/plain;charset=utf-8' })
-                const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = preview.name; a.click(); URL.revokeObjectURL(url)
-              }
+                downloadFile(new URL(preview.content, location.origin).searchParams.get('path') || '')
+              } else downloadText(preview.name, preview.content)
             }}>
               <svg width="18" height="18" viewBox="0 0 20 20" fill="none"><path d="M10 3v10m0 0l-3-3m3 3l3-3M4 15v1a1 1 0 001 1h10a1 1 0 001-1v-1" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/></svg>
             </button>
@@ -454,13 +430,14 @@ export function FilePanel({ initialPath, onClose }: Props) {
   // ── Tree view (panel, not fullscreen) ──
   return (
     <div
-      className={`file-panel ${dragOver ? 'drag-over' : ''}`}
+      className={`file-panel ${dropDir ? 'drag-over' : ''}`}
+      data-file-drop
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
       onDrop={onDrop}
     >
       <div className="fp-header">
-        <div className="fp-folder" title={path}>📁 {folder}{uploading > 0 ? ` · 업로드 중 ${uploading}` : ''}</div>
+        <div className="fp-folder" title={path}>📁 {folder}</div>
         <button className="fv-btn" onClick={bump} title="파일 목록 새로고침">↻</button>
         <button className="fv-btn" onClick={showDiff} title="변경사항 (git diff)">⇄</button>
         <button className="fv-btn" onClick={newFile} title="새 파일">
@@ -469,7 +446,7 @@ export function FilePanel({ initialPath, onClose }: Props) {
         <button className="fv-btn file-newfolder-btn" onClick={() => doMkdir(initialPath, bump)} title="새 폴더">
           <svg width="14" height="14" viewBox="0 0 20 20" fill="none"><path d="M2 5C2 4 3 3 4 3H8L10 5H16C17 5 18 6 18 7V15C18 16 17 17 16 17H4C3 17 2 16 2 15V5Z" stroke="currentColor" strokeWidth="1.5"/><path d="M10 9V13M8 11H12" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/></svg>
         </button>
-        <button className="fv-btn file-upload-btn" disabled={uploading > 0} onClick={() => fileInputRef.current?.click()} title="업로드">
+        <button className="fv-btn file-upload-btn" onClick={() => pick(initialPath)} title="이 워크스페이스 폴더에 파일 올리기 (폴더에 바로 올리려면 폴더 줄의 ⬆, 또는 파일을 그 폴더에 끌어다 놓기)">
           <svg width="14" height="14" viewBox="0 0 20 20" fill="none"><path d="M10 14V4M10 4L6 8M10 4L14 8M4 16H16" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>
         </button>
         <button className="fv-btn" onClick={onClose} title="Close">
@@ -477,14 +454,9 @@ export function FilePanel({ initialPath, onClose }: Props) {
         </button>
         <input ref={fileInputRef} type="file" multiple style={{ display: 'none' }} onChange={handleUpload} />
       </div>
-      {transfers.length > 0 && <div className="transfer-summary" aria-live="polite">
-        {uploading > 0 ? <button className="btn btn-xs" onClick={() => uploadController.current?.abort()}>전송 취소</button>
-          : <button className="btn btn-xs" onClick={() => setTransfers([])}>전송 내역 닫기</button>}
-        {transfers.map((t, i) => <div key={i} title={t.name}>{t.name} · {t.status}{t.status === '전송 중' ? ` ${t.progress}%` : ''}</div>)}
-      </div>}
-      {dragOver && <div className="fp-drop-overlay">파일을 놓아 업로드</div>}
-      <div ref={listRef} className="file-list">
-        <TreeDir dirPath={initialPath} name={folder} depth={0} refresh={refresh} bump={bump} onFileClick={(fullPath, entry) => {
+      {dropDir && <div className="fp-drop-overlay">놓으면 「{dropDir.split('/').filter(Boolean).pop() || dropDir}」 폴더에 올립니다</div>}
+      <div ref={listRef} className="file-list" data-dir={initialPath}>
+        <TreeDir dirPath={initialPath} name={folder} depth={0} refresh={refresh} bump={bump} onUpload={pick} dropDir={dropDir} onFileClick={(fullPath, entry) => {
           // Reuse existing handleClick logic but with full path
           const e = getExt(entry.name)
           const makeTab = (name: string, content: string, type: PreviewType, lang: string) => ({

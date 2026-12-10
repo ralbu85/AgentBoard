@@ -3,13 +3,16 @@ import hashlib
 import json
 import mimetypes
 import os
+import re
 import shutil
 import time
 import tempfile
+import uuid
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, Request, Query
-from fastapi.responses import StreamingResponse, JSONResponse
+from fastapi.responses import FileResponse, StreamingResponse, JSONResponse
+from starlette.requests import ClientDisconnect
 
 from . import config
 from .auth import verify
@@ -110,13 +113,17 @@ async def file_stat(path: str = Query(...), _=Depends(verify)):
 
 
 @router.get("/file-raw")
-async def read_file_raw(path: str = Query(...), _=Depends(verify)):
+async def read_file_raw(path: str = Query(...), download: bool = False, _=Depends(verify)):
     p = _safe_path(path)
     if p is None:
         return _forbidden()
     if not p.is_file():
         return JSONResponse({"error": "Not a file"}, 404)
     mime = mimetypes.guess_type(str(p))[0] or "application/octet-stream"
+    if download:
+        # Saved under its own name (phones ignore the link's `download`), with
+        # its size known and Range answered, so a dropped download can resume.
+        return FileResponse(p, media_type=mime, filename=p.name, content_disposition_type="attachment")
 
     def iterfile():
         with open(p, "rb") as f:
@@ -234,12 +241,58 @@ async def mkdir(req: MkdirRequest, _=Depends(verify)):
     return {"ok": True, "path": str(p)}
 
 
+# ── Uploads ──
+# A file goes up in pieces: each request carries `offset` into a file of
+# `size` bytes and is appended to a hidden part file beside the target. A
+# dropped connection or a server restart (a deploy) costs one piece: the next
+# request learns where the part ends and continues there. No size limit
+# applies but the disk's, and no request is larger than a piece, so the
+# gateway's body limit never comes into it. A request without `upload` is the
+# whole file at once (notebook copies).
+_UPLOAD_ID = re.compile(r"[0-9a-f]{32}")
+UPLOAD_PART_AGE = 24 * 3600          # a part nobody continued for a day was abandoned
+UPLOAD_RESERVE = 512 * 1024 ** 2     # what an upload leaves free on the disk
+
+
+def _upload_part(directory: Path, upload: str) -> Path:
+    return directory / f".upload-{upload}.part"
+
+
+def _sweep_parts(directory: Path) -> None:
+    now = time.time()
+    for part in directory.glob(".upload-*.part"):
+        try:
+            if now - part.stat().st_mtime > UPLOAD_PART_AGE:
+                part.unlink()
+        except OSError:
+            pass
+
+
+def _land(part: Path, target: Path, exists: str) -> Path:
+    """Move a finished part to its name; never over a file unless asked to replace it."""
+    if exists == "replace" and target.is_file():
+        os.replace(part, target)
+        return target
+    candidate, n = target, 1
+    while True:
+        try:
+            os.link(part, candidate)   # fails rather than replace a file that appeared meanwhile
+            part.unlink()
+            return candidate
+        except FileExistsError:
+            n += 1
+            candidate = target.with_name(f"{target.stem} ({n}){target.suffix}")
+
+
 @router.post("/upload")
 async def upload(
     request: Request,
-    id: str = Query("", max_length=128),
     name: str = Query("", max_length=255),
     dir: str = Query("", max_length=4096),
+    upload: str = Query("", max_length=32),
+    offset: int = Query(0, ge=0),
+    size: int = Query(-1, ge=-1),
+    exists: str = Query("ask", pattern="^(ask|replace|keep)$"),
     _=Depends(verify),
 ):
     target_dir = _safe_path(dir) if dir else Path.home()
@@ -250,28 +303,60 @@ async def upload(
         return _forbidden()
     if not name or Path(name).name != name or name in ('.', '..'):
         return JSONResponse({"ok": False, "error": "Invalid filename"}, 400)
-    tmp = None
+    whole = not upload
+    if whole:
+        upload, offset, size = uuid.uuid4().hex, 0, -1
+    elif not _UPLOAD_ID.fullmatch(upload):
+        return JSONResponse({"ok": False, "error": "Invalid upload id"}, 400)
+    part = _upload_part(target.parent, upload)
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
-        # Stream into a temporary file, keeping partial uploads out of the tree.
-        with tempfile.NamedTemporaryFile(dir=target.parent, prefix='.upload-', delete=False) as f:
-            tmp = Path(f.name)
-            size = 0
+        if offset == 0:
+            _sweep_parts(target.parent)
+            if exists == "ask" and target.exists():
+                return JSONResponse({"ok": False, "exists": True, "error": "같은 이름의 파일이 있습니다."}, 409)
+            if size > 0 and shutil.disk_usage(target.parent).free < size + UPLOAD_RESERVE:
+                return JSONResponse({"ok": False, "error": "디스크 공간이 부족합니다."}, 507)
+        else:
+            have = part.stat().st_size if part.exists() else 0
+            if have != offset:
+                return JSONResponse({"ok": False, "offset": have}, 409)
+        written = 0
+        with open(part, "wb" if offset == 0 else "ab") as f:
             async for chunk in request.stream():
-                size += len(chunk)
-                if size > 100 * 1024 * 1024:
-                    return JSONResponse({"ok": False, "error": "파일당 최대 100 MiB까지 업로드할 수 있습니다."}, 413)
+                written += len(chunk)
+                if size >= 0 and offset + written > size:
+                    part.unlink(missing_ok=True)
+                    return JSONResponse({"ok": False, "error": "파일 크기가 맞지 않습니다."}, 400)
                 f.write(chunk)
-        # Atomic creation without silently replacing existing user files.
-        os.link(tmp, target)
-    except FileExistsError:
-        return JSONResponse({"ok": False, "error": "같은 이름의 파일이 있습니다. 이름을 변경한 뒤 다시 업로드하세요."}, 409)
+        if size >= 0 and offset + written < size:
+            return {"ok": True, "offset": offset + written}
+        landed = _land(part, target, exists)
+    except ClientDisconnect:
+        # What arrived stays for the next request, which continues from its end.
+        if whole:
+            part.unlink(missing_ok=True)
+        return JSONResponse({"ok": False, "error": "연결이 끊겼습니다."}, 499)
     except Exception as e:
-        return {"ok": False, "error": str(e)}
-    finally:
-        if tmp is not None:
-            tmp.unlink(missing_ok=True)
-    return {"ok": True, "path": str(target), "name": name}
+        part.unlink(missing_ok=True)
+        log.warning("upload to %s failed: %s", target, e)
+        return JSONResponse({"ok": False, "error": str(e)}, 500)
+    return {"ok": True, "path": str(landed), "name": landed.name}
+
+
+@router.delete("/upload")
+async def cancel_upload(
+    dir: str = Query("", max_length=4096),
+    upload: str = Query(..., max_length=32),
+    _=Depends(verify),
+):
+    directory = _safe_path(dir) if dir else Path.home()
+    if directory is None:
+        return _forbidden()
+    if not _UPLOAD_ID.fullmatch(upload):
+        return JSONResponse({"ok": False, "error": "Invalid upload id"}, 400)
+    _upload_part(directory, upload).unlink(missing_ok=True)
+    return {"ok": True}
 
 
 

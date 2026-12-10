@@ -1,4 +1,5 @@
 import {create} from 'zustand'
+import {activeUploads} from './transfers'
 import {isEditableFile, useStore} from './store'
 
 // A deploy swaps the served index.html, but an open page keeps running the JS
@@ -30,6 +31,8 @@ export async function checkForUpdate(force = false): Promise<boolean> {
 
 /** Reload the app once every open file has saved its last edit. */
 export async function reloadApp() {
+  const uploading = activeUploads().length
+  if (uploading && !window.confirm(`파일 ${uploading}개를 올리는 중입니다. 새로고침하면 중단됩니다. 그래도 새로고침할까요?`)) return
   const {_viewerState, saveTab} = useStore.getState()
   const saves = Object.entries(_viewerState).flatMap(([key, vs]) =>
     vs.tabs.filter(t => t.dirty && isEditableFile(t)).map(t => saveTab(t.id, key)))

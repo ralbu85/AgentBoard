@@ -95,28 +95,15 @@ export const api = {
   /** A file's memos: line memos of a text file (FileContent's `Memo`), or a PDF's (pdfMemos). */
   saveNotes: (path: string, notes: object[]) => post('/api/notes', { path, notes }),
   deleteNote: (path: string, startLine: number, endLine: number) => post('/api/notes/delete', { path, startLine, endLine }),
-  upload: (dir: string, file: File, signal?: AbortSignal, onProgress?: (percent: number) => void): Promise<{ ok: boolean; path?: string; error?: string }> => new Promise(resolve => {
-    const xhr = new XMLHttpRequest()
-    const abort = () => xhr.abort()
-    const finish = (result: { ok: boolean; path?: string; error?: string }) => {
-      signal?.removeEventListener('abort', abort)
-      resolve(result)
-    }
-    if (signal?.aborted) { finish({ ok: false, error: '취소됨' }); return }
-    xhr.open('POST', `/api/upload?dir=${encodeURIComponent(dir)}&name=${encodeURIComponent(file.name)}`)
-    xhr.withCredentials = true
-    xhr.upload.onprogress = e => { if (e.lengthComputable) onProgress?.(Math.round(e.loaded / e.total * 100)) }
-    xhr.onload = () => {
-      try {
-        const data = JSON.parse(xhr.responseText)
-        finish(xhr.status >= 200 && xhr.status < 300 && data.ok === true ? data : { ok: false, error: data.error || `HTTP ${xhr.status}` })
-      } catch { finish({ ok: false, error: '서버 응답을 읽을 수 없습니다.' }) }
-    }
-    xhr.onerror = () => finish({ ok: false, error: '연결 실패' })
-    xhr.onabort = () => finish({ ok: false, error: '취소됨' })
-    signal?.addEventListener('abort', abort, { once: true })
-    xhr.send(file)
-  }),
+  /** A small file in one request (a notebook copy); a name that exists is refused. Files people
+   *  upload go through `transfers.upload`, in pieces that survive a dropped connection. */
+  upload: async (dir: string, file: File): Promise<{ ok: boolean; path?: string; error?: string }> => {
+    try {
+      const res = await fetch(`/api/upload?dir=${encodeURIComponent(dir)}&name=${encodeURIComponent(file.name)}`, { method: 'POST', credentials: 'include', body: file })
+      const data = await res.json().catch(() => null)
+      return res.ok && data?.ok === true ? data : { ok: false, error: data?.error || `HTTP ${res.status}` }
+    } catch { return { ok: false, error: '연결 실패' } }
+  },
   transcribeAvailable: (): Promise<boolean> => fetch('/api/transcribe', { credentials: 'include' })
     .then(res => res.ok ? res.json() : null).then(data => data?.available === true, () => false),
   transcribeWarm: () => { void fetch('/api/transcribe/warm', { method: 'POST', credentials: 'include' }).catch(() => {}) },
@@ -128,20 +115,5 @@ export const api = {
       if (res.ok && data?.ok === true) return { ok: true, text: String(data.text || '') }
       return { ok: false, error: data?.error || `음성 인식 실패 (HTTP ${res.status})` }
     } catch { return { ok: false, error: '서버에 연결하지 못해 음성을 보내지 못했습니다.' } }
-  },
-  uploadMany: async (dir: string, files: File[] | FileList): Promise<string[]> => {
-    const arr = Array.from(files)
-    const results: string[] = []
-    for (const f of arr) {
-      const url = `/api/upload?dir=${encodeURIComponent(dir)}&name=${encodeURIComponent(f.name)}`
-      const res = await fetch(url, { method: 'POST', credentials: 'include', body: f })
-      const json = await res.json().catch(() => ({}))
-      if (!res.ok || json?.ok === false) {
-        reportFailure('/api/upload', json, res.status)
-        continue
-      }
-      if (json.path) results.push(json.path)
-    }
-    return results
   },
 }

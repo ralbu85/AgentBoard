@@ -1,4 +1,5 @@
 import {api} from '../../api'
+import {downloadText} from '../../transfers'
 import {useToasts} from '../../toasts'
 import {NotebookCellInsert} from './NotebookCellInsert'
 import { useState, useEffect, useMemo, useRef } from 'react'
@@ -138,10 +139,7 @@ export function NotebookView({tab,ownerKey}:{tab:ViewerTab;ownerKey:string}) {
   },[local,record?.fileChanged,unsaved,record?.server.kernel,quiet,tab.path])
   useEffect(()=>()=>{void autosaveNotebook(tab.path)},[tab.path])
   const run=async(action:string,cell?:number)=>{setError('');try{await notebookAction(tab.path,action,cell)}catch(e){setError(e instanceof Error?e.message:'실패')}}
-  const download=()=>{
-    const blob=new Blob([record?.content||tab.content],{type:'application/x-ipynb+json'})
-    const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=tab.name;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000)
-  }
+  const download=()=>downloadText(tab.name,record?.content||tab.content,'application/x-ipynb+json')
   const duplicate=async()=>{
     if(copying||!record||record.operation||notebookBusy((record.observed||record.server).state))return
     const content=record.content
@@ -250,7 +248,6 @@ export function NotebookView({tab,ownerKey}:{tab:ViewerTab;ownerKey:string}) {
         <button disabled={disabled} title="코드와 마크다운은 유지하고 출력·실행 번호·커널 변수를 초기화합니다." onClick={()=>{if(confirm('노트북을 초기화할까요?\n코드와 마크다운은 유지합니다. 모든 출력·실행 번호와 커널 변수는 지워집니다.\n초기화한 결과는 자동으로 저장됩니다.'))void run('reset')}}>노트북 초기화</button>
         <button disabled={record.pending||!record.server.kernel} onClick={()=>{if(confirm('이 노트북의 커널을 종료할까요? 실행 중인 작업과 변수는 종료됩니다.'))void run('shutdown')}}>커널 종료</button>
         <button disabled={disabled} onClick={()=>void duplicate()}>복사본 만들기</button>
-        <button onClick={download}>다운로드</button>
         <button onClick={()=>setKernels(true)}>커널 목록</button>
       </div>
     </div>

@@ -1,5 +1,7 @@
 import asyncio
 import hashlib
+import json
+import os
 from pathlib import Path
 
 from starlette.requests import Request
@@ -46,10 +48,22 @@ def test_file_stat_changes_with_every_write_and_stays_contained(tmp_path, monkey
     assert asyncio.run(routes_file.file_stat('/etc/passwd')).status_code == 403
 
 
-def upload_request(body):
+def upload_request(body, disconnect=False):
+    sent = []
     async def receive():
-        return {'type': 'http.request', 'body': body, 'more_body': False}
+        if sent and disconnect:
+            return {'type': 'http.disconnect'}
+        sent.append(body)
+        return {'type': 'http.request', 'body': body, 'more_body': disconnect}
     return Request({'type': 'http', 'method': 'POST', 'path': '/'}, receive)
+
+
+def put(body, folder, name='a.txt', upload='', offset=0, size=-1, exists='ask', disconnect=False):
+    """One upload request, called as FastAPI would (every query parameter given)."""
+    return asyncio.run(routes_file.upload(upload_request(body, disconnect), name=name, dir=str(folder), upload=upload, offset=offset, size=size, exists=exists))
+
+
+UP = 'a' * 32
 
 
 def test_pdf_memos_are_kept_beside_the_file_and_replaced_whole(tmp_path, monkeypatch):
@@ -67,12 +81,64 @@ def test_pdf_memos_are_kept_beside_the_file_and_replaced_whole(tmp_path, monkeyp
 
 def test_upload_collision_and_temporary_cleanup(tmp_path, monkeypatch):
     monkeypatch.setattr(config, 'ALLOWED_ROOTS', [tmp_path])
-    first = asyncio.run(routes_file.upload(upload_request(b'first'), id='', dir=str(tmp_path), name='a.txt'))
+    first = put(b'first', tmp_path)
     assert first['ok']
-    second = asyncio.run(routes_file.upload(upload_request(b'second'), id='', dir=str(tmp_path), name='a.txt'))
+    second = put(b'second', tmp_path)
     assert second.status_code == 409
     assert (tmp_path / 'a.txt').read_bytes() == b'first'
     assert not list(tmp_path.glob('.upload-*'))
+
+
+def test_upload_goes_in_pieces_and_continues_where_the_part_ends(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, 'ALLOWED_ROOTS', [tmp_path])
+    assert put(b'abc', tmp_path, upload=UP, size=8) == {'ok': True, 'offset': 3}
+    assert [p.name for p in tmp_path.iterdir()] == [f'.upload-{UP}.part']
+    # A connection dropped mid-piece keeps what arrived; the next request is told where it ends.
+    assert put(b'de', tmp_path, upload=UP, offset=3, size=8, disconnect=True).status_code == 499
+    behind = put(b'def', tmp_path, upload=UP, offset=3, size=8)
+    assert behind.status_code == 409 and json.loads(behind.body) == {'ok': False, 'offset': 5}
+    done = put(b'fgh', tmp_path, upload=UP, offset=5, size=8)
+    assert done == {'ok': True, 'path': str(tmp_path / 'a.txt'), 'name': 'a.txt'}
+    assert [p.name for p in tmp_path.iterdir()] == ['a.txt']
+    assert (tmp_path / 'a.txt').read_bytes() == b'abcdefgh'
+
+
+def test_upload_asks_before_a_name_that_exists_then_replaces_or_keeps_both(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, 'ALLOWED_ROOTS', [tmp_path])
+    (tmp_path / 'a.txt').write_bytes(b'old')
+    asked = put(b'new', tmp_path, upload=UP, size=3)
+    assert asked.status_code == 409 and json.loads(asked.body)['exists'] is True
+    assert put(b'new', tmp_path, upload=UP, size=3, exists='keep')['name'] == 'a (2).txt'
+    assert put(b'newer', tmp_path, upload='b' * 32, size=5, exists='replace')['name'] == 'a.txt'
+    assert (tmp_path / 'a.txt').read_bytes() == b'newer' and (tmp_path / 'a (2).txt').read_bytes() == b'new'
+
+
+def test_upload_needs_room_and_leaves_no_part_when_canceled_or_abandoned(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, 'ALLOWED_ROOTS', [tmp_path])
+    monkeypatch.setattr(routes_file.shutil, 'disk_usage', lambda _: shutil_usage(free=routes_file.UPLOAD_RESERVE + 10))
+    assert put(b'x', tmp_path, upload=UP, size=11).status_code == 507
+    assert put(b'x', tmp_path, upload=UP, size=10)['offset'] == 1
+    assert asyncio.run(routes_file.cancel_upload(dir=str(tmp_path), upload=UP)) == {'ok': True}
+    assert not list(tmp_path.iterdir())
+    old = tmp_path / ('.upload-' + 'c' * 32 + '.part')
+    old.write_bytes(b'left')
+    os.utime(old, (0, 0))
+    put(b'x', tmp_path, upload=UP, size=10)
+    assert not old.exists()
+
+
+def shutil_usage(free):
+    import shutil
+    return shutil._ntuple_diskusage(free * 2, free, free)
+
+
+def test_download_is_saved_under_its_name_and_can_resume(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, 'ALLOWED_ROOTS', [tmp_path])
+    (tmp_path / '보고서.pdf').write_bytes(b'%PDF')
+    response = asyncio.run(routes_file.read_file_raw(str(tmp_path / '보고서.pdf'), download=True))
+    assert response.headers['content-disposition'].startswith('attachment;')
+    assert "filename*=utf-8''%EB%B3%B4" in response.headers['content-disposition']
+    assert response.headers['accept-ranges'] == 'bytes'
 
 
 def test_background_idle_uses_output_stability():

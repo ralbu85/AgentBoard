@@ -1,5 +1,4 @@
-import { useRef, useState, useEffect, type KeyboardEvent, type DragEvent } from 'react'
-import { useToasts } from '../../toasts'
+import { useRef, useState, useEffect, type KeyboardEvent } from 'react'
 import { api } from '../../api'
 import { useDrafts } from './drafts'
 import { useStore } from '../../store'
@@ -37,8 +36,6 @@ export function InputCard({ sessionId }: Props) {
   const [sending, setSending] = useState(false)
   const sendingRef = useRef(false)
   const [showFiles, setShowFiles] = useState(false)
-  const [dragOver, setDragOver] = useState(false)
-  const [uploading, setUploading] = useState(0)
   const [keysOpen, setKeysOpen] = useState(readKeysPref)
   const toggleKeys = () => {
     setKeysOpen(!keysOpen)
@@ -86,39 +83,6 @@ export function InputCard({ sessionId }: Props) {
   const myVoice = voice.draftKey === draftKey
   const recording = voice.phase === 'recording' && myVoice
   const elapsed = recording ? Math.floor((Date.now() - voice.started) / 1000) : 0
-
-  const onDragOver = (e: DragEvent) => {
-    if (e.dataTransfer.types.includes('Files')) {
-      e.preventDefault()
-      e.stopPropagation()
-      setDragOver(true)
-    }
-  }
-  const onDragLeave = (e: DragEvent) => {
-    e.preventDefault()
-    e.stopPropagation()
-    if (e.currentTarget === e.target) setDragOver(false)
-  }
-  const onDrop = async (e: DragEvent) => {
-    e.preventDefault()
-    e.stopPropagation()
-    setDragOver(false)
-    if (host !== 'local') { useToasts.getState().push('원격 파일 업로드는 아직 지원하지 않습니다.'); return }
-    const files = e.dataTransfer.files
-    if (!files || files.length === 0) return
-    setUploading(files.length)
-    try {
-      const paths = await api.uploadMany(cwd, files)
-      if (paths.length > 0) {
-        // Insert paths into textarea (space-separated, with trailing space)
-        const insert = paths.join(' ') + ' '
-        setText(prev => prev + (prev && !prev.endsWith(' ') ? ' ' : '') + insert)
-        textareaRef.current?.focus()
-      }
-    } finally {
-      setUploading(0)
-    }
-  }
 
   // Grow the textarea to show what's typed (up to the CSS max-height, then it
   // scrolls) — a 1-row box hid most of a long/multi-line command. Runs on any
@@ -178,15 +142,10 @@ export function InputCard({ sessionId }: Props) {
     return <FilePanel initialPath={cwd} onClose={() => setShowFiles(false)} />
   }
 
+  // Files go up from the file explorer only: a drop here uploaded them and
+  // typed their paths, which read as sending them to the agent.
   return (
-    <div
-      className={`input-card ${dragOver ? 'drag-over' : ''}`}
-      onDragOver={onDragOver}
-      onDragLeave={onDragLeave}
-      onDrop={onDrop}
-    >
-      {dragOver && <div className="input-drop-overlay">파일을 놓아 업로드 → 경로가 입력창에 추가됩니다</div>}
-      {uploading > 0 && <div className="input-upload-status">업로드 중 {uploading}…</div>}
+    <div className="input-card">
       <div className="input-row">
         {isMobile() && (
           <button className="btn file-browse-btn" data-action="browse" disabled={host !== 'local'} onClick={() => setShowFiles(true)} title={host === 'local' ? 'Files' : '원격 파일 탐색은 아직 지원하지 않습니다.'}>
