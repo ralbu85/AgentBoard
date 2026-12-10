@@ -149,5 +149,17 @@ describe('markdown blocks', () => {
     const {blocks} = render(src)
     expect(toggleTask(src, find(blocks, 'first'))).toBe('intro\n\n- [x] first\n- [x] second\n')
     expect(render('a\r\n\r\nb\r\n').blocks).toEqual([])
+    expect(dom(render(src.replace(/\n/g, '\r\n')).html).querySelector('input')?.hasAttribute('disabled')).toBe(true)
+  })
+
+  it('numbers each block with the source line it starts on, in CRLF files too', () => {
+    const {html, blocks, lines} = render(SAMPLE)
+    expect(lines).toHaveLength(blocks.length)
+    blocks.forEach((b, k) => expect(lines[k], b.text).toBe(SAMPLE.slice(0, b.start).split('\n').length))
+    expect(lines[blocks.indexOf(find(blocks, 'Last paragraph.'))]).toBe(58)
+    expect(lines[blocks.indexOf(find(blocks, 'nested b'))]).toBe(15)
+    const crlf = render(SAMPLE.replace(/\n/g, '\r\n'))
+    expect(crlf.lines).toEqual(lines)
+    expect(dom(crlf.html).querySelectorAll('[data-mb]').length).toBe(dom(html).querySelectorAll('[data-mb]').length)
   })
 })

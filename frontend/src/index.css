@@ -1929,7 +1929,14 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 .doc-body > .cm-wrapper { flex:1 1 0; height:auto; min-width:0; min-height:0; }
 .doc-split > .cm-wrapper { border-right:1px solid var(--border); }
 .doc-scroll { flex:1 1 0; min-width:0; min-height:0; overflow:auto; }
-.doc-scroll > .md-rendered { height:auto; overflow:visible; }
+.doc-scroll > .md-rendered, .md-lined > .md-rendered { height:auto; overflow:visible; }
+/* Source line numbers beside the rendered blocks (MarkdownPreview placeLines). */
+.md-lined { display:flex; align-items:stretch; }
+.md-lined > .md-rendered { flex:1 1 auto; min-width:0; }
+.md-lined:not(.md-lined-off) > .md-rendered { padding-left:14px; }
+.md-lined-off > .md-gutter { display:none; }
+.md-gutter { position:relative; flex:none; color:var(--text-muted); font-family:var(--font-mono); font-size:var(--fs-xs); user-select:none; pointer-events:none; }
+.md-gutter > span { position:absolute; right:0; transform:translateY(-50%); line-height:1; }
 .html-preview-frame { flex:1 1 0; width:100%; min-width:0; min-height:0; border:0; background:white; }
 .html-peek { display:flex; height:100%; min-height:400px; }
 @media (max-width:768px) {

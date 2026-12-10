@@ -24,7 +24,12 @@ export interface MdBlock {
   sibling: string      // first-line prefix of a same-level addition ('## ', '- ', '')
   blank: boolean       // additions are separated by a blank line
 }
-export interface MdRender { html: string; blocks: MdBlock[]; links: Links }   // links: the document's [ref]: definitions
+export interface MdRender {
+  html: string
+  blocks: MdBlock[]   // what a click edits (none in a CRLF file)
+  lines: number[]     // the source line data-mb="k" starts on, from 1
+  links: Links        // the document's [ref]: definitions
+}
 
 export const isQuarto = (path: string) => /\.(qmd|rmd)$/i.test(path)
 
@@ -485,28 +490,40 @@ export function inlineAttrs(html: string): string {
 
 /** `tasks`: task boxes in editable items can be clicked (the caller saves). */
 export function renderBlocks(src: string, {filePath, quarto, tasks = true, attachments, sources}: {filePath?: string; quarto: boolean; tasks?: boolean; attachments?: MarkdownAttachments; sources?: QuartoSources}): MdRender {
-  const md = instance(quarto), b = new Builder(src)
   // marked rewrites CRLF, so offsets would drift: such files render read-only.
-  const editable = !src.includes('\r')
-  const fm = frontMatter(src)
+  // Their blocks are mapped on the text marked reads, which has the same lines, to number them.
+  const editable = !src.includes('\r'), text = editable ? src : src.replace(/\r\n?/g, '\n')
+  const md = instance(quarto), b = new Builder(text)
+  const fm = frontMatter(text)
   let head = '', base = 0
   if (fm) {
-    const text = src.slice(0, fm.end)
-    const tok = {type: 'meta', raw: text} as Tok
-    if (editable) b.add(tok, {abs: o => o, local: o => o, cont: ''}, 0, text, 'meta', {multiline: true})
+    const meta = text.slice(0, fm.end)
+    const tok = {type: 'meta', raw: meta} as Tok
+    b.add(tok, {abs: o => o, local: o => o, cont: ''}, 0, meta, 'meta', {multiline: true})
     head = metaHtml(fm.yaml, tok._mb)
     base = fm.end
   }
-  const body = src.slice(base), tokens = md.lexer(body) as Tok[]
+  const body = text.slice(base), tokens = md.lexer(body) as Tok[]
   if (md.defaults.walkTokens) md.walkTokens(tokens, md.defaults.walkTokens)   // Quarto's smart dashes
-  if (editable) walk(b, tokens, body, {abs: o => base + o, local: o => o, cont: ''})
+  walk(b, tokens, body, {abs: o => base + o, local: o => o, cont: ''})
   context = {...sources, cell: 0, executed: 0, dirs: [filePath ? dirOf(filePath) : '/']}
   let parsed: string
   try { parsed = md.parser(tokens) } finally { context = null }
   const html = finishHtml(inlineAttrs(head + parsed), filePath, attachments, root => {
-    if (tasks) for (const box of root.querySelectorAll('input[type="checkbox"]')) if (box.closest('li')?.hasAttribute('data-mb')) box.removeAttribute('disabled')
+    if (tasks && editable) for (const box of root.querySelectorAll('input[type="checkbox"]')) if (box.closest('li')?.hasAttribute('data-mb')) box.removeAttribute('disabled')
   })
-  return {html, blocks: editable ? b.blocks : [], links: (tokens as Token[] & {links?: Links}).links || {}}
+  return {html, blocks: editable ? b.blocks : [], lines: startLines(text, b.blocks), links: (tokens as Token[] & {links?: Links}).links || {}}
+}
+
+/** The line each block starts on, counted from 1. */
+function startLines(src: string, blocks: MdBlock[]): number[] {
+  const breaks: number[] = []
+  for (let k = src.indexOf('\n'); k >= 0; k = src.indexOf('\n', k + 1)) breaks.push(k)
+  return blocks.map(({start}) => {
+    let lo = 0, hi = breaks.length
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (breaks[mid] < start) lo = mid + 1; else hi = mid }
+    return lo + 1
+  })
 }
 
 // ── Edits ──

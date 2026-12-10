@@ -125,14 +125,58 @@ function caretFor(text: string, x: number, y: number): number | undefined {
 }
 
 const DOCS = /\.(html?|md|markdown|mdx|qmd)$/i
+const LINES_PREF = 'agentboard.md.lines'   // '0': the margin's line numbers are hidden
 
-export function MarkdownPreview({content, filePath, attachments, doc, slot, delay = 0, zoomable = true, local = false, onOpenFile, onContextMenu}: {
+/** Where a block's first line of text is on screen (the top of its box when it shows no text). */
+function firstLine(el: HTMLElement): {top: number; height: number} | null {
+  const box = el.getClientRects()[0]
+  if (!box) return null   // not laid out: being edited, or in a closed callout
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+  for (let node = walker.nextNode(), n = 0; node && n < 50; node = walker.nextNode(), n++) {
+    const k = node.nodeValue!.search(/\S/)
+    if (k < 0) continue
+    const range = document.createRange()
+    range.setStart(node, k)
+    range.setEnd(node, k + 1)
+    const glyph = range.getClientRects?.()[0]
+    if (glyph && glyph.width > 1 && glyph.height > 1) return glyph
+  }
+  return {top: box.top, height: Math.min(box.height, 24)}
+}
+
+/** Each block's source line, in a margin beside its first line. Placed from
+ *  where the blocks are laid out, so pictures, diagrams, zoom and width move
+ *  the numbers with them. Side-by-side blocks (columns) show the first. */
+function placeLines(root: HTMLElement, column: HTMLElement, lines: number[]) {
+  const origin = column.getBoundingClientRect().top
+  const marks: {y: number; line: number}[] = []
+  for (const el of root.querySelectorAll<HTMLElement>('[data-mb]')) {
+    const line = lines[Number(el.dataset.mb)]
+    const at = line ? firstLine(el) : null
+    if (at) marks.push({y: at.top + at.height / 2 - origin, line})
+  }
+  marks.sort((a, b) => a.y - b.y || a.line - b.line)
+  const shown: HTMLElement[] = []
+  let last = -Infinity
+  for (const {y, line} of marks) {
+    if (y - last < 13) continue   // a quote and its first paragraph start on one line
+    last = y
+    const mark = document.createElement('span')
+    mark.textContent = String(line)
+    mark.style.top = `${y}px`
+    shown.push(mark)
+  }
+  column.replaceChildren(...shown)
+}
+
+export function MarkdownPreview({content, filePath, attachments, doc, slot, delay = 0, zoomable = true, gutter = false, local = false, onOpenFile, onContextMenu}: {
   content: string; filePath?: string; doc?: DocEdit; slot?: HTMLElement | null
   local?: boolean                         // a file of this machine: Quarto includes and saved outputs load
   onOpenFile?: (path: string) => void     // a link to another document, an included file
   attachments?: MarkdownAttachments   // a notebook cell's images
   delay?: number                      // side by side: re-render once typing pauses
   zoomable?: boolean                  // a notebook cell follows the notebook, not the document zoom
+  gutter?: boolean                    // a file's document: its source line numbers can show in the margin
   onContextMenu?: (info: SelectionInfo) => void
 }) {
   const writable = !!doc?.writable
@@ -144,6 +188,8 @@ export function MarkdownPreview({content, filePath, attachments, doc, slot, dela
     return MD_ZOOM_LEVELS.includes(saved) ? saved : 1
   })
   useEffect(() => { writePref('md-zoom', String(zoom)) }, [zoom])
+  const [numbered, setNumbered] = useState(() => readPref(LINES_PREF) !== '0')
+  const gutterRef = useRef<HTMLDivElement>(null)
   const [editor, setEditor] = useState<Editor | null>(null)
   const editorRef = useRef<Editor | null>(null)
   const draft = useRef('')                       // the open editor's current text
@@ -177,6 +223,19 @@ export function MarkdownPreview({content, filePath, attachments, doc, slot, dela
       img.setAttribute('src', url.pathname + url.search)
     }
   }, [rendered.html, fresh])
+  useLayoutEffect(() => {
+    const root = bodyRef.current, column = gutterRef.current
+    if (!root || !column) return
+    if (!numbered) { column.replaceChildren(); return }
+    let frame = 0
+    const place = () => { frame = 0; placeLines(root, column, rendered.lines) }
+    place()
+    // Pictures loading, diagrams drawn, a callout opened, typing: the blocks move.
+    const later = () => { if (!frame) frame = requestAnimationFrame(place) }
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(later)
+    observer?.observe(root)
+    return () => { cancelAnimationFrame(frame); observer?.disconnect() }
+  }, [numbered, rendered, zoom, editor])
   useEffect(() => { doc?.setPaused(() => !!editorRef.current || pending.current !== null); return () => doc?.setPaused(null) }, [])
   const toast = (text: string) => useToasts.getState().push(text)
 
@@ -357,7 +416,7 @@ export function MarkdownPreview({content, filePath, attachments, doc, slot, dela
   // Outline only the innermost block under the pointer.
   const hovered = useRef<HTMLElement | null>(null)
   const handleHover = (e: React.PointerEvent) => {
-    const el = editing && !editorRef.current ? (e.target as HTMLElement).closest<HTMLElement>('[data-mb]') : null
+    const el = editing && !editorRef.current && rendered.blocks.length ? (e.target as HTMLElement).closest<HTMLElement>('[data-mb]') : null
     if (el === hovered.current) return
     hovered.current?.removeAttribute('data-mb-hover')
     el?.setAttribute('data-mb-hover', '')
@@ -386,17 +445,25 @@ export function MarkdownPreview({content, filePath, attachments, doc, slot, dela
   }, [onContextMenu, content])
 
   const crlf = writable && !rendered.blocks.length && shown.includes('\r')
+  const page = <div ref={bodyRef} className={`md-rendered ${editing && rendered.blocks.length ? 'md-editable' : ''}`} style={zoomable ? {zoom} : undefined} dangerouslySetInnerHTML={{ __html: rendered.html }}
+    onContextMenu={handleContextMenu} onClick={handleClick} onPointerOver={handleHover} onPointerLeave={handleHover} />
+  const digits = String(Math.max(1, ...rendered.lines)).length
   return <>
     {slot && createPortal(<>
       <button className="doc-tool" onClick={() => void refresh()} title="파일을 디스크에서 다시 읽고 그림·포함 파일·저장된 실행 결과도 다시 불러오기">새로고침</button>
+      {gutter && <button className="doc-tool" aria-pressed={numbered} onClick={() => { setNumbered(!numbered); writePref(LINES_PREF, numbered ? '0' : '1') }}
+        title="각 문단·제목·항목이 원본 파일의 몇째 줄에서 시작하는지 왼쪽에 표시합니다">줄번호</button>}
       {crlf && <span className="doc-note">CRLF 줄바꿈 파일은 소스에서만 고칠 수 있습니다</span>}
       {onContextMenu && <button className="doc-tool" onMouseDown={e=>e.preventDefault()} onClick={handleContextMenu} title="문장을 선택한 뒤 메모 추가">선택에 메모</button>}
       <button className="md-zoom-btn" onClick={zoomOut} title="축소">−</button>
       <span className="md-zoom-label" onClick={() => setZoom(1)} title="100%로">{Math.round(zoom * 100)}%</span>
       <button className="md-zoom-btn" onClick={zoomIn} title="확대">+</button>
     </>, slot)}
-    <div ref={bodyRef} className={`md-rendered ${editing ? 'md-editable' : ''}`} style={zoomable ? {zoom} : undefined} dangerouslySetInnerHTML={{ __html: rendered.html }}
-      onContextMenu={handleContextMenu} onClick={handleClick} onPointerOver={handleHover} onPointerLeave={handleHover} />
+    {/* The wrapper stays when the numbers are hidden: moving the page would rebuild it. */}
+    {gutter ? <div className={`md-lined${numbered ? '' : ' md-lined-off'}`}>
+      <div ref={gutterRef} className="md-gutter" aria-hidden="true" style={{width: `calc(${digits}ch + 10px)`}}/>
+      {page}
+    </div> : page}
     {editor && createPortal(editor.inline
       ? <InlineBar mode={editor.mode} onCommit={then => commit(editor, editor.inline!.read(), then)} onCancel={() => cancel(editor)} onDelete={() => remove(editor)} onSource={() => toSource(editor)}/>
       : <BlockEditor key={editor.block.start + editor.mode} editor={editor} onDraft={value => { draft.current = value }}
