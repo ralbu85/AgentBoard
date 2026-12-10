@@ -105,6 +105,35 @@ def test_source_requires_unique_parent_fd_header_and_cwd_never_newest_file(tmp_p
     assert t.exact_source(123, '/project') is None
 
 
+def test_of_two_agents_in_one_shell_the_foreground_job_is_the_one_on_screen(tmp_path, monkeypatch):
+    proc = tmp_path/'proc'
+    def process(pid, state, ppid, pgrp, tpgid=0):
+        (proc/str(pid)/'fd').mkdir(parents=True)
+        (proc/str(pid)/'stat').write_text(f'{pid} (agent x) {state} {ppid} {pgrp} 1 34816 {tpgid} ' + '0 ' * 20)
+        return proc/str(pid)
+    shell = process(10, 'S', 1, 10, tpgid=30)
+    suspended, running = process(20, 'T', 10, 20), process(30, 'S', 10, 30)   # Ctrl+Z, then another agent
+    guard, guarded = process(40, 'S', 10, 40), process(41, 'S', 40, 41)       # behind screen_guard's own terminal
+    monkeypatch.setattr(t, 'PROC', proc)
+    both = [(suspended, 'claude', '20:1'), (running, 'claude', '30:2')]
+    assert t.foreground(both, 10) == [both[1]]
+    assert t.foreground([both[0], (guarded, 'claude', '41:3')], 10) == []
+    shell.joinpath('stat').write_text(f'10 (bash) S 1 10 1 34816 40 ' + '0 ' * 20)
+    assert t.foreground([both[0], (guarded, 'claude', '41:3')], 10) == [(guarded, 'claude', '41:3')]
+    # The running agent's transcript, not "no unique owner".
+    shell.joinpath('stat').write_text(f'10 (bash) S 1 10 1 34816 30 ' + '0 ' * 20)
+    root = tmp_path/'projects'; (root/'p').mkdir(parents=True); (tmp_path/'sessions').mkdir()
+    identity = '11111111-2222-3333-4444-555555555555'
+    path = root/'p'/(identity + '.jsonl'); append(path, {'type': 'user', 'sessionId': identity, 'cwd': '/project'})
+    (tmp_path/'sessions/30.json').write_text(json.dumps({'pid': 30, 'sessionId': identity, 'cwd': '/project', 'procStart': '2'}))
+    monkeypatch.setattr(t.conversations, 'ROOTS', {'claude': root})
+    monkeypatch.setattr(t, 'nearest_agents', lambda _: both)
+    assert t.exact_source(10, '/project') == (path, 'claude', '30:2')
+    # Both suspended: the shell is in front and neither is on screen.
+    shell.joinpath('stat').write_text(f'10 (bash) S 1 10 1 34816 10 ' + '0 ' * 20)
+    assert t.exact_source(10, '/project') is None
+
+
 def test_generation_change_does_not_share_pending_user_or_cursor(tmp_path, monkeypatch):
     path=tmp_path/'log.jsonl'; reader=t.Reader(); reader.started_at=100
     append(path,row('요청','user',101))

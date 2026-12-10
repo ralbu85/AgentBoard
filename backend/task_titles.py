@@ -90,8 +90,44 @@ def nearest_agents(root_pid):
     return []
 
 
+def _stat(pid):
+    """state, ppid, pgrp, session, tty, tpgid, ... of a process."""
+    return (PROC/str(pid)/'stat').read_text().rsplit(')', 1)[1].split()
+
+
+def foreground(agents, root_pid):
+    """Of several agents under the pane's shell, the ones in the terminal's
+    foreground job: what the pane shows. The others were suspended (Ctrl+Z)
+    or run in the background, and write to a conversation nobody sees."""
+    try:
+        front = int(_stat(root_pid)[5])
+    except (OSError, ValueError, IndexError):
+        return agents
+
+    def shown(pid):
+        for _ in range(64):
+            fields = _stat(pid)
+            if int(fields[2]) == front:
+                return True
+            if pid == root_pid or int(fields[1]) <= 1:
+                return False
+            pid = int(fields[1])
+        return False
+
+    found = []
+    for agent in agents:
+        try:
+            if shown(int(agent[0].name)):
+                found.append(agent)
+        except (OSError, ValueError, IndexError):
+            continue
+    return found
+
+
 def exact_source(pid, cwd):
     agents = nearest_agents(pid)
+    if len(agents) > 1:
+        agents = foreground(agents, pid)
     # A parent shell concurrently running multiple agents has no unique owner.
     if len(agents) != 1:
         return None
