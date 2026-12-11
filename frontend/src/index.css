@@ -14,6 +14,9 @@
   --border: #3a3d46;
   --border-strong: #4d525e;
   --border-subtle: rgba(255, 255, 255, 0.05);
+  /* A file's scrollbar is how it is moved through (it has no page rail): it shows */
+  --scroll-thumb: rgba(213, 215, 221, 0.2);
+  --scroll-thumb-hover: rgba(213, 215, 221, 0.36);
   /* Text */
   --text-primary: #d5d7dd;
   --text-secondary: #aab0bd;
@@ -700,6 +703,7 @@ body {
   transition: color 0.12s, background 0.12s;
 }
 .vtab-action:hover { color: var(--text-primary); background: var(--bg-hover); }
+.vtab-action:has(> .workbench-icon) { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 24px; padding: 0; }
 /* Drag-drop indicators */
 .leaf-pane { display: flex; flex-direction: column; flex: 1; overflow: hidden; position: relative; }
 .drop-indicator {
@@ -1039,7 +1043,7 @@ body {
 .kind-data { --kind:var(--kind-data); } .kind-image { --kind:var(--kind-image); } .kind-office { --kind:var(--kind-office); }
 .kind-plain { --kind:var(--kind-plain); }
 .tree-file .kind-mark { min-width:36px; margin-right:2px; }
-.doc-toolbar > .kind-mark, .pdf-toolbar > .kind-mark { height:20px; }
+.doc-toolbar > .kind-mark { height:20px; }
 .tree-name {
   overflow: hidden; text-overflow: ellipsis;
   color: var(--text-primary); flex: 1; min-width: 0;
@@ -1321,20 +1325,6 @@ tr.ln-memo:hover .fv-line-content::after { opacity: 1; }
 .md-link:hover { text-decoration: underline; }
 
 /* Rendered markdown view (Notion-style) */
-.md-zoom-btn {
-  width: 24px; height: 24px; border-radius: var(--radius-sm); border: 1px solid transparent;
-  background: var(--bg-tertiary); color: var(--text-primary);
-  font-size: var(--fs-base); font-weight: 600; cursor: pointer;
-  display: flex; align-items: center; justify-content: center;
-  transition: background 0.12s;
-}
-.md-zoom-btn:hover { background: var(--bg-hover); }
-.md-zoom-label {
-  font-size: var(--fs-xs); color: var(--text-secondary);
-  min-width: 44px; text-align: center; cursor: pointer;
-  padding: 2px 6px; border-radius: var(--radius-xs);
-}
-.md-zoom-label:hover { background: var(--bg-hover); color: var(--text-primary); }
 .md-rendered {
   padding: 24px 32px; font-size: var(--fs-content); line-height: 1.8;
   color: var(--text-primary); max-width: 800px; overflow-y: auto; height: 100%;
@@ -1454,7 +1444,6 @@ tr.ln-memo:hover .fv-line-content::after { opacity: 1; }
 .fv-markdown .katex { color: var(--text-primary); }
 .fv-markdown .katex-display { margin: 16px 0; overflow-x: auto; }
 
-.md-zoom-tag { font-size: var(--fs-xs); color: var(--text-secondary); font-weight: 600; margin-right: 8px; }
 
 /* Block editing in the rendered markdown view */
 .md-rendered [hidden] { display: none !important; }
@@ -1522,25 +1511,6 @@ details.qmd-cell[open] > summary { margin-bottom: 4px; }
 
 /* PDF viewer */
 .pdf-container { display: flex; flex-direction: column; min-height: 100%; background: #2a2a2e; }
-.pdf-toolbar {
-  display: flex; align-items: center; justify-content: center; gap: 4px;
-  padding: 4px 8px; background: var(--bg-secondary);
-  border-bottom: 1px solid var(--border); flex-shrink: 0;
-  position: sticky; top: 0; z-index: 2;
-}
-.pdf-zoom-btn {
-  width: 26px; height: 26px; border-radius: var(--radius-sm); border: 1px solid transparent;
-  background: var(--bg-tertiary); color: var(--text-primary);
-  font-size: var(--fs-base); font-weight: 600; cursor: pointer; display: flex;
-  align-items: center; justify-content: center; transition: background 0.12s;
-}
-.pdf-zoom-btn:hover { background: var(--bg-hover); }
-.pdf-zoom-label {
-  font-size: var(--fs-xs); color: var(--text-secondary); min-width: 40px;
-  text-align: center; cursor: pointer; padding: 2px 6px; border-radius: var(--radius-xs);
-}
-.pdf-zoom-label:hover { background: var(--bg-hover); color: var(--text-primary); }
-.pdf-page-info { font-size: var(--fs-xs); color: var(--text-muted); margin-left: 8px; }
 .pdf-pages { padding: 8px; overflow: auto; flex: 1; display: flex; flex-direction: column; align-items: center; }
 .pdf-pages canvas { display: block; height: auto; }
 .fv-pdf-fallback { padding: 40px; text-align: center; color: var(--text-muted); }
@@ -1551,21 +1521,14 @@ details.qmd-cell[open] > summary { margin-bottom: 4px; }
 }
 
 /* Image viewer */
+.fv-image-view { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.fv-image-view > .fv-image { flex: 1; height: auto; min-height: 0; }
 .fv-image {
   position: relative; display: flex; align-items: center; justify-content: center;
   height: 100%; min-height: 100%; padding: 16px; overflow: hidden;
   background: repeating-conic-gradient(#1c2128 0% 25%, #161b22 0% 50%) 0 0 / 20px 20px;
 }
 .fv-image img { max-width: 100%; max-height: 85vh; border-radius: var(--radius-xs); box-shadow: 0 4px 20px rgba(0,0,0,0.4); transform-origin: center; user-select: none; }
-.fv-image-tools {
-  position: absolute; top: 10px; right: 10px; z-index: 2; display: flex; gap: 2px;
-  background: var(--bg-secondary); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 2px;
-}
-.fv-image-tools button {
-  min-width: 30px; padding: 3px 7px; font-size: var(--fs-sm); color: var(--text-secondary);
-  background: transparent; border: none; border-radius: var(--radius-xs); cursor: pointer;
-}
-.fv-image-tools button:hover { background: var(--bg-hover); color: var(--text-primary); }
 
 /* highlight.js GitHub Dark theme (inline) */
 .hljs { color: #e6edf3; }
@@ -1768,14 +1731,11 @@ details.qmd-cell[open] > summary { margin-bottom: 4px; }
 .workspace-session .dot-stopped { background: var(--st-stopped); }
 .pdf-pages { position: relative; min-height: 0; overflow: auto; }
 .pdf-page { position: relative; margin: 0 auto 8px; background: white; }
-.pdf-toolbar { flex-wrap: wrap; flex-shrink: 0; }
-.pdf-page-slider { flex: 1; min-width: 100px; accent-color: var(--accent); }
-.pdf-page-info { white-space: nowrap; min-width: 90px; }
-.pdf-zoom-label { background: transparent; border: 0; color: var(--text-secondary); cursor: pointer; }
 
 .vtab[draggable] { cursor: grab; }
 .vtab.tab-drop-target { box-shadow: inset 3px 0 var(--accent); }
 .viewer-content > .pdf-container { height: 100%; min-height: 0; }
+.pdf-container > .doc-toolbar { position: sticky; top: 0; z-index: 2; }
 
 .mobile-files-toggle { position: fixed; bottom: 12px; left: 8px; z-index: 30; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 6px 10px; background: var(--bg-secondary); color: var(--text-primary); }
 @media (max-width: 768px) { .explorer-column { position: fixed; top: 48px; bottom: 0; left: 0; z-index: 35; } }
@@ -1805,9 +1765,6 @@ body.dragging-viewer-tab .leaf-pane iframe { pointer-events:none; }
 .viewer-body, .pdf-reading-area { display:flex; flex:1; min-height:0; min-width:0; overflow:hidden; }
 .viewer-body > .viewer-content { min-width:0; min-height:0; }
 .pdf-reading-area > .pdf-pages { min-width:0; }
-.vertical-scroll-rail { width:32px; flex-shrink:0; display:flex; flex-direction:column; align-items:center; gap:6px; padding:8px 2px; background:var(--bg-secondary); border-left:1px solid var(--border); color:var(--text-secondary); font-size:var(--fs-xs); }
-.vertical-slider, .pdf-page-slider.vertical-slider { writing-mode:vertical-lr; direction:ltr; appearance:auto; width:18px; min-width:0; height:100%; min-height:50px; flex:1; margin:0; accent-color:var(--accent); cursor:pointer; }
-.vertical-slider:disabled { opacity:.3; cursor:default; }
 
 .browser-tab-content { display:flex; overflow:hidden; }
 .browser-pane { display:flex; flex-direction:column; width:100%; min-width:0; min-height:0; flex:1; }
@@ -1962,6 +1919,19 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 .doc-toolbar .doc-tool:hover:not(:disabled), .doc-banner .doc-tool:hover:not(:disabled) { background:var(--bg-hover); }
 .doc-toolbar .doc-tool:disabled, .doc-banner .doc-tool:disabled { opacity:.45; cursor:default; }
 .doc-toolbar .doc-tool[aria-pressed="true"] { background:var(--selection-bg); color:var(--text-primary); border-color:var(--selection-border); }
+/* Every file's toolbar is made of the same pieces (ToolbarControls): a tool with a
+   word is filled, one with only an icon is bare until hovered or pressed. */
+.doc-toolbar .doc-tool.with-icon { display:inline-flex; align-items:center; gap:5px; padding:0 9px 0 7px; }
+.doc-toolbar .doc-tool.icon { display:inline-flex; align-items:center; justify-content:center; width:26px; padding:0; background:transparent; color:var(--text-secondary); }
+.doc-toolbar .doc-tool.icon:hover:not(:disabled) { background:var(--bg-hover); color:var(--text-primary); }
+.doc-toolbar .doc-tool.icon[aria-pressed="true"] { background:var(--selection-bg); border-color:var(--selection-border); color:var(--selection); }
+.doc-toolbar .doc-tool .workbench-icon { width:15px; height:15px; flex-basis:15px; }
+.doc-group { display:inline-flex; align-items:center; gap:1px; flex-shrink:0; }
+.doc-toolbar .doc-tool.doc-zoom { min-width:46px; padding:0 4px; background:transparent; color:var(--text-secondary); font-size:var(--fs-xs); font-variant-numeric:tabular-nums; }
+.doc-toolbar .doc-tool.doc-zoom:hover { background:var(--bg-hover); color:var(--text-primary); }
+.doc-page-input { height:24px; min-width:4ch; padding:0 4px; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--bg-primary); color:var(--text-primary); font:inherit; font-size:var(--fs-sm); text-align:center; font-variant-numeric:tabular-nums; }
+.doc-page-input:focus { outline:none; border-color:var(--accent); }
+.doc-page-count { margin:0 2px 0 4px; color:var(--text-muted); font-size:var(--fs-sm); font-variant-numeric:tabular-nums; white-space:nowrap; }
 .doc-extras { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:4px; margin-left:auto; }
 .doc-extras > * { flex-shrink:0; }
 .doc-note { color:var(--text-muted); font-size:var(--fs-xs); }
@@ -1972,7 +1942,14 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 .doc-banner span { flex:1 1 240px; }
 .doc-body { display:flex; flex:1; min-height:0; min-width:0; }
 .doc-body > .cm-wrapper { flex:1 1 0; height:auto; min-width:0; min-height:0; }
-.doc-split > .cm-wrapper { border-right:1px solid var(--border); }
+/* 나란히: the source and its view share the width at the ratio dragged on the line between them. */
+.doc-split > .cm-wrapper { flex:var(--src, 1) 1 0; }
+.doc-split > .doc-divider ~ * { flex:var(--view, 1) 1 0; }
+.doc-divider { position:relative; z-index:2; flex:0 0 1px; background:var(--border); cursor:col-resize; touch-action:none; }
+.doc-divider::before { content:""; position:absolute; inset:0 -4px; }
+.doc-divider:hover, .doc-divider:focus-visible, body.resizing-doc .doc-divider { background:var(--selection-border); box-shadow:0 0 0 1px var(--selection-border); outline:none; }
+body.resizing-doc { cursor:col-resize; user-select:none; }
+body.resizing-doc .leaf-pane iframe { pointer-events:none; }
 .doc-scroll { flex:1 1 0; min-width:0; min-height:0; overflow:auto; }
 .doc-scroll > .md-rendered, .md-lined > .md-rendered { height:auto; overflow:visible; }
 /* Source line numbers beside the rendered blocks (MarkdownPreview placeLines). */
@@ -1986,7 +1963,9 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 .html-peek { display:flex; height:100%; min-height:400px; }
 @media (max-width:768px) {
   .doc-split { flex-direction:column; }
-  .doc-split > .cm-wrapper { border-right:0; border-bottom:1px solid var(--border); }
+  .doc-split > .cm-wrapper, .doc-split > .doc-divider ~ * { flex:1 1 0; }
+  .doc-split > .cm-wrapper { border-bottom:1px solid var(--border); }
+  .doc-divider { display:none; }
   .tex-outline { display:none; }
 }
 /* A LaTeX source's outline, left of it: sections, then (그림·표) floats by caption. */
@@ -2012,6 +1991,13 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 /* Notebook: the shared toolbar sits above the kernel actions; both stay in view. */
 .nb-head { position:sticky; top:0; z-index:3; background:var(--bg-secondary); }
 .nb-head .nb-runtime-bar { position:static; }
+/* The runtime row's buttons are the toolbar's, on a desktop; a phone keeps its taller touch targets. */
+@media (min-width:769px) {
+  .nb-head .nb-runtime-bar { padding:4px 8px; gap:4px; }
+  .nb-head .nb-toolbar-actions { gap:4px; }
+  .nb-head .nb-toolbar-actions button { height:24px; padding:0 8px; border-radius:var(--radius-sm); font-size:var(--fs-sm); }
+  .nb-head .nb-toolbar-actions button:hover:not(:disabled) { background:var(--bg-hover); }
+}
 .nb-head .doc-extras { flex:1 1 auto; min-width:0; }
 .nb-head .doc-extras > .nb-live-status { flex-shrink:1; }
 /* A cell's find panel sticks to the page while the cell scrolls; keep it under the toolbar. */
@@ -2365,9 +2351,6 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 .pdf-memo-editor-bar span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .pdf-memo-editor-bar button { padding:2px 8px; border:1px solid transparent; border-radius:var(--radius-xs); background:var(--bg-tertiary); color:var(--text-primary); font-size:var(--fs-xs); cursor:pointer; }
 .pdf-memo-editor-bar button:hover { background:var(--bg-hover); }
-.pdf-zoom-btn.on, .pdf-memo-toggle.on { background:var(--selection-bg); border-color:var(--selection-border); color:var(--text-primary); }
-.pdf-memo-toggle { height:26px; padding:0 9px; border:1px solid transparent; border-radius:var(--radius-sm); background:var(--bg-tertiary); color:var(--text-primary); font-size:var(--fs-xs); cursor:pointer; white-space:nowrap; }
-.pdf-tool-hint { color:var(--st-waiting); font-size:var(--fs-xs); white-space:nowrap; }
 .pdf-reading-area { position:relative; container:pdf-reading / inline-size; }
 .pdf-memo-side { width:250px; flex-shrink:0; display:flex; flex-direction:column; min-height:0; background:var(--bg-secondary); border-left:1px solid var(--border); }
 .pdf-memo-side-head { display:flex; align-items:center; justify-content:space-between; padding:6px 10px; border-bottom:1px solid var(--border); font-size:var(--fs-sm); }
@@ -2391,3 +2374,11 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 @container pdf-reading (max-width: 620px) {
   .pdf-memo-side { position:absolute; top:0; right:32px; bottom:0; z-index:8; width:min(260px, 80%); box-shadow:-6px 0 18px rgba(0 0 0 / .45); }
 }
+
+/* A file's own scrollbar is how it is moved through: there is no page rail beside
+   it, so in a pane it shows and is wide enough to grab. */
+.leaf-pane, .leaf-pane * { scrollbar-color:var(--scroll-thumb) transparent; }
+.leaf-pane :is(.viewer-content, .cm-scroller, .doc-scroll, .pdf-pages, .tex-outline, .pdf-memo-side, .nb-wrap):hover { scrollbar-color:var(--scroll-thumb-hover) transparent; }
+.leaf-pane ::-webkit-scrollbar { width:10px; height:10px; }
+.leaf-pane ::-webkit-scrollbar-thumb { background:var(--scroll-thumb); border:2px solid transparent; border-radius:var(--radius); background-clip:padding-box; }
+.leaf-pane ::-webkit-scrollbar-thumb:hover { background:var(--scroll-thumb-hover); background-clip:padding-box; }

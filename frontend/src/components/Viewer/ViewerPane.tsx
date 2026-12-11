@@ -10,7 +10,7 @@ import { api } from '../../api'
 import { FileContent, type Memo, type SelectionInfo } from './FileContent'
 import { PdfViewer } from '../PdfViewer'
 import { BrowserPane } from './BrowserPane'
-import { ScrollSlider } from './ScrollSlider'
+import { WorkbenchIcon } from '../WorkbenchIcon'
 import { DocSurface } from './DocSurface'
 import { useFileChanges } from './docSync'
 import { TerminalPane } from '../Terminal/TerminalPane'
@@ -251,12 +251,12 @@ function LeafPane({ node, tabs, activeTabId, split, onClose, onSelect, onMove, o
         onDrop={(id,target,after)=>{onMove(id,node.id,'center');useStore.getState().reorderTab(id,target,after);setDropZone(null)}}
         actions={
         <div className="vtab-actions">
-          <button className="vtab-action vtab-action-split" title="좌우 분할 (선택한 탭을 오른쪽으로)" disabled={node.tabIds.length<2} onClick={()=>activeTab&&onMove(activeTab.id,node.id,'right')}>◫</button>
-          <button className="vtab-action vtab-action-split" title="상하 분할 (선택한 탭을 아래로)" disabled={node.tabIds.length<2} onClick={()=>activeTab&&onMove(activeTab.id,node.id,'bottom')}>⬒</button>
-          {split&&<button className="vtab-action vtab-action-split" title="분할 합치기" onClick={onMerge}>▣</button>}
-          {isTextTab && <button className="vtab-action" onClick={copyContent} title="Copy">{copied ? '✓' : '⎘'}</button>}
-          {activeTab?.type !== 'terminal' && activeTab?.type !== 'browser' && <button className="vtab-action" onClick={() => void downloadTab()} title="내려받기">↓</button>}
-          {activeTab?.type !== 'terminal' && activeTab?.type !== 'browser' && !followsDisk && <button className="vtab-action" onClick={refreshTab} title="Refresh">↻</button>}
+          <button className="vtab-action vtab-action-split" title="좌우 분할 (선택한 탭을 오른쪽으로)" aria-label="좌우 분할" disabled={node.tabIds.length<2} onClick={()=>activeTab&&onMove(activeTab.id,node.id,'right')}><WorkbenchIcon name="split-right"/></button>
+          <button className="vtab-action vtab-action-split" title="상하 분할 (선택한 탭을 아래로)" aria-label="상하 분할" disabled={node.tabIds.length<2} onClick={()=>activeTab&&onMove(activeTab.id,node.id,'bottom')}><WorkbenchIcon name="split-down"/></button>
+          {split&&<button className="vtab-action vtab-action-split" title="분할 합치기" aria-label="분할 합치기" onClick={onMerge}><WorkbenchIcon name="merge"/></button>}
+          {isTextTab && <button className="vtab-action" onClick={copyContent} title="내용 복사" aria-label="내용 복사"><WorkbenchIcon name={copied ? 'check' : 'copy'}/></button>}
+          {activeTab?.type !== 'terminal' && activeTab?.type !== 'browser' && <button className="vtab-action" onClick={() => void downloadTab()} title="내려받기" aria-label="내려받기"><WorkbenchIcon name="download"/></button>}
+          {activeTab?.type !== 'terminal' && activeTab?.type !== 'browser' && !followsDisk && <button className="vtab-action" onClick={refreshTab} title="다시 불러오기" aria-label="다시 불러오기"><WorkbenchIcon name="refresh"/></button>}
           {isTextTab && memos.length > 0 && (
             <MemoChatButton ownerKey={ownerKey} count={memos.length} disabled={notesBusy} compose={memoRequest} />
           )}
@@ -276,12 +276,11 @@ function LeafPane({ node, tabs, activeTabId, split, onClose, onSelect, onMove, o
           : activeTab.type === 'browser' ? <BrowserPane key={activeTab.id} tab={activeTab} ownerKey={ownerKey} />
           : activeTab.type === 'diff' ? <DiffView diff={activeTab.content} />
           : activeTab.type === 'pdf' ? <PdfViewer key={activeTab.id} url={activeTab.content} path={activeTab.path.startsWith('/') ? activeTab.path : undefined} viewState={activeTab.viewState} onViewChange={rememberView} mark={<KindMark kind={kindOfTab(activeTab)}/>} />
-          : activeTab.type === 'image' ? <FileContent content={fileChanges ? `${activeTab.content}&_v=${fileChanges}` : activeTab.content} type="image" lang="" />
+          : activeTab.type === 'image' ? <FileContent content={fileChanges ? `${activeTab.content}&_v=${fileChanges}` : activeTab.content} type="image" lang="" mark={<KindMark kind={kindOfTab(activeTab)}/>} />
           : isNb ? <NotebookView key={activeTab.path} tab={activeTab} ownerKey={ownerKey} />
           : <DocSurface key={activeTab.id} tab={activeTab} ownerKey={ownerKey} memos={memos} onContextMenu={handleCtxMenu} onViewChange={rememberView} />
         }
       </div>
-      {activeTab && activeTab.type!=='pdf' && activeTab.type!=='terminal' && activeTab.type!=='browser' && <ScrollSlider container={contentRef} identity={activeTab.id} />}
       </div>
       {dropZone&&<div className={`pane-drop-overlay pane-drop-${dropZone}`}>{dropZone==='center'?'이 화면으로 탭 이동':'여기에 화면 분할'}</div>}
       {ctxMenu && (

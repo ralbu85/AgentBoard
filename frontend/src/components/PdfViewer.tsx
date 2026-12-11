@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useCallback, useLayoutEffect, type CSSProperties, type HTMLAttributes, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { acquirePdf, peekPdf } from './pdfCache'
 import type { PDFPageProxy } from 'pdfjs-dist'
 import { offsetIn, pageText, rangeRects, readText, renderTextLayer, textContentOf, type Rect } from './pdfText'
@@ -6,6 +7,7 @@ import { CONTEXT, chatMessage, inOrder, locateQuote, newMemoId, onItsPage, round
 import { MemoChatButton } from './Viewer/memoChat'
 import { useStore, viewerKey } from '../store'
 import { useFileChanges } from './Viewer/docSync'
+import { IconTool, PageControl, ZoomControl } from './Viewer/ToolbarControls'
 
 interface PdfPosition { page: number; zoom: number; pageOffset: number; pdfScrollLeft: number }
 /** `path`: the file on this server; memos need it (a file browser preview has none). */
@@ -17,6 +19,7 @@ interface Props {
   show?: {page: number; boxes: Box[]; seq: number}        // boxes on a page, in points: scrolled to and marked for a moment
   onPages?: (pages: PDFPageProxy[]) => void
   mark?: ReactNode                                         // what the file is, first in the toolbar
+  toolbar?: HTMLElement | null                             // the toolbar of the page it is part of: its controls go there
 }
 const toPoints = (page: PDFPageProxy, fx: number, fy: number) => {
   const view = page.getViewport({scale: 1}), [x0, , , y1] = page.view
@@ -32,7 +35,7 @@ const ZOOM_LEVELS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3]
 const SIDE_KEY = 'agentboard.pdf.memoList'
 type PageEvents = Pick<HTMLAttributes<HTMLDivElement>, 'onPointerDown' | 'onPointerMove' | 'onPointerUp' | 'onPointerCancel' | 'onClick'>
 
-// Only paint pages near the viewport; the sized placeholders make slider jumps
+// Only paint pages near the viewport; the sized placeholders make page jumps
 // possible immediately, without allocating a canvas for the entire document.
 // The text goes over the picture so it can be selected; `marks` go between them.
 function PdfPage({ page, width, zoom, root, onText, marks, events, children }: {
@@ -113,7 +116,7 @@ const fileOf = (url: string) => {
   catch { return undefined }
 }
 
-export function PdfViewer({ url, path, viewState, onViewChange, onPick, show, onPages, mark }: Props) {
+export function PdfViewer({ url, path, viewState, onViewChange, onPick, show, onPages, mark, toolbar }: Props) {
   const containerRef = useRef<HTMLDivElement>(null)
   const [status, setStatus] = useState(() => peekPdf(url) ? '' : 'PDF 불러오는 중…')
   const [error, setError] = useState('')
@@ -435,25 +438,26 @@ export function PdfViewer({ url, path, viewState, onViewChange, onPick, show, on
   }
   const label = (m: PdfMemo) => numbers.has(m.id) ? `메모 ${numbers.get(m.id)}` : '새 메모'
 
+  // The same controls as every file's toolbar: in the toolbar of the page this
+  // PDF is part of (a LaTeX source's), or in a toolbar of its own.
+  const controls = pages.length > 0 && <>
+    {tool === 'area' && <span className="doc-note">메모할 곳에 네모를 그리세요 · Esc 취소</span>}
+    <PageControl page={currentPage} count={pages.length} onGo={goToPage}/>
+    <ZoomControl zoom={zoom} onOut={() => setZoom(z => [...ZOOM_LEVELS].reverse().find(v => v < z) || z)} onIn={() => setZoom(z => ZOOM_LEVELS.find(v => v > z) || z)}
+      onReset={() => setZoom(1)} resetTitle="폭에 맞추기"/>
+    <IconTool icon="refresh" label="다시 불러오기 (페이지 유지)" onClick={() => setReloadKey(k => k + 1)}/>
+    {memoOn && <>
+      <IconTool icon="area" label="영역 메모: 그림이나 수식 위에 네모를 그려 메모합니다" aria-pressed={tool === 'area'}
+        onClick={() => { setTool(t => t === 'area' ? 'select' : 'area'); setDraft(null) }}/>
+      <button type="button" className="doc-tool" aria-pressed={showSide} onClick={toggleSide} title="메모 목록">메모 {memos.length}</button>
+    </>}
+  </>
+
   return <div className="pdf-container" data-pdf-url={url}>
     {status && <div className="fp-loading" style={{padding:30}}><div className="spinner" /><span>{status}</span></div>}
     {error && <div className="fv-pdf-fallback"><p>{error}</p><button className="btn" onClick={()=>setReloadKey(k=>k+1)}>다시 불러오기</button><a href={url} target="_blank" rel="noopener" className="fv-download">다운로드</a></div>}
-    {pages.length > 0 && <div className="pdf-toolbar">
-      {mark}
-      <button className="pdf-zoom-btn" onClick={() => goToPage(currentPage-1)} disabled={currentPage===1} title="이전 페이지">‹</button>
-      <output className="pdf-page-info" aria-live="polite">{currentPage} / {pages.length} 페이지</output>
-      <button className="pdf-zoom-btn" onClick={() => goToPage(currentPage+1)} disabled={currentPage===pages.length} title="다음 페이지">›</button>
-      <button className="pdf-zoom-btn" onClick={()=>setZoom(z=>[...ZOOM_LEVELS].reverse().find(v=>v<z) || z)} title="Zoom out">−</button>
-      <button className="pdf-zoom-label" onClick={()=>setZoom(1)} title="Fit width">{Math.round(zoom*100)}%</button>
-      <button className="pdf-zoom-btn" onClick={()=>setZoom(z=>ZOOM_LEVELS.find(v=>v>z) || z)} title="Zoom in">+</button>
-      <button className="pdf-zoom-btn" onClick={()=>setReloadKey(k=>k+1)} title="새로고침 (페이지 유지)">↻</button>
-      {memoOn && <>
-        <button className={`pdf-zoom-btn${tool === 'area' ? ' on' : ''}`} aria-pressed={tool === 'area'} onClick={() => { setTool(t => t === 'area' ? 'select' : 'area'); setDraft(null) }}
-          title="영역 메모: 그림이나 수식 위에 네모를 그려 메모합니다">▭</button>
-        <button className={`pdf-memo-toggle${showSide ? ' on' : ''}`} onClick={toggleSide} title="메모 목록">메모 {memos.length}</button>
-        {tool === 'area' && <span className="pdf-tool-hint">메모할 곳에 네모를 그리세요 · Esc 취소</span>}
-      </>}
-    </div>}
+    {toolbar ? controls && createPortal(controls, toolbar)
+      : controls && <div className="doc-toolbar">{mark}{controls}</div>}
     <div className="pdf-reading-area">
     <div ref={containerRef} className={`pdf-pages${tool === 'area' ? ' drawing' : ''}`} onScroll={onScroll}>
       {pages.map(page => {
@@ -502,11 +506,6 @@ export function PdfViewer({ url, path, viewState, onViewChange, onPick, show, on
         })}
       </ol>
     </aside>}
-    {pages.length>0 && <div className="vertical-scroll-rail pdf-page-rail"><output>{currentPage}</output>
-      <input className="pdf-page-slider vertical-slider" type="range" aria-label="PDF 페이지 이동" aria-orientation="vertical" min={1} max={pages.length} value={currentPage}
-        aria-valuetext={`${currentPage} / ${pages.length} 페이지`} onChange={e=>goToPage(Number(e.target.value))} />
-      <span>{pages.length}</span>
-    </div>}
     </div>
   </div>
 }

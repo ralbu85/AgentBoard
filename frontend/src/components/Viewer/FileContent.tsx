@@ -1,5 +1,6 @@
-import { useState, useEffect, useRef, useCallback, memo } from 'react'
+import { useState, useEffect, useRef, useCallback, memo, type ReactNode } from 'react'
 import { PdfViewer } from '../PdfViewer'
+import { IconTool, ZoomControl } from './ToolbarControls'
 import { renderMarkdown } from '../../markdown'
 import { sanitize } from '../../sanitize'
 
@@ -96,9 +97,10 @@ interface Props {
   memos?: Memo[]
   noLineNumbers?: boolean
   onContextMenu?: (info: SelectionInfo) => void
+  mark?: ReactNode   // what the file is, first in a picture's toolbar
 }
 
-export const FileContent = memo(function FileContent({ content, type, lang, memos, noLineNumbers, onContextMenu: onCtxMenu }: Props) {
+export const FileContent = memo(function FileContent({ content, type, lang, memos, noLineNumbers, onContextMenu: onCtxMenu, mark }: Props) {
   const [highlighted, setHighlighted] = useState('')
   const [highlightedLines, setHighlightedLines] = useState<string[]>([])
   const [mdHtml, setMdHtml] = useState('')
@@ -162,7 +164,7 @@ export const FileContent = memo(function FileContent({ content, type, lang, memo
   }, [onCtxMenu])
 
   if (type === 'pdf') return <PdfViewer url={content} />
-  if (type === 'image') return <ImageView src={content} />
+  if (type === 'image') return <ImageView src={content} mark={mark} />
   if (type === 'markdown') return <div className="fv-markdown" dangerouslySetInnerHTML={{ __html: mdHtml }} />
 
   // Simple mode (overlay behind textarea): no line numbers, no table
@@ -207,8 +209,9 @@ export const FileContent = memo(function FileContent({ content, type, lang, memo
   )
 })
 
-// Zoomable / pannable image viewer (wheel to zoom, drag to pan).
-function ImageView({ src }: { src: string }) {
+// Zoomable / pannable image viewer (wheel to zoom, drag to pan), with the same
+// toolbar as every other file.
+function ImageView({ src, mark }: { src: string; mark?: ReactNode }) {
   const [zoom, setZoom] = useState(1)
   const [off, setOff] = useState({ x: 0, y: 0 })
   const [bust, setBust] = useState(0)
@@ -224,15 +227,17 @@ function ImageView({ src }: { src: string }) {
   const refresh = () => setBust((b) => b + 1)
   const imgSrc = bust > 0 ? src + (src.includes('?') ? '&' : '?') + '_r=' + bust : src
   return (
-    <div className="fv-image" onWheel={onWheel} onMouseDown={onDown} onMouseMove={onMove} onMouseUp={onUp} onMouseLeave={onUp}>
-      <div className="fv-image-tools" onMouseDown={(e) => e.stopPropagation()}>
-        <button onClick={() => setZoom((z) => Math.max(0.1, z * 0.8))}>−</button>
-        <button onClick={reset}>{Math.round(zoom * 100)}%</button>
-        <button onClick={() => setZoom((z) => Math.min(8, z * 1.25))}>＋</button>
-        <button onClick={refresh} title="새로고침">↻</button>
+    <div className="fv-image-view">
+      <div className="doc-toolbar">
+        {mark}
+        <ZoomControl zoom={zoom} onOut={() => setZoom((z) => Math.max(0.1, z * 0.8))} onIn={() => setZoom((z) => Math.min(8, z * 1.25))}
+          onReset={reset} resetTitle="원래 크기, 가운데로" />
+        <IconTool icon="refresh" label="다시 불러오기" onClick={refresh} />
       </div>
-      <img src={imgSrc} alt="" draggable={false}
-        style={{ transform: `translate(${off.x}px, ${off.y}px) scale(${zoom})`, cursor: drag.current ? 'grabbing' : 'grab' }} />
+      <div className="fv-image" onWheel={onWheel} onMouseDown={onDown} onMouseMove={onMove} onMouseUp={onUp} onMouseLeave={onUp}>
+        <img src={imgSrc} alt="" draggable={false}
+          style={{ transform: `translate(${off.x}px, ${off.y}px) scale(${zoom})`, cursor: drag.current ? 'grabbing' : 'grab' }} />
+      </div>
     </div>
   )
 }

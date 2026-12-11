@@ -12,6 +12,8 @@ import {useQuartoSources} from './quartoSources'
 import {INLINE_KINDS, inlineModel, normalize, readInline, readTyped} from './markdownInline'
 import type {Links} from 'marked'
 import type {MarkdownAttachments} from '../../markdown'
+import {ZoomControl} from './ToolbarControls'
+import {WorkbenchIcon} from '../WorkbenchIcon'
 
 /** Rendered Markdown / Quarto (Notion-style), editable block by block: a click
  *  on a paragraph, heading or list item edits its text where it is rendered;
@@ -450,14 +452,12 @@ export function MarkdownPreview({content, filePath, attachments, doc, slot, dela
   const digits = String(Math.max(1, ...rendered.lines)).length
   return <>
     {slot && createPortal(<>
-      <button className="doc-tool" onClick={() => void refresh()} title="파일을 디스크에서 다시 읽고 그림·포함 파일·저장된 실행 결과도 다시 불러오기">새로고침</button>
+      <button className="doc-tool with-icon" onClick={() => void refresh()} title="파일을 디스크에서 다시 읽고 그림·포함 파일·저장된 실행 결과도 다시 불러오기"><WorkbenchIcon name="refresh"/>새로고침</button>
       {gutter && <button className="doc-tool" aria-pressed={numbered} onClick={() => { setNumbered(!numbered); writePref(LINES_PREF, numbered ? '0' : '1') }}
         title="각 문단·제목·항목이 원본 파일의 몇째 줄에서 시작하는지 왼쪽에 표시합니다">줄번호</button>}
       {crlf && <span className="doc-note">CRLF 줄바꿈 파일은 소스에서만 고칠 수 있습니다</span>}
       {onContextMenu && <button className="doc-tool" onMouseDown={e=>e.preventDefault()} onClick={handleContextMenu} title="문장을 선택한 뒤 메모 추가">선택에 메모</button>}
-      <button className="md-zoom-btn" onClick={zoomOut} title="축소">−</button>
-      <span className="md-zoom-label" onClick={() => setZoom(1)} title="100%로">{Math.round(zoom * 100)}%</span>
-      <button className="md-zoom-btn" onClick={zoomIn} title="확대">+</button>
+      <ZoomControl zoom={zoom} onOut={zoomOut} onIn={zoomIn} onReset={() => setZoom(1)}/>
     </>, slot)}
     {/* The wrapper stays when the numbers are hidden: moving the page would rebuild it. */}
     {gutter ? <div className={`md-lined${numbered ? '' : ' md-lined-off'}`}>

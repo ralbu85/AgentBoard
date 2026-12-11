@@ -42,8 +42,9 @@ const WHY: Record<string, string> = {
 const why = (error: string, project: Project | null) =>
   project?.wrapped === false && ['missing', 'stale', 'edited'].includes(error) ? WHY.unwrapped : WHY[error]
 
-export function TexPdf({tab, target, viewState, onViewChange, onSource}: {
+export function TexPdf({tab, target, viewState, onViewChange, onSource, toolbar}: {
   tab: ViewerTab
+  toolbar?: HTMLElement | null                // the source's toolbar: the PDF's page and zoom controls go there
   target?: {line: number; seq: number}   // a line of this source to show in the PDF
   viewState?: ViewerTab['viewState']
   onViewChange?: (view: NonNullable<ViewerTab['viewState']>) => void
@@ -109,7 +110,7 @@ export function TexPdf({tab, target, viewState, onViewChange, onSource}: {
   return <div className="tex-pdf">
     {project.synctex !== 'ok' && <div className="tex-sync-note" role="status">{why(project.synctex, project)}</div>}
     <PdfViewer url={`/api/file-raw?path=${encodeURIComponent(project.pdf)}`} path={project.pdf} viewState={viewState} onViewChange={onViewChange}
-      onPick={(page, x, y) => void pick(page, x, y)} show={show} onPages={setPages}/>
+      onPick={(page, x, y) => void pick(page, x, y)} show={show} onPages={setPages} toolbar={toolbar}/>
     {note && <div className="tex-sync-toast" role="status">{note}</div>}
   </div>
 }

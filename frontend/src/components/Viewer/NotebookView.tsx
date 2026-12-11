@@ -1,4 +1,5 @@
 import {KindMark} from '../KindMark'
+import {WorkbenchIcon} from '../WorkbenchIcon'
 import {kindOfName} from '../../fileKinds'
 import {api} from '../../api'
 import {downloadText} from '../../transfers'
@@ -229,7 +230,7 @@ export function NotebookView({tab,ownerKey}:{tab:ViewerTab;ownerKey:string}) {
       <KindMark kind={kindOfName(tab.name)}/>
       <ModeSwitch modes={['view','edit','source']} mode={mode} onChange={setMode}
         titles={{view:'읽기만 합니다. 마크다운 셀을 클릭해도 고쳐지지 않습니다',source:'마크다운 셀을 모두 원문으로 봅니다'}}/>
-      {editing&&<button className="doc-tool" disabled={!undoCount||disabled} onClick={undo} title={`마크다운 셀에서 한 수정 되돌리기 (${MOD}+Z)`}>↶ 되돌리기</button>}
+      {editing&&<button className="doc-tool with-icon" disabled={!undoCount||disabled} onClick={undo} title={`마크다운 셀에서 한 수정 되돌리기 (${MOD}+Z)`}><WorkbenchIcon name="undo"/>되돌리기</button>}
       <div className="doc-extras">
         <div className="nb-live-status" role="status" aria-live="polite" aria-busy={busy||!!operation||copying}>
           <span className={`nb-spinner ${busy||operation||copying?'':'nb-spinner-idle'}`} aria-hidden="true"/>

@@ -319,3 +319,20 @@ it('saves a dirty file tab when it closes instead of asking', async () => {
   expect(saves).toHaveBeenCalledWith('/lec/a.py', 'x = 3\n', 'v0')
   expect(useStore.getState()._viewerState[KEY].tabs).toEqual([])
 })
+
+it('lays a LaTeX file out like every other: one toolbar, the same mode order, a split line that is dragged', () => {
+  mount('\\documentclass{article}\n\\begin{document}\nHi.\n\\end{document}\n', 'p.tex', 'latex')
+  expect([...host.querySelectorAll('.doc-modes button')].map(b => b.textContent)).toEqual(['PDF', '나란히', '원본'])
+  expect(button('나란히').getAttribute('aria-pressed')).toBe('true')
+  expect(host.querySelectorAll('.doc-toolbar')).toHaveLength(1)
+  expect(host.querySelector('.vertical-scroll-rail')).toBeNull()
+  const divider = host.querySelector<HTMLElement>('.doc-divider')!
+  expect(divider.previousElementSibling?.classList.contains('cm-wrapper')).toBe(true)
+  expect(divider.getAttribute('aria-valuenow')).toBe('50')
+  act(() => { divider.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight', bubbles: true, cancelable: true})) })
+  expect(divider.getAttribute('aria-valuenow')).toBe('52')
+  expect(host.querySelector<HTMLElement>('.doc-body')!.style.getPropertyValue('--src')).toBe('0.52')
+  expect(localStorage.getItem('agentboard.doc.split.tex')).toBe('0.520')
+  act(() => button('원본').click())
+  expect(host.querySelector('.doc-divider')).toBeNull()
+})

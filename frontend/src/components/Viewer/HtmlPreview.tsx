@@ -8,6 +8,7 @@ import type {PreviewRestore} from './htmlPreviewRuntime'
 import type {PreviewFiles, PreviewOp} from './htmlSource'
 import {quietJson} from './docSync'
 import {writeClipboard} from '../Terminal/clipboard'
+import {WorkbenchIcon} from '../WorkbenchIcon'
 
 // parse5 is only needed once an HTML file is previewed.
 type SourceLib = typeof import('./htmlSource')
@@ -219,7 +220,7 @@ export function HtmlPreview({content, path, local = false, doc, slot, onOpenFile
 
   return <>
     {slot && createPortal(<>
-      <button className="doc-tool" onClick={() => void refresh()} title="파일을 다시 읽고 페이지 스크립트를 처음부터 다시 실행">새로고침</button>
+      <button className="doc-tool with-icon" onClick={() => void refresh()} title="파일을 다시 읽고 페이지 스크립트를 처음부터 다시 실행"><WorkbenchIcon name="refresh"/>새로고침</button>
       <span className="doc-note" title="같은 프로젝트 폴더의 파일과 주요 CDN(jsDelivr, unpkg, cdnjs, Google Fonts, Plotly)만 불러옵니다. 다른 사이트의 그림·스크립트와 서버 연결은 막힙니다.">다른 사이트 리소스 제외</span>
     </>, slot)}
     {lib

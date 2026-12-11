@@ -1,4 +1,4 @@
-import {useEffect, useLayoutEffect, useRef, useState, type ReactNode} from 'react'
+import {useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode} from 'react'
 import {CodeEditor} from './CodeEditor'
 import type {Memo, SelectionInfo} from './FileContent'
 import {isEditableFile, useStore, type ViewerTab} from '../../store'
@@ -10,11 +10,13 @@ import {KindMark} from '../KindMark'
 import {kindOfTab} from '../../fileKinds'
 import {TexOutline} from './TexOutline'
 import {TexPdf} from './TexPdf'
+import {WorkbenchIcon} from '../WorkbenchIcon'
 
-/** Every text file tab is a DocSurface: one toolbar (보기 / 편집 / 나란히 /
- *  소스, undo, save state), one disk banner and one save policy (docSync). A
- *  format only supplies its rendered view, which edits through `DocEdit`.
- *  Notebooks reuse the toolbar pieces and the modes. */
+/** Every text file tab is a DocSurface: one toolbar (the file's kind, 보기 /
+ *  편집 / 나란히 / 원본, its view's tools, save state), one disk banner and one
+ *  save policy (docSync). A format only supplies its rendered view, which edits
+ *  through `DocEdit` and puts its tools in the toolbar (`slot`). Notebooks reuse
+ *  the toolbar pieces and the modes. */
 
 // 보기 never edits on a click; 편집 edits where it is rendered; 나란히 adds the source.
 export type DocMode = 'view' | 'edit' | 'split' | 'source'
@@ -22,8 +24,8 @@ type Kind = 'html' | 'markdown' | 'tex' | 'code'
 const kindOf = (tab: ViewerTab): Kind => tab.type === 'markdown' ? 'markdown' : /\.tex$/i.test(tab.name) ? 'tex'
   : tab.type === 'code' && /\.html?$/i.test(tab.name) ? 'html' : 'code'
 // A LaTeX file is shown with the PDF made from it; it opens side by side.
-// Each kind names its rendered view after what it shows.
-const TEX_MODES: DocMode[] = ['source', 'split', 'view']
+// Each kind names its rendered view after what it shows; the modes keep one order.
+const TEX_MODES: DocMode[] = ['view', 'split', 'source']
 const KIND_LABELS: Partial<Record<Kind, Partial<Record<DocMode, string>>>> = {tex: {view: 'PDF'}, html: {view: '페이지'}}
 const TEX_TITLES: Partial<Record<DocMode, string>> = {
   view: '이 파일로 만든 PDF만 봅니다',
@@ -100,6 +102,38 @@ export function SaveBadge({state, error}: {state: SaveState; error?: string}) {
 }
 export const DocBanner = ({children}: {children: ReactNode}) => <div className="doc-banner" role="status">{children}</div>
 
+// 나란히: how much of the width the source takes, dragged on the line between them.
+const SPLIT_MIN = 0.2, SPLIT_MAX = 0.8
+const within = (ratio: number) => Math.max(SPLIT_MIN, Math.min(SPLIT_MAX, ratio))
+function SplitDivider({ratio, onRatio}: {ratio: number; onRatio: (ratio: number, done?: boolean) => void}) {
+  const drag = useRef<{left: number; width: number} | null>(null)
+  const end = () => {
+    if (!drag.current) return
+    drag.current = null
+    document.body.classList.remove('resizing-doc')
+    onRatio(ratio, true)
+  }
+  return <div className="doc-divider" role="separator" aria-orientation="vertical" aria-label="원본과 보기 사이 폭 (←/→, 두 번 누르면 반반)"
+    aria-valuemin={SPLIT_MIN * 100} aria-valuemax={SPLIT_MAX * 100} aria-valuenow={Math.round(ratio * 100)} tabIndex={0}
+    onPointerDown={e => {
+      const before = e.currentTarget.previousElementSibling, after = e.currentTarget.nextElementSibling
+      if (e.button !== 0 || !before || !after) return
+      e.preventDefault()
+      const a = before.getBoundingClientRect(), b = after.getBoundingClientRect()
+      drag.current = {left: a.left, width: b.right - a.left}
+      e.currentTarget.setPointerCapture(e.pointerId)
+      document.body.classList.add('resizing-doc')   // a preview's iframe would take the pointer
+    }}
+    onPointerMove={e => { const d = drag.current; if (d && d.width > 0) onRatio(within((e.clientX - d.left) / d.width)) }}
+    onPointerUp={end} onLostPointerCapture={end}
+    onDoubleClick={() => onRatio(0.5, true)}
+    onKeyDown={e => {
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+      e.preventDefault()
+      onRatio(within(ratio + (e.key === 'ArrowLeft' ? -0.02 : 0.02)), true)
+    }}/>
+}
+
 export function DocSurface({tab, ownerKey, memos, onContextMenu, onViewChange}: {
   tab: ViewerTab; ownerKey: string; memos?: Memo[]
   onContextMenu?: (info: SelectionInfo) => void
@@ -112,6 +146,9 @@ export function DocSurface({tab, ownerKey, memos, onContextMenu, onViewChange}: 
   const local = JSON.parse(ownerKey)[0] === 'local'
   const modes: DocMode[] = !rendered ? ['source'] : kind === 'tex' ? TEX_MODES : writable ? ['view', 'edit', 'split', 'source'] : ['view', 'source']
   const [mode, setMode] = useDocMode(kind, kind === 'tex' ? ['split', 'view', 'source'] : modes)
+  const splitKey = `agentboard.doc.split.${kind}`
+  const [ratio, setRatio] = useState(() => { const saved = Number(readPref(splitKey)); return saved >= SPLIT_MIN && saved <= SPLIT_MAX ? saved : 0.5 })
+  const resize = (next: number, done?: boolean) => { setRatio(next); if (done) writePref(splitKey, next.toFixed(3)) }
   // A LaTeX source's outline beside it, marking the section at the top of the view.
   const [outlineOn, setOutlineOn] = useState(() => readPref(OUTLINE_PREF) !== '0')
   const [topLine, setTopLine] = useState(1)
@@ -209,34 +246,35 @@ export function DocSurface({tab, ownerKey, memos, onContextMenu, onViewChange}: 
     if (!editsPreview || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.key.toLowerCase() !== 'z' || (e.target as HTMLElement).closest('textarea, input, .cm-editor, [contenteditable]')) return
     e.preventDefault(); doc.undo()
   }}>
-    {(rendered || writable) && <div className="doc-toolbar">
+    <div className="doc-toolbar">
       <KindMark kind={kindOfTab(tab)}/>
       {rendered && <ModeSwitch modes={modes} mode={mode} onChange={setMode} titles={kind === 'tex' ? TEX_TITLES : undefined} labels={KIND_LABELS[kind]}/>}
-      {kind === 'tex' && mode !== 'view' && <button className="doc-tool" aria-pressed={outlineOn} title="원본의 장·절과 초록, 부록, 참고문헌을 왼쪽에 보여 줍니다. 누르면 그 제목으로 갑니다"
-        onClick={() => { setOutlineOn(!outlineOn); writePref(OUTLINE_PREF, outlineOn ? '0' : '1') }}>목차</button>}
+      {kind === 'tex' && mode !== 'view' && <button className="doc-tool with-icon" aria-pressed={outlineOn} title="원본의 장·절과 초록, 부록, 참고문헌을 왼쪽에 보여 줍니다. 누르면 그 제목으로 갑니다"
+        onClick={() => { setOutlineOn(!outlineOn); writePref(OUTLINE_PREF, outlineOn ? '0' : '1') }}><WorkbenchIcon name="outline"/>목차</button>}
       {prose && mode !== 'view' && <select className="doc-select" aria-label="글꼴" value={font.id} title={font.title}
         onChange={e => { setFontId(e.target.value); writePref(FONT_PREF, e.target.value) }}>
         {PROSE_FONTS.map(f => <option key={f.id} value={f.id}>글꼴: {f.label}</option>)}
       </select>}
-      {editsPreview && <button className="doc-tool" disabled={!undoCount} onClick={doc.undo} title={`미리보기에서 한 수정 되돌리기 (${MOD}+Z)`}>↶ 되돌리기</button>}
+      {editsPreview && <button className="doc-tool with-icon" disabled={!undoCount} onClick={doc.undo} title={`미리보기에서 한 수정 되돌리기 (${MOD}+Z)`}><WorkbenchIcon name="undo"/>되돌리기</button>}
       <div className="doc-extras" ref={setSlot}/>
-      {writable && <SaveBadge state={sync.state} error={sync.error}/>}
-    </div>}
+      {writable ? <SaveBadge state={sync.state} error={sync.error}/> : <span className="doc-save" title="이 탭에서는 고칠 수 없는 파일입니다">읽기 전용</span>}
+    </div>
     {sync.conflict && <DocBanner>
       <span>이 탭과 디스크의 파일이 같은 곳을 서로 다르게 고쳐 자동 저장을 멈췄습니다. 어느 쪽을 남길까요?</span>
       <button className="doc-tool" onClick={sync.keepDisk}>디스크 버전 불러오기</button>
       <button className="doc-tool" onClick={sync.keepMine}>이 탭 내용으로 저장</button>
     </DocBanner>}
-    <div className={`doc-body doc-${mode}`}>
+    <div className={`doc-body doc-${mode}`} style={mode === 'split' ? {'--src': ratio, '--view': 1 - ratio} as CSSProperties : undefined}>
       {kind === 'tex' && outlineOn && mode !== 'view' && <TexOutline content={tab.content} topLine={topLine} onOpen={name => void openInput(name)}
         onJump={item => { setReveal(r => ({from: item.from, to: item.from, top: true, seq: (r?.seq || 0) + 1})); if (mode === 'split') showInPdf(item.line) }}/>}
       {(mode === 'split' || mode === 'source') && <CodeEditor content={tab.content} lang={kind === 'code' ? tab.lang : kind} memos={memos} readOnly={!writable} prose={prose} font={prose ? font.family : undefined}
         onChange={change} onSave={sync.flush} onContextMenu={onContextMenu} viewState={tab.viewState} onViewChange={onViewChange} reveal={reveal}
         onTop={kind === 'tex' ? setTopLine : undefined} onCaretClick={kind === 'tex' && mode === 'split' ? showInPdf : undefined}
         linked={kind === 'tex' ? linked : undefined}/>}
+      {mode === 'split' && <SplitDivider ratio={ratio} onRatio={resize}/>}
       {showsPreview && (kind === 'html'
         ? <HtmlPreview content={tab.content} path={tab.path} local={local} doc={doc} slot={slot} onOpenFile={file => void openFileTab(file, ownerKey)}/>
-        : kind === 'tex' ? <TexPdf tab={tab} target={pdfTarget} viewState={tab.viewState} onViewChange={onViewChange} onSource={onSource}/>
+        : kind === 'tex' ? <TexPdf tab={tab} target={pdfTarget} viewState={tab.viewState} onViewChange={onViewChange} onSource={onSource} toolbar={slot}/>
         : <div ref={scroller} className="doc-scroll">
           <MarkdownPreview content={tab.content} filePath={tab.path} local={local} doc={doc} slot={slot} delay={mode === 'split' ? 150 : 0} gutter onContextMenu={onContextMenu}
             onOpenFile={file => void openFileTab(file, ownerKey)}/>
