@@ -9,7 +9,7 @@ beforeEach(() => {
   vi.resetModules(); vi.clearAllMocks()
   mocks.destroy.mockResolvedValue(undefined)
   mocks.parse.mockImplementation(() => ({destroy:mocks.destroy, promise:Promise.resolve({numPages:2,getPage:async (n:number)=>({pageNumber:n})})}))
-  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ok:true,arrayBuffer:async()=>new ArrayBuffer(8)}))
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ok:true,headers:new Headers({'X-File-Signature':'1:8:7'}),arrayBuffer:async()=>new ArrayBuffer(8)}))
 })
 it('shares concurrent loads and reuses parsed pages after tab release', async () => {
   const {acquirePdf,peekPdf} = await import('./pdfCache')
@@ -21,6 +21,7 @@ it('shares concurrent loads and reuses parsed pages after tab release', async ()
   expect(peekPdf('/a.pdf')).toBe(data)
   expect(fetch).toHaveBeenCalledTimes(1)
   expect(mocks.parse).toHaveBeenCalledTimes(1)
+  expect(data.signature).toBe('1:8:7')   // the file's version, to compare with the disk later
   expect(mocks.destroy).not.toHaveBeenCalled(); c.release()
 })
 it('refreshes explicitly without destroying another mounted viewer', async () => {
@@ -49,7 +50,7 @@ it('does not cache failed fetches and allows retry', async () => {
 })
 it('releases an oversized document after its viewer is closed', async () => {
   const {acquirePdf,peekPdf}=await import('./pdfCache')
-  vi.mocked(fetch).mockResolvedValueOnce({ok:true,arrayBuffer:async()=>({byteLength:70*1024*1024})} as Response)
+  vi.mocked(fetch).mockResolvedValueOnce({ok:true,headers:new Headers(),arrayBuffer:async()=>({byteLength:70*1024*1024})} as Response)
   const a=acquirePdf('/large.pdf');await a.ready
   expect(peekPdf('/large.pdf')).toBeDefined();a.release()
   expect(peekPdf('/large.pdf')).toBeUndefined()

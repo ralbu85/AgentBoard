@@ -96,6 +96,10 @@ async def read_file(path: str = Query(...), _=Depends(verify)):
     return {"path": str(p), "content": content, "size": len(raw), "version": hashlib.sha256(raw).hexdigest()}
 
 
+def _signature(st):
+    return f"{st.st_mtime_ns}:{st.st_size}:{st.st_ino}"
+
+
 @router.get("/file-stat")
 async def file_stat(path: str = Query(...), _=Depends(verify)):
     """Cheap change signal for open previews: they poll this every second and
@@ -109,7 +113,7 @@ async def file_stat(path: str = Query(...), _=Depends(verify)):
         return JSONResponse({"error": "Not a file"}, 404)
     if not p.is_file():
         return JSONResponse({"error": "Not a file"}, 404)
-    return {"signature": f"{st.st_mtime_ns}:{st.st_size}:{st.st_ino}"}
+    return {"signature": _signature(st)}
 
 
 @router.get("/file-raw")
@@ -125,12 +129,19 @@ async def read_file_raw(path: str = Query(...), download: bool = False, _=Depend
         # its size known and Range answered, so a dropped download can resume.
         return FileResponse(p, media_type=mime, filename=p.name, content_disposition_type="attachment")
 
+    try:
+        f = open(p, "rb")
+    except OSError:
+        return JSONResponse({"error": "Not a file"}, 404)
+
     def iterfile():
-        with open(p, "rb") as f:
+        with f:
             while chunk := f.read(65536):
                 yield chunk
 
-    return StreamingResponse(iterfile(), media_type=mime)
+    # The version these bytes are, for a view that keeps its copy (a PDF):
+    # `/api/file-stat` then tells it whether the file changed since.
+    return StreamingResponse(iterfile(), media_type=mime, headers={"X-File-Signature": _signature(os.fstat(f.fileno()))})
 
 
 _DIFF_MAX = 800_000  # cap diff payload so a huge change set doesn't flood the client

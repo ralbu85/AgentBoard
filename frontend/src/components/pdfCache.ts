@@ -1,6 +1,7 @@
 import type {PDFDocumentProxy, PDFPageProxy} from 'pdfjs-dist'
 
-export interface CachedPdf { document: PDFDocumentProxy; pages: PDFPageProxy[]; bytes: number }
+// `signature` is the file's version these pages were read from (as /api/file-stat names it).
+export interface CachedPdf { document: PDFDocumentProxy; pages: PDFPageProxy[]; bytes: number; signature?: string }
 interface Entry {
   source: string; users: number; touched: number; retired: boolean
   ready: Promise<CachedPdf>; value?: CachedPdf; dispose: () => void
@@ -59,6 +60,7 @@ export function acquirePdf(url: string, reload = false) {
         const requestUrl = reload ? `${url}${url.includes('?') ? '&' : '?'}_r=${Date.now()}` : url
         const response = await fetch(requestUrl, {credentials:'include', signal:controller.signal, cache: reload ? 'no-store' : 'default'})
         if (!response.ok) throw new Error(`HTTP ${response.status}`)
+        const signature = response.headers.get('X-File-Signature') || undefined
         const data = await response.arrayBuffer(), bytes = data.byteLength
         const [pdfjs, worker] = await Promise.all([import('pdfjs-dist'), import('pdfjs-dist/build/pdf.worker.min.mjs?url')])
         if (disposed) throw new Error('PDF load cancelled')
@@ -70,7 +72,7 @@ export function acquirePdf(url: string, reload = false) {
           if (disposed) throw new Error('PDF load cancelled')
           pages.push(await document.getPage(n))
         }
-        const value = {document, pages, bytes}
+        const value = {document, pages, bytes, signature}
         created.value = value
         trim()
         return value

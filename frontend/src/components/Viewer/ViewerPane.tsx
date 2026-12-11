@@ -113,8 +113,8 @@ function LeafPane({ node, tabs, activeTabId, split, onClose, onSelect, onMove, o
 
   const isTextTab = activeTab && (activeTab.type === 'code' || activeTab.type === 'markdown' || activeTab.type === 'latex' || activeTab.type === 'notebook')
   const isNb = activeTab?.type === 'notebook'
-  // PDFs and images aren't edited here; they reload when the file changes.
-  const fileChanges = useFileChanges(activeTab && (activeTab.type === 'pdf' || activeTab.type === 'image') && activeTab.path.startsWith('/') ? activeTab.path : undefined)
+  // Images aren't edited here; they reload when the file changes (a PDF follows its file itself).
+  const fileChanges = useFileChanges(activeTab && activeTab.type === 'image' && activeTab.path.startsWith('/') ? activeTab.path : undefined)
 
   // ── Memo state ──
   const [memos, setMemos] = useState<Memo[]>([])
@@ -273,7 +273,7 @@ function LeafPane({ node, tabs, activeTabId, split, onClose, onSelect, onMove, o
           : activeTab.type === 'terminal' ? <TerminalTab key={activeTab.sessionId} sessionId={activeTab.sessionId!} />
           : activeTab.type === 'browser' ? <BrowserPane key={activeTab.id} tab={activeTab} ownerKey={ownerKey} />
           : activeTab.type === 'diff' ? <DiffView diff={activeTab.content} />
-          : activeTab.type === 'pdf' ? <PdfViewer key={activeTab.id} url={activeTab.content} path={activeTab.path.startsWith('/') ? activeTab.path : undefined} viewState={activeTab.viewState} onViewChange={rememberView} reloadSignal={fileChanges} />
+          : activeTab.type === 'pdf' ? <PdfViewer key={activeTab.id} url={activeTab.content} path={activeTab.path.startsWith('/') ? activeTab.path : undefined} viewState={activeTab.viewState} onViewChange={rememberView} />
           : activeTab.type === 'image' ? <FileContent content={fileChanges ? `${activeTab.content}&_v=${fileChanges}` : activeTab.content} type="image" lang="" />
           : isNb ? <NotebookView key={activeTab.path} tab={activeTab} ownerKey={ownerKey} />
           : <DocSurface key={activeTab.id} tab={activeTab} ownerKey={ownerKey} memos={memos} onContextMenu={handleCtxMenu} onViewChange={rememberView} />

@@ -141,6 +141,17 @@ def test_download_is_saved_under_its_name_and_can_resume(tmp_path, monkeypatch):
     assert response.headers['accept-ranges'] == 'bytes'
 
 
+def test_a_shown_file_names_the_version_it_is(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, 'ALLOWED_ROOTS', [tmp_path])
+    pdf = tmp_path / 'main.pdf'
+    pdf.write_bytes(b'%PDF-1')
+    response = asyncio.run(routes_file.read_file_raw(str(pdf)))
+    stat = asyncio.run(routes_file.file_stat(str(pdf)))
+    assert response.headers['x-file-signature'] == stat['signature']
+    pdf.write_bytes(b'%PDF-1.5 recompiled')
+    assert asyncio.run(routes_file.file_stat(str(pdf)))['signature'] != response.headers['x-file-signature']
+
+
 def test_background_idle_uses_output_stability():
     samples = {}
     output = 'Finished the requested task.\ncontext remaining: 95%'

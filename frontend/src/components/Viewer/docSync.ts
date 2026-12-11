@@ -170,19 +170,25 @@ export function useDocSync(tab: ViewerTab, ownerKey: string, opts: {paused?: () 
 
 /** Counts changes to a file on disk (checked once a second while visible) for
  *  views that reload rather than edit (PDF, images). A change counts once the
- *  file has stopped changing, so a half-written PDF is never loaded. */
-export function useFileChanges(path?: string) {
+ *  file has stopped changing, so a half-written PDF is never loaded. A view
+ *  that keeps a copy names its version (`shown`): a change made while it wasn't
+ *  watching (another tab in front) then counts too. */
+export function useFileChanges(path?: string, shown?: () => string | undefined) {
   const [changes, setChanges] = useState(0)
+  const shownRef = useRef(shown)
+  shownRef.current = shown
   useEffect(() => {
     setChanges(0)
     if (!path) return
-    let alive = true, busy = false, seen = '', moving = ''
+    let alive = true, busy = false, seen = '', moving = '', known = false
     const check = async () => {
       if (busy || document.visibilityState === 'hidden') return
       busy = true
       try {
         const stat = await quietJson(`/api/file-stat?path=${encodeURIComponent(path)}`)
         if (!alive || typeof stat?.signature !== 'string') return
+        const on = known ? '' : shownRef.current?.()
+        if (on) { seen = on; known = true }
         if (!seen) seen = stat.signature
         else if (stat.signature === seen) moving = ''
         else if (stat.signature !== moving) moving = stat.signature

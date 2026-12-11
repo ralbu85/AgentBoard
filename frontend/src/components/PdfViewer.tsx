@@ -5,10 +5,11 @@ import { offsetIn, pageText, rangeRects, readText, renderTextLayer, textContentO
 import { CONTEXT, chatMessage, inOrder, locateQuote, newMemoId, onItsPage, roundRects, sameRects, usePdfMemos, type PdfMemo, type Place } from './pdfMemos'
 import { MemoChatButton } from './Viewer/memoChat'
 import { useStore, viewerKey } from '../store'
+import { useFileChanges } from './Viewer/docSync'
 
 interface PdfPosition { page: number; zoom: number; pageOffset: number; pdfScrollLeft: number }
 /** `path`: the file on this server; memos need it (a file browser preview has none). */
-interface Props { url: string; path?: string; viewState?: Partial<PdfPosition>; onViewChange?: (view: PdfPosition) => void; reloadSignal?: number }
+interface Props { url: string; path?: string; viewState?: Partial<PdfPosition>; onViewChange?: (view: PdfPosition) => void }
 const ZOOM_LEVELS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3]
 const SIDE_KEY = 'agentboard.pdf.memoList'
 type PageEvents = Pick<HTMLAttributes<HTMLDivElement>, 'onPointerDown' | 'onPointerMove' | 'onPointerUp' | 'onPointerCancel' | 'onClick'>
@@ -88,7 +89,13 @@ function MemoEditor({ memo, label, onText, onDelete, onClose }: { memo: PdfMemo;
   </div>
 }
 
-export function PdfViewer({ url, path, viewState, onViewChange, reloadSignal = 0 }: Props) {
+// The file a viewer shows, when it is one on this server.
+const fileOf = (url: string) => {
+  try { const u = new URL(url, location.href); return u.pathname === '/api/file-raw' ? u.searchParams.get('path') || undefined : undefined }
+  catch { return undefined }
+}
+
+export function PdfViewer({ url, path, viewState, onViewChange }: Props) {
   const containerRef = useRef<HTMLDivElement>(null)
   const [status, setStatus] = useState(() => peekPdf(url) ? '' : 'PDF 불러오는 중…')
   const [error, setError] = useState('')
@@ -101,17 +108,20 @@ export function PdfViewer({ url, path, viewState, onViewChange, reloadSignal = 0
   const restoring = useRef(true)
   const [width, setWidth] = useState(0)
   const [reloadKey, setReloadKey] = useState(0)
-  // The file changed on disk (a recompiled PDF): reload, keeping the page.
-  useEffect(() => { if (reloadSignal) setReloadKey(k => k + 1) }, [reloadSignal])
+  // The version on screen. A copy kept from an earlier visit may be older than
+  // the file, so the disk is compared with it, not with its first look.
+  const shownRef = useRef(peekPdf(url)?.signature)
   const viewChange = useRef(onViewChange); viewChange.current = onViewChange
   useEffect(() => {
     let cancelled = false
     const lease = acquirePdf(url, reloadKey > 0)
     const cached = reloadKey ? undefined : peekPdf(url)
+    shownRef.current = cached?.signature
     restoring.current = !cached
     setPages(cached?.pages || []); setError(''); setStatus(cached ? '' : 'PDF 불러오는 중…')
     lease.ready.then(result => {
       if (cancelled) return
+      shownRef.current = result.signature
       currentRef.current = Math.max(1, Math.min(result.pages.length, currentRef.current))
       setCurrentPage(currentRef.current)
       setPages(result.pages); setStatus('')
@@ -120,6 +130,9 @@ export function PdfViewer({ url, path, viewState, onViewChange, reloadSignal = 0
     })
     return () => { cancelled = true; lease.release() }
   }, [url, reloadKey])
+  // The file changed on disk (a recompiled PDF): reload, keeping the page.
+  const changes = useFileChanges(fileOf(url), () => shownRef.current)
+  useEffect(() => { if (changes) setReloadKey(k => k + 1) }, [changes])
 
   useLayoutEffect(() => {
     const node = containerRef.current
