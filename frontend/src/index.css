@@ -1110,6 +1110,16 @@ body {
   font-family: var(--font-mono);
   line-height: 1.7;
 }
+/* A LaTeX document's source is read as text: the page's face, in a column
+   (about 90 characters), section lines as headings. Line numbers stay level
+   with the first row of their line. */
+.cm-wrapper.cm-prose .cm-content,
+.cm-wrapper.cm-prose .cm-line { font-family: var(--font-sans); line-height: 1.75; }
+.cm-wrapper.cm-prose .cm-content { max-width: 50em; padding: 12px 20px 12px 10px; }
+.cm-wrapper.cm-prose .cm-gutters { font-size: .8em; line-height: calc(1.75 / .8); }
+.cm-prose .cm-tex-h1 { font-size: 1.25em; font-weight: 650; }
+.cm-prose .cm-tex-h2 { font-size: 1.12em; font-weight: 650; }
+.cm-prose .cm-tex-h3 { font-weight: 650; }
 /* Memo highlighted lines in CodeMirror */
 .cm-memo-line { background: rgba(52, 211, 153, 0.08); border-left: 3px solid var(--st-done); }
 

@@ -143,7 +143,7 @@ export function DocSurface({tab, ownerKey, memos, onContextMenu, onViewChange}: 
       <button className="doc-tool" onClick={sync.keepMine}>이 탭 내용으로 저장</button>
     </DocBanner>}
     <div className={`doc-body doc-${mode}`}>
-      {(mode === 'split' || mode === 'source') && <CodeEditor content={tab.content} lang={kind === 'code' ? tab.lang : kind} memos={memos} readOnly={!writable}
+      {(mode === 'split' || mode === 'source') && <CodeEditor content={tab.content} lang={kind === 'code' ? tab.lang : kind} memos={memos} readOnly={!writable} prose={/\.tex$/i.test(tab.name)}
         onChange={change} onSave={sync.flush} onContextMenu={onContextMenu} viewState={tab.viewState} onViewChange={onViewChange} reveal={reveal}/>}
       {showsPreview && (kind === 'html'
         ? <HtmlPreview content={tab.content} path={tab.path} local={local} doc={doc} slot={slot} onOpenFile={file => void openFileTab(file, ownerKey)}/>

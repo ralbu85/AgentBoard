@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { EditorView, keymap, lineNumbers, highlightActiveLine, Decoration, type DecorationSet } from '@codemirror/view'
+import { EditorView, keymap, lineNumbers, highlightActiveLine, Decoration, ViewPlugin, type DecorationSet, type ViewUpdate } from '@codemirror/view'
 import { EditorState, type Extension, StateField, StateEffect, Compartment, Prec } from '@codemirror/state'
 import { defaultKeymap, history, historyKeymap, indentWithTab, insertNewline } from '@codemirror/commands'
 import { search, searchKeymap, highlightSelectionMatches } from '@codemirror/search'
@@ -60,6 +60,49 @@ const notebookTheme = EditorView.theme({
   '.cm-activeLine, .cm-activeLineGutter': {backgroundColor: 'rgba(180,190,200,.035)'},
 })
 
+// A LaTeX document's source is mostly prose. Its text gets the page's text
+// colour and markup steps back: commands muted, braces dim, math one soft colour.
+const proseHighlight = HighlightStyle.define([
+  {tag: [tags.content, tags.number], color: 'var(--text-primary)'},
+  {tag: tags.heading, color: 'var(--text-primary)', fontWeight: '650'},
+  {tag: [tags.keyword, tags.definitionKeyword, tags.labelName, tags.strong, tags.emphasis, tags.monospace], color: '#9fb0c8'},
+  {tag: tags.className, color: '#a6bcd4'},
+  {tag: [tags.bracket, tags.operator, tags.punctuation], color: '#7d8390'},
+  {tag: [tags.processingInstruction, tags.variableName], color: '#d2c18f'},
+  {tag: [tags.string, tags.meta], color: '#afc0ab'},
+  {tag: tags.comment, color: 'var(--text-muted)'},
+  {tag: tags.invalid, textDecoration: 'underline wavy #bd9292'},
+])
+const proseTheme = EditorView.theme({
+  '&': {color: 'var(--text-primary)', backgroundColor: 'var(--bg-primary)'},
+  '.cm-gutters': {color: 'var(--text-muted)', backgroundColor: 'var(--bg-primary)', border: 'none'},
+  '.cm-activeLine, .cm-activeLineGutter': {backgroundColor: 'rgba(180,190,200,.035)'},
+})
+// A sectioning command's line reads as a heading.
+const SECTION = /^\s*\\(part|chapter|section|subsection|subsubsection|paragraph)\*?\s*[[{]/
+const sectionLine: Record<string, Decoration> = {
+  part: Decoration.line({class: 'cm-tex-h1'}), chapter: Decoration.line({class: 'cm-tex-h1'}), section: Decoration.line({class: 'cm-tex-h1'}),
+  subsection: Decoration.line({class: 'cm-tex-h2'}),
+  subsubsection: Decoration.line({class: 'cm-tex-h3'}), paragraph: Decoration.line({class: 'cm-tex-h3'}),
+}
+function sectionLines(view: EditorView) {
+  const lines = []
+  for (const {from, to} of view.visibleRanges) {
+    for (let pos = from; pos <= to;) {
+      const line = view.state.doc.lineAt(pos)
+      const level = SECTION.exec(line.text)?.[1]
+      if (level) lines.push(sectionLine[level].range(line.from))
+      pos = line.to + 1
+    }
+  }
+  return Decoration.set(lines)
+}
+const texHeadings = ViewPlugin.fromClass(class {
+  decorations: DecorationSet
+  constructor(view: EditorView) { this.decorations = sectionLines(view) }
+  update(update: ViewUpdate) { if (update.docChanged || update.viewportChanged) this.decorations = sectionLines(update.view) }
+}, {decorations: plugin => plugin.decorations})
+
 // Memo line highlight decoration
 const memoLineDeco = Decoration.line({ class: 'cm-memo-line' })
 const setMemosEffect = StateEffect.define<{ startLine: number; endLine: number }[]>()
@@ -98,10 +141,11 @@ interface Props {
   readOnly?: boolean
   onRun?: () => void
   compact?: boolean
+  prose?: boolean   // a document's source (LaTeX): the reading face and size, in a column
   ariaLabel?: string
 }
 
-export function CodeEditor({ content, lang, memos, onChange, onSave, onContextMenu, viewState, onViewChange, readOnly=false, onRun, compact=false, ariaLabel, reveal }: Props) {
+export function CodeEditor({ content, lang, memos, onChange, onSave, onContextMenu, viewState, onViewChange, readOnly=false, onRun, compact=false, prose=false, ariaLabel, reveal }: Props) {
   const containerRef = useRef<HTMLDivElement>(null)
   const viewRef = useRef<EditorView | null>(null)
   const readonlyComp=useRef(new Compartment())
@@ -113,12 +157,14 @@ export function CodeEditor({ content, lang, memos, onChange, onSave, onContextMe
     if (!containerRef.current) return
 
     // Font size: Ctrl+= / Ctrl+- / Ctrl+0, persisted. Reconfigured via compartment.
+    // Prose starts at the reading size (--fs-content) and keeps its own.
     const fontComp = new Compartment()
-    const readFs = () => { const n = parseInt(localStorage.getItem('agentboard.cmFont') || '13', 10); return isNaN(n) ? 13 : Math.min(24, Math.max(9, n)) }
+    const fontKey = prose ? 'agentboard.cmFont.prose' : 'agentboard.cmFont', baseFs = prose ? 15 : 13
+    const readFs = () => { const n = parseInt(localStorage.getItem(fontKey) || String(baseFs), 10); return isNaN(n) ? baseFs : Math.min(24, Math.max(9, n)) }
     const fontTheme = (fs: number) => EditorView.theme({ '&': { fontSize: `${fs}px` } })
     const setFs = (n: number) => {
       const fs = Math.min(24, Math.max(9, n))
-      localStorage.setItem('agentboard.cmFont', String(fs))
+      localStorage.setItem(fontKey, String(fs))
       viewRef.current?.dispatch({ effects: fontComp.reconfigure(fontTheme(fs)) })
     }
 
@@ -144,13 +190,14 @@ export function CodeEditor({ content, lang, memos, onChange, onSave, onContextMe
         { key: 'Mod-=', run: () => { setFs(readFs() + 1); return true } },
         { key: 'Mod-Shift-=', run: () => { setFs(readFs() + 1); return true } },
         { key: 'Mod--', run: () => { setFs(readFs() - 1); return true } },
-        { key: 'Mod-0', run: () => { setFs(13); return true } },
+        { key: 'Mod-0', run: () => { setFs(baseFs); return true } },
       ]),
       EditorView.updateListener.of(update => {
         if (update.docChanged) cbRef.current.onChange(update.state.doc.toString())
         if (update.selectionSet) cbRef.current.onViewChange?.({editorScroll: update.view.scrollDOM.scrollTop, cursor: update.state.selection.main.head})
       }),
-      ...(compact ? [oneDarkTheme, notebookTheme, syntaxHighlighting(notebookHighlight)] : [oneDark]),
+      ...(compact ? [oneDarkTheme, notebookTheme, syntaxHighlighting(notebookHighlight)]
+        : prose ? [oneDarkTheme, proseTheme, syntaxHighlighting(proseHighlight), texHeadings] : [oneDark]),
       // A notebook cell scrolls with the page: keep the caret out from under the sticky notebook toolbar.
       ...(compact ? [EditorView.scrollMargins.of(view => {
         const head = view.dom.closest('.nb-interactive')?.querySelector('.nb-head')?.getBoundingClientRect()
@@ -184,15 +231,26 @@ export function CodeEditor({ content, lang, memos, onChange, onSave, onContextMe
       })
     }
     view.dom.addEventListener('contextmenu', handleCtx)
+    // Prose sits in a column: a click beside it puts the caret on that line,
+    // as a click past a line's end does (CodeMirror listens on the column only).
+    const besideColumn = (e: MouseEvent) => {
+      if (e.button !== 0 || e.target !== view.scrollDOM) return
+      const column = view.contentDOM.getBoundingClientRect()
+      const pos = e.clientX >= column.right ? view.posAtCoords({x: column.right - 1, y: e.clientY}) : null
+      if (pos == null) return
+      e.preventDefault(); view.focus(); view.dispatch({selection: {anchor: pos}})
+    }
+    if (prose) view.scrollDOM.addEventListener('mousedown', besideColumn)
 
     return () => {
       cancelAnimationFrame(frame)
       view.scrollDOM.removeEventListener('scroll', scroll)
+      view.scrollDOM.removeEventListener('mousedown', besideColumn)
       view.dom.removeEventListener('contextmenu', handleCtx)
       view.destroy()
       viewRef.current = null
     }
-  }, [lang]) // recreate on lang change
+  }, [lang, prose]) // recreate on lang change
 
   // Sync external content changes (refresh) without recreating
   useEffect(() => {
@@ -227,5 +285,5 @@ export function CodeEditor({ content, lang, memos, onChange, onSave, onContextMe
     view.dispatch({ effects: setMemosEffect.of(ranges) })
   }, [memos])
 
-  return <div ref={containerRef} className={`cm-wrapper ${compact?'cm-cell-editor':''}`} />
+  return <div ref={containerRef} className={`cm-wrapper ${compact?'cm-cell-editor':''}${prose?' cm-prose':''}`} />
 }
