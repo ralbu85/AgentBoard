@@ -33,6 +33,9 @@
   --st-waiting: #e8c58a; --st-waiting-bg: #3b3021;
   --st-done: #9cddbb;    --st-done-bg: #1d342c;
   --st-stopped: #d4aaaa; --st-stopped-bg: #30262a;
+  /* File kinds (fileKinds.ts): one colour per family, the same in the explorer, tabs and toolbars */
+  --kind-tex: #7fcfb0; --kind-pdf: #ee9c95; --kind-doc: #8db6ee; --kind-web: #eeb276; --kind-nb: #e6ca7a;
+  --kind-code: #b8a4ec; --kind-data: #a7c98b; --kind-image: #e2a7cf; --kind-office: #86c6e0; --kind-plain: #8f96a4;
   /* Messages */
   --red: #ef6b6b; --red-bg: #3a1f22; --red-strong: #b91c1c;
   --green: #45d483;
@@ -1027,6 +1030,16 @@ body {
 .tree-arrow.open { transform: rotate(90deg); }
 .tree-arrow-space { width: 12px; flex-shrink: 0; }
 .tree-icon { flex-shrink: 0; }
+/* A file kind's mark (TEX, PDF, MD …): the same in the explorer, tabs and toolbars. */
+.kind-mark { display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; min-width:34px; height:17px; padding:0 4px;
+  border-radius:var(--radius-xs); color:var(--kind); background:color-mix(in srgb, var(--kind) 15%, transparent);
+  font-family:var(--font-sans); font-size:var(--fs-xs); font-weight:650; line-height:1; letter-spacing:.02em; }
+.kind-tex { --kind:var(--kind-tex); } .kind-pdf { --kind:var(--kind-pdf); } .kind-doc { --kind:var(--kind-doc); }
+.kind-web { --kind:var(--kind-web); } .kind-nb { --kind:var(--kind-nb); } .kind-code { --kind:var(--kind-code); }
+.kind-data { --kind:var(--kind-data); } .kind-image { --kind:var(--kind-image); } .kind-office { --kind:var(--kind-office); }
+.kind-plain { --kind:var(--kind-plain); }
+.tree-file .kind-mark { min-width:36px; margin-right:2px; }
+.doc-toolbar > .kind-mark, .pdf-toolbar > .kind-mark { height:20px; }
 .tree-name {
   overflow: hidden; text-overflow: ellipsis;
   color: var(--text-primary); flex: 1; min-width: 0;
@@ -1737,8 +1750,6 @@ details.qmd-cell[open] > summary { margin-bottom: 4px; }
 .workbench .viewer-inner { min-height: 0; }
 .workbench .vtab-bar { min-height: 38px; }
 .workbench .vtab-name { max-width: 220px; font-size: var(--fs-sm); }
-.tab-kind { font-size: var(--fs-xs); color: var(--text-muted); flex-shrink: 0; }
-.tab-kind-terminal { font-family: var(--font-mono); }
 .terminal-tab-content { display: flex; flex-direction: column; overflow: hidden; min-height: 0; }
 .terminal-font-controls { display: flex; align-items: center; gap: 3px; }
 .terminal-font-controls button { border: 1px solid transparent; border-radius: var(--radius-xs); padding: 4px 6px; background: var(--bg-tertiary); color: var(--text-secondary); font-size: var(--fs-xs); cursor: pointer; white-space: nowrap; }
@@ -1943,7 +1954,7 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 /* A narrow pane wraps the toolbar onto a second row; items never shrink into each other. */
 .doc-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:4px 6px; min-height:33px; padding:4px 8px; flex-shrink:0; white-space:nowrap; background:var(--bg-secondary); border-bottom:1px solid var(--border); font-size:var(--fs-sm); }
 .doc-toolbar .doc-modes { display:inline-flex; flex-shrink:0; gap:2px; padding:2px; border-radius:var(--radius); background:var(--bg-tertiary); }
-.doc-toolbar .doc-label { flex-shrink:0; color:var(--text-muted); font-size:var(--fs-sm); }
+.doc-toolbar .doc-select { flex-shrink:0; height:24px; padding:0 6px; border:0; border-radius:var(--radius-sm); background:var(--bg-tertiary); color:var(--text-primary); font-size:var(--fs-sm); cursor:pointer; }
 .doc-toolbar .doc-modes button { height:22px; padding:0 10px; border:0; border-radius:var(--radius-sm); background:transparent; color:var(--text-muted); font-size:var(--fs-sm); cursor:pointer; }
 .doc-toolbar .doc-modes button:hover { color:var(--text-primary); }
 .doc-toolbar .doc-modes button[aria-pressed="true"] { background:var(--bg-hover); color:var(--text-primary); }
@@ -2329,10 +2340,18 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 .pdf-mark-area { border:2px dashed var(--memo); background:rgba(255 216 77 / .14); }
 .pdf-mark-area.active { border-style:solid; }
 .pdf-mark-area.drawing { border-color:var(--accent); background:rgba(124 108 240 / .14); }
+/* Where a click in the LaTeX source (or its outline) is in the PDF, for a moment. */
+.pdf-mark.pdf-flash { outline:2px solid var(--accent); outline-offset:1px; background:rgba(124 108 240 / .18); animation:pdf-flash 1.8s ease-in forwards; }
+@keyframes pdf-flash { 0%, 60% { opacity:1; } 100% { opacity:0; } }
+@media (prefers-reduced-motion: reduce) { .pdf-mark.pdf-flash { animation:none; } }
 /* A LaTeX file's PDF beside (or instead of) its source. */
 .tex-pdf { flex:1 1 0; min-width:0; min-height:0; display:flex; flex-direction:column; }
 .tex-pdf > .pdf-container { flex:1; height:auto; min-height:0; }
 .tex-pdf-note { flex:1 1 0; min-width:0; padding:24px; color:var(--text-secondary); font-size:var(--fs-base); }
+/* Whether the PDF is linked to its source, and why a click went nowhere. */
+.tex-pdf { position:relative; }
+.tex-sync-note { flex-shrink:0; padding:4px 10px; border-bottom:1px solid var(--border); color:var(--text-muted); font-size:var(--fs-xs); }
+.tex-sync-toast { position:absolute; left:50%; bottom:16px; z-index:5; transform:translateX(-50%); max-width:calc(100% - 32px); padding:8px 12px; border:1px solid var(--border); border-radius:var(--radius); background:var(--bg-tertiary); color:var(--text-primary); font-size:var(--fs-sm); box-shadow:0 4px 16px rgba(0 0 0 / .35); }
 .pdf-pages.drawing .pdf-page { cursor:crosshair; touch-action:none; user-select:none; -webkit-user-select:none; }
 .pdf-pages.drawing .textLayer { pointer-events:none; }
 .pdf-memo-badge { position:absolute; z-index:3; transform:translate(-30%, -65%); min-width:18px; height:18px; padding:0 5px; border:0; border-radius:var(--radius-full); background:var(--memo); color:var(--on-memo); font-size:var(--fs-xs); font-weight:700; line-height:18px; cursor:pointer; box-shadow:0 1px 3px rgba(0 0 0 / .4); }

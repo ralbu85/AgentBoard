@@ -1,3 +1,5 @@
+import { KindMark } from '../KindMark'
+import { kindOfTab } from '../../fileKinds'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useStore, sessionLabel, type ViewerTab } from '../../store'
@@ -41,7 +43,7 @@ export function WorkspaceTabs({tabs, paneIds, activeId, onSelect, onClose, onDro
     ? sessionStatus(sessions[tab.sessionId], connection==='online'?effectiveState(tab.sessionId):'disconnected') : null
   const icon = (tab: ViewerTab) => tab.type === 'terminal'
     ? <><AgentIcon session={sessions[tab.sessionId || '']}/><span className="tab-terminal-fallback" aria-hidden="true"><WorkbenchIcon name="terminal" /></span></>
-    : <span className={`tab-kind tab-kind-${tab.type}`} aria-hidden="true">{tab.type === 'browser' ? '◎' : tab.type === 'pdf' ? 'PDF' : tab.type === 'notebook' ? 'NB' : tab.type === 'markdown' ? 'MD' : '▤'}</span>
+    : <KindMark kind={kindOfTab(tab)}/>
   const closeMenu = () => { setOpen(false); trigger.current?.focus() }
   const measure = () => {
     const el=strip.current

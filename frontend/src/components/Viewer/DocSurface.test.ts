@@ -47,7 +47,7 @@ const wait = (ms: number) => act(() => new Promise(r => setTimeout(r, ms)))
 
 it('edits a paragraph where it is rendered, keeps its markup, saves at once and undoes', async () => {
   mount()
-  expect([...host.querySelectorAll('.doc-modes button')].map(b => b.textContent)).toEqual(['보기', '편집', '나란히', '소스'])
+  expect([...host.querySelectorAll('.doc-modes button')].map(b => b.textContent)).toEqual(['보기', '편집', '나란히', '원본'])
   expect(button('편집').getAttribute('aria-pressed')).toBe('true')
   act(() => block('Intro').click())
   expect(region()?.localName).toBe('p')

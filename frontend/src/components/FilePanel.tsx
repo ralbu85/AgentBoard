@@ -1,3 +1,5 @@
+import { KindMark } from './KindMark'
+import { kindOfName } from '../fileKinds'
 import {HtmlPreview} from './Viewer/HtmlPreview'
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { api } from '../api'
@@ -69,10 +71,7 @@ function TreeDir({ dirPath, name, depth, onFileClick, refresh, bump, onUpload, d
           <div key={entry.name} className="tree-row tree-file" data-dir={dirPath} style={{ paddingLeft: (depth + 1) * 12 + 4 }}
             onClick={() => onFileClick(full, entry)}>
             <span className="tree-arrow-space" />
-            <svg className="tree-icon" width="14" height="14" viewBox="0 0 20 20" fill="none">
-              <path d="M5 2H12L16 6V18H5C4 18 3 17 3 16V4C3 3 4 2 5 2Z" stroke="var(--text-muted)" strokeWidth="1.5"/>
-              <path d="M12 2V6H16" stroke="var(--text-muted)" strokeWidth="1.5"/>
-            </svg>
+            <KindMark kind={kindOfName(entry.name)}/>
             <span className="tree-name">{entry.name}</span>
             <span className="tree-size">{fmtSize(entry.size)}</span>
             <RowActions>

@@ -1,4 +1,4 @@
-import {useLayoutEffect, useRef, useState, type ReactNode} from 'react'
+import {useEffect, useLayoutEffect, useRef, useState, type ReactNode} from 'react'
 import {CodeEditor} from './CodeEditor'
 import type {Memo, SelectionInfo} from './FileContent'
 import {isEditableFile, useStore, type ViewerTab} from '../../store'
@@ -6,6 +6,8 @@ import {MOD, quietJson, readPref, useDocSync, writePref, type SaveState} from '.
 import {HtmlPreview} from './HtmlPreview'
 import {MarkdownPreview} from './MarkdownPreview'
 import {openFileTab} from './openFile'
+import {KindMark} from '../KindMark'
+import {kindOfTab} from '../../fileKinds'
 import {TexOutline} from './TexOutline'
 import {TexPdf} from './TexPdf'
 
@@ -20,10 +22,12 @@ type Kind = 'html' | 'markdown' | 'tex' | 'code'
 const kindOf = (tab: ViewerTab): Kind => tab.type === 'markdown' ? 'markdown' : /\.tex$/i.test(tab.name) ? 'tex'
   : tab.type === 'code' && /\.html?$/i.test(tab.name) ? 'html' : 'code'
 // A LaTeX file is shown with the PDF made from it; it opens side by side.
-const TEX_MODES: DocMode[] = ['view', 'split', 'source']
+// Each kind names its rendered view after what it shows.
+const TEX_MODES: DocMode[] = ['source', 'split', 'view']
+const KIND_LABELS: Partial<Record<Kind, Partial<Record<DocMode, string>>>> = {tex: {view: 'PDF'}, html: {view: '페이지'}}
 const TEX_TITLES: Partial<Record<DocMode, string>> = {
   view: '이 파일로 만든 PDF만 봅니다',
-  split: '원본과 그 PDF를 나란히 봅니다',
+  split: '원본과 그 PDF를 나란히 봅니다. PDF를 누르면 원본의 그 줄로, 원본을 누르면 PDF의 그 자리로 갑니다',
   source: '원본만 봅니다',
 }
 const EDIT_PREF = 'agentboard.doc.edit'   // the old ✎ switch: who had it on starts in 편집
@@ -60,11 +64,12 @@ const MODES: Record<DocMode, [string, string]> = {
   view: ['보기', '읽기만 합니다. 클릭해도 고쳐지지 않습니다'],
   edit: ['편집', EDIT_HINT],
   split: ['나란히', '원문과 미리보기를 나란히 봅니다. 미리보기에서도 고칠 수 있습니다'],
-  source: ['소스', '원문만 봅니다'],
+  source: ['원본', '원본만 봅니다'],
 }
-export const ModeSwitch = ({modes, mode, onChange, titles = {}}: {modes: DocMode[]; mode: DocMode; onChange: (mode: DocMode) => void; titles?: Partial<Record<DocMode, string>>}) =>
+export const ModeSwitch = ({modes, mode, onChange, titles = {}, labels = {}}: {modes: DocMode[]; mode: DocMode; onChange: (mode: DocMode) => void
+  titles?: Partial<Record<DocMode, string>>; labels?: Partial<Record<DocMode, string>>}) =>
   <div className="doc-modes" role="group" aria-label="보기 방식">
-    {modes.map(m => <button key={m} aria-pressed={mode === m} onClick={() => onChange(m)} title={titles[m] ?? MODES[m][1]}>{MODES[m][0]}</button>)}
+    {modes.map(m => <button key={m} aria-pressed={mode === m} onClick={() => onChange(m)} title={titles[m] ?? MODES[m][1]}>{labels[m] ?? MODES[m][0]}</button>)}
   </div>
 
 // The faces a LaTeX source can be read in (Latin; Hangul stays Pretendard).
@@ -75,6 +80,18 @@ const PROSE_FONTS = [
   {id: 'atkinson', label: '또렷한 고딕', family: '"Atkinson Hyperlegible Next Variable", var(--font-sans)', title: 'Atkinson Hyperlegible Next · 1 l I, 0 O처럼 헷갈리는 글자를 뚜렷이 구분'},
 ]
 const FONT_PREF = 'agentboard.tex.font', OUTLINE_PREF = 'agentboard.tex.outline'
+// A line of another file of a LaTeX document, shown once its tab opens (a click on the PDF went there).
+const waitingLine = new Map<string, number>()
+const lineRange = (text: string, line: number) => {
+  let from = 0
+  for (let k = 1; k < line; k++) {
+    const next = text.indexOf('\n', from)
+    if (next < 0) return null
+    from = next + 1
+  }
+  const end = text.indexOf('\n', from)
+  return {from, to: end < 0 ? text.length : end}
+}
 
 const SAVE_TEXT: Record<SaveState, string> = {saved: '저장됨', pending: '수정됨', saving: '저장 중…', error: '저장 실패 · 다시 시도 중', conflict: '저장 멈춤'}
 export function SaveBadge({state, error}: {state: SaveState; error?: string}) {
@@ -98,6 +115,9 @@ export function DocSurface({tab, ownerKey, memos, onContextMenu, onViewChange}: 
   // A LaTeX source's outline beside it, marking the section at the top of the view.
   const [outlineOn, setOutlineOn] = useState(() => readPref(OUTLINE_PREF) !== '0')
   const [topLine, setTopLine] = useState(1)
+  // A line of the source to show in its PDF (a click in it, or an outline entry).
+  const [pdfTarget, setPdfTarget] = useState<{line: number; seq: number}>()
+  const showInPdf = (line: number) => setPdfTarget(t => ({line, seq: (t?.seq || 0) + 1}))
   const editing = writable && (mode === 'edit' || mode === 'split')
   const [undoCount, setUndoCount] = useState(0)
   const undoStack = useRef<string[]>([])
@@ -140,6 +160,24 @@ export function DocSurface({tab, ownerKey, memos, onContextMenu, onViewChange}: 
       if (range) setReveal(r => ({...range, seq: (r?.seq || 0) + 1}))
     },
   }
+  // A click on the PDF: its line, selected in the source (beside the PDF), or in the file it came from.
+  const showLine = (line: number, top = false) => {
+    const range = lineRange(contentRef.current, line)
+    if (!range) return
+    if (mode === 'view') setMode('split')
+    setReveal(r => ({...range, top, seq: (r?.seq || 0) + 1}))
+  }
+  const onSource = (file: string, line: number) => {
+    if (file === tab.path) { showLine(line); return }
+    waitingLine.set(file, line)
+    void openFileTab(file, ownerKey)
+  }
+  useEffect(() => {
+    const line = waitingLine.get(tab.path)
+    if (line === undefined) return
+    waitingLine.delete(tab.path)
+    showLine(line)
+  }, [tab.path])
   // An \input names a file from the main file's folder, where TeX runs.
   const openInput = async (name: string) => {
     const root: string = (await quietJson(`/api/tex-project?path=${encodeURIComponent(tab.path)}`).catch(() => null))?.root || tab.path
@@ -168,13 +206,14 @@ export function DocSurface({tab, ownerKey, memos, onContextMenu, onViewChange}: 
     e.preventDefault(); doc.undo()
   }}>
     {(rendered || writable) && <div className="doc-toolbar">
-      {rendered && <ModeSwitch modes={modes} mode={mode} onChange={setMode} titles={kind === 'tex' ? TEX_TITLES : undefined}/>}
-      {prose && <><span className="doc-label">글꼴</span><div className="doc-modes" role="group" aria-label="글꼴">
-        {PROSE_FONTS.map(f => <button key={f.id} aria-pressed={f.id === font.id} title={f.title}
-          onClick={() => { setFontId(f.id); writePref(FONT_PREF, f.id) }}>{f.label}</button>)}
-      </div></>}
+      <KindMark kind={kindOfTab(tab)}/>
+      {rendered && <ModeSwitch modes={modes} mode={mode} onChange={setMode} titles={kind === 'tex' ? TEX_TITLES : undefined} labels={KIND_LABELS[kind]}/>}
       {kind === 'tex' && mode !== 'view' && <button className="doc-tool" aria-pressed={outlineOn} title="원본의 장·절과 초록, 부록, 참고문헌을 왼쪽에 보여 줍니다. 누르면 그 제목으로 갑니다"
         onClick={() => { setOutlineOn(!outlineOn); writePref(OUTLINE_PREF, outlineOn ? '0' : '1') }}>목차</button>}
+      {prose && mode !== 'view' && <select className="doc-select" aria-label="글꼴" value={font.id} title={font.title}
+        onChange={e => { setFontId(e.target.value); writePref(FONT_PREF, e.target.value) }}>
+        {PROSE_FONTS.map(f => <option key={f.id} value={f.id}>글꼴: {f.label}</option>)}
+      </select>}
       {editsPreview && <button className="doc-tool" disabled={!undoCount} onClick={doc.undo} title={`미리보기에서 한 수정 되돌리기 (${MOD}+Z)`}>↶ 되돌리기</button>}
       <div className="doc-extras" ref={setSlot}/>
       {writable && <SaveBadge state={sync.state} error={sync.error}/>}
@@ -186,13 +225,13 @@ export function DocSurface({tab, ownerKey, memos, onContextMenu, onViewChange}: 
     </DocBanner>}
     <div className={`doc-body doc-${mode}`}>
       {kind === 'tex' && outlineOn && mode !== 'view' && <TexOutline content={tab.content} topLine={topLine} onOpen={name => void openInput(name)}
-        onJump={item => setReveal(r => ({from: item.from, to: item.from, top: true, seq: (r?.seq || 0) + 1}))}/>}
+        onJump={item => { setReveal(r => ({from: item.from, to: item.from, top: true, seq: (r?.seq || 0) + 1})); if (mode === 'split') showInPdf(item.line) }}/>}
       {(mode === 'split' || mode === 'source') && <CodeEditor content={tab.content} lang={kind === 'code' ? tab.lang : kind} memos={memos} readOnly={!writable} prose={prose} font={prose ? font.family : undefined}
         onChange={change} onSave={sync.flush} onContextMenu={onContextMenu} viewState={tab.viewState} onViewChange={onViewChange} reveal={reveal}
-        onTop={kind === 'tex' ? setTopLine : undefined}/>}
+        onTop={kind === 'tex' ? setTopLine : undefined} onCaretClick={kind === 'tex' && mode === 'split' ? showInPdf : undefined}/>}
       {showsPreview && (kind === 'html'
         ? <HtmlPreview content={tab.content} path={tab.path} local={local} doc={doc} slot={slot} onOpenFile={file => void openFileTab(file, ownerKey)}/>
-        : kind === 'tex' ? <TexPdf tab={tab} viewState={tab.viewState} onViewChange={onViewChange}/>
+        : kind === 'tex' ? <TexPdf tab={tab} target={pdfTarget} viewState={tab.viewState} onViewChange={onViewChange} onSource={onSource}/>
         : <div ref={scroller} className="doc-scroll">
           <MarkdownPreview content={tab.content} filePath={tab.path} local={local} doc={doc} slot={slot} delay={mode === 'split' ? 150 : 0} gutter onContextMenu={onContextMenu}
             onOpenFile={file => void openFileTab(file, ownerKey)}/>

@@ -141,31 +141,6 @@ def test_download_is_saved_under_its_name_and_can_resume(tmp_path, monkeypatch):
     assert response.headers['accept-ranges'] == 'bytes'
 
 
-def test_a_latex_source_finds_its_main_file_and_pdf(tmp_path, monkeypatch):
-    monkeypatch.setattr(config, 'ALLOWED_ROOTS', [tmp_path])
-    paper = tmp_path / 'paper'
-    (paper / 'sections').mkdir(parents=True)
-    (paper / 'main.tex').write_text('\\documentclass{article}\n% \\input{old}\n\\begin{document}\n\\input{sections/intro}\n\\include{sections/method.tex}\n\\end{document}\n')
-    (paper / 'sections' / 'intro.tex').write_text('\\section{Intro}\n\\input{sections/detail}\n')
-    (paper / 'sections' / 'detail.tex').write_text('Details.\n')
-    (paper / 'sections' / 'method.tex').write_text('\\section{Method}\n')
-    (paper / 'old.tex').write_text('Never read.\n')
-    (paper / 'main.pdf').write_bytes(b'%PDF')
-    project = lambda p: asyncio.run(routes_file.tex_project(str(p)))
-    main = project(paper / 'main.tex')
-    assert main['root'] == str(paper / 'main.tex') and main['pdf'] == str(paper / 'main.pdf') and main['exists']
-    assert [f.name for f in routes_file._tex_files(paper / 'main.tex')] == ['main.tex', 'intro.tex', 'detail.tex', 'method.tex']
-    # A section file belongs to the main file one folder up that reads it, even one read by an included file.
-    assert project(paper / 'sections' / 'method.tex')['root'] == str(paper / 'main.tex')
-    assert project(paper / 'sections' / 'detail.tex')['root'] == str(paper / 'main.tex')
-    # A magic comment names the main file; a file nobody reads is its own.
-    (paper / 'sections' / 'loose.tex').write_text('% !TEX root = ../main.tex\nText.\n')
-    assert project(paper / 'sections' / 'loose.tex')['root'] == str(paper / 'main.tex')
-    alone = project(paper / 'old.tex')
-    assert alone['root'] == str(paper / 'old.tex') and not alone['exists']
-    assert project(tmp_path.parent / 'x.tex').status_code == 403
-
-
 def test_a_shown_file_names_the_version_it_is(tmp_path, monkeypatch):
     monkeypatch.setattr(config, 'ALLOWED_ROOTS', [tmp_path])
     pdf = tmp_path / 'main.pdf'

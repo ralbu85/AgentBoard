@@ -1,0 +1,28 @@
+#!/bin/sh
+# AGENTBOARD-SYNCTEX-WRAPPER
+# Every LaTeX compile on this machine also writes its SyncTeX map (where each
+# spot of the PDF is in the source), so AgentBoard can go between a paper's
+# source and its PDF exactly. Installed as pdflatex, xelatex, lualatex and latex
+# by tools/synctex/install.sh; it runs the next real one on PATH with -synctex=1.
+name=${0##*/}
+real=
+IFS=:
+for dir in $PATH; do
+  cand="$dir/$name"
+  if [ -x "$cand" ] && [ ! -d "$cand" ] && [ ! "$cand" -ef "$0" ] && ! head -c 64 "$cand" 2>/dev/null | grep -q AGENTBOARD-SYNCTEX-WRAPPER; then
+    real=$cand
+    break
+  fi
+done
+unset IFS
+if [ -z "$real" ]; then
+  echo "$name: not found (AgentBoard SyncTeX wrapper)" >&2
+  exit 127
+fi
+# Asked for already, or not a compile (building a format, a version or help query).
+for arg in "$@"; do
+  case $arg in
+    -synctex=*|--synctex=*|-ini|--ini|-version|--version|-help|--help) exec "$real" "$@" ;;
+  esac
+done
+exec "$real" -synctex=1 "$@"

@@ -144,15 +144,16 @@ interface Props {
   prose?: boolean   // a document's source (LaTeX): the reading face and size, in a column
   font?: string     // the prose's font-family
   onTop?: (line: number) => void   // the line (from 1) at the top of the view, as it scrolls
+  onCaretClick?: (line: number) => void   // a click (not a drag) put the caret on this line
   ariaLabel?: string
 }
 
-export function CodeEditor({ content, lang, memos, onChange, onSave, onContextMenu, viewState, onViewChange, readOnly=false, onRun, compact=false, prose=false, font, onTop, ariaLabel, reveal }: Props) {
+export function CodeEditor({ content, lang, memos, onChange, onSave, onContextMenu, viewState, onViewChange, readOnly=false, onRun, compact=false, prose=false, font, onTop, onCaretClick, ariaLabel, reveal }: Props) {
   const containerRef = useRef<HTMLDivElement>(null)
   const viewRef = useRef<EditorView | null>(null)
   const readonlyComp=useRef(new Compartment())
-  const cbRef = useRef({ onChange, onSave, onContextMenu, onViewChange, onRun, onTop })
-  cbRef.current = { onChange, onSave, onContextMenu, onViewChange, onRun, onTop }
+  const cbRef = useRef({ onChange, onSave, onContextMenu, onViewChange, onRun, onTop, onCaretClick })
+  cbRef.current = { onChange, onSave, onContextMenu, onViewChange, onRun, onTop, onCaretClick }
 
   // Recreate editor when lang changes (tab switch)
   useEffect(() => {
@@ -194,6 +195,14 @@ export function CodeEditor({ content, lang, memos, onChange, onSave, onContextMe
         { key: 'Mod--', run: () => { setFs(readFs() - 1); return true } },
         { key: 'Mod-0', run: () => { setFs(baseFs); return true } },
       ]),
+      EditorView.domEventHandlers({mouseup: (e, view) => {
+        // The selection is final once the button is up.
+        if (e.button === 0 && cbRef.current.onCaretClick) window.setTimeout(() => {
+          const sel = view.state.selection.main
+          if (sel.empty) cbRef.current.onCaretClick?.(view.state.doc.lineAt(sel.head).number)
+        })
+        return false
+      }}),
       EditorView.updateListener.of(update => {
         if (update.docChanged) cbRef.current.onChange(update.state.doc.toString())
         if (update.selectionSet) cbRef.current.onViewChange?.({editorScroll: update.view.scrollDOM.scrollTop, cursor: update.state.selection.main.head})
@@ -250,6 +259,7 @@ export function CodeEditor({ content, lang, memos, onChange, onSave, onContextMe
       const pos = e.clientX >= column.right ? view.posAtCoords({x: column.right - 1, y: e.clientY}) : null
       if (pos == null) return
       e.preventDefault(); view.focus(); view.dispatch({selection: {anchor: pos}})
+      cbRef.current.onCaretClick?.(view.state.doc.lineAt(pos).number)
     }
     if (prose) view.scrollDOM.addEventListener('mousedown', besideColumn)
 

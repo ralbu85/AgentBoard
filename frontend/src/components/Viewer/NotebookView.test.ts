@@ -94,9 +94,9 @@ it('loads an agent write to the notebook only once the open cell editor closes',
   await vi.waitFor(() => expect(calls).toContain('reload'), {timeout: 2500})
 }, 10_000)
 
-it('shows every markdown cell as markdown in 소스 and remembers it', async () => {
+it('shows every markdown cell as markdown in 원본 and remembers it', async () => {
   await mount()
-  act(() => button('소스').click())
+  act(() => button('원본').click())
   const cells = [...host.querySelectorAll<HTMLElement>('.nb-markdown-cell')]
   expect(cells.map(c => !!c.querySelector('.cm-editor'))).toEqual([true, true])
   expect(host.querySelector('.nb-markdown-preview')).toBeNull()

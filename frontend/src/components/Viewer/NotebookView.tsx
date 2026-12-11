@@ -1,3 +1,5 @@
+import {KindMark} from '../KindMark'
+import {kindOfName} from '../../fileKinds'
 import {api} from '../../api'
 import {downloadText} from '../../transfers'
 import {useToasts} from '../../toasts'
@@ -224,6 +226,7 @@ export function NotebookView({tab,ownerKey}:{tab:ViewerTab;ownerKey:string}) {
   }}>
     <div className="nb-head">
     <div className="doc-toolbar">
+      <KindMark kind={kindOfName(tab.name)}/>
       <ModeSwitch modes={['view','edit','source']} mode={mode} onChange={setMode}
         titles={{view:'읽기만 합니다. 마크다운 셀을 클릭해도 고쳐지지 않습니다',source:'마크다운 셀을 모두 원문으로 봅니다'}}/>
       {editing&&<button className="doc-tool" disabled={!undoCount||disabled} onClick={undo} title={`마크다운 셀에서 한 수정 되돌리기 (${MOD}+Z)`}>↶ 되돌리기</button>}

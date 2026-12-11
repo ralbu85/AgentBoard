@@ -9,7 +9,25 @@ import { useFileChanges } from './Viewer/docSync'
 
 interface PdfPosition { page: number; zoom: number; pageOffset: number; pdfScrollLeft: number }
 /** `path`: the file on this server; memos need it (a file browser preview has none). */
-interface Props { url: string; path?: string; viewState?: Partial<PdfPosition>; onViewChange?: (view: PdfPosition) => void }
+// Points (1/72 in) from a page's top left, as TeX sets it: what a SyncTeX map speaks.
+type Box = [number, number, number, number]
+interface Props {
+  url: string; path?: string; viewState?: Partial<PdfPosition>; onViewChange?: (view: PdfPosition) => void
+  onPick?: (page: number, x: number, y: number) => void   // a click on a page (not a drag, a memo or closing one): where, in points
+  show?: {page: number; boxes: Box[]; seq: number}        // boxes on a page, in points: scrolled to and marked for a moment
+  onPages?: (pages: PDFPageProxy[]) => void
+  mark?: ReactNode                                         // what the file is, first in the toolbar
+}
+const toPoints = (page: PDFPageProxy, fx: number, fy: number) => {
+  const view = page.getViewport({scale: 1}), [x0, , , y1] = page.view
+  const [x, y] = view.convertToPdfPoint(fx * view.width, fy * view.height)
+  return [x - x0, y1 - y] as const
+}
+const toRect = (page: PDFPageProxy, [x, y, w, h]: Box): Rect => {
+  const view = page.getViewport({scale: 1}), [x0, , , y1] = page.view
+  const [ax, ay] = view.convertToViewportPoint(x0 + x, y1 - y), [bx, by] = view.convertToViewportPoint(x0 + x + w, y1 - y - h)
+  return [Math.min(ax, bx) / view.width, Math.min(ay, by) / view.height, Math.abs(bx - ax) / view.width, Math.abs(by - ay) / view.height]
+}
 const ZOOM_LEVELS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3]
 const SIDE_KEY = 'agentboard.pdf.memoList'
 type PageEvents = Pick<HTMLAttributes<HTMLDivElement>, 'onPointerDown' | 'onPointerMove' | 'onPointerUp' | 'onPointerCancel' | 'onClick'>
@@ -95,7 +113,7 @@ const fileOf = (url: string) => {
   catch { return undefined }
 }
 
-export function PdfViewer({ url, path, viewState, onViewChange }: Props) {
+export function PdfViewer({ url, path, viewState, onViewChange, onPick, show, onPages, mark }: Props) {
   const containerRef = useRef<HTMLDivElement>(null)
   const [status, setStatus] = useState(() => peekPdf(url) ? '' : 'PDF 불러오는 중…')
   const [error, setError] = useState('')
@@ -133,6 +151,21 @@ export function PdfViewer({ url, path, viewState, onViewChange }: Props) {
   // The file changed on disk (a recompiled PDF): reload, keeping the page.
   const changes = useFileChanges(fileOf(url), () => shownRef.current)
   useEffect(() => { if (changes) setReloadKey(k => k + 1) }, [changes])
+  const pagesSeen = useRef(onPages); pagesSeen.current = onPages
+  useEffect(() => { pagesSeen.current?.(pages) }, [pages])
+  // A spot shown for the source beside it: scrolled to a third of the way down, marked for a moment.
+  const [flash, setFlash] = useState<{page: number; rects: Rect[]; seq: number} | null>(null)
+  useEffect(() => {
+    const page = show && pages[show.page - 1], container = containerRef.current
+    const target = show && container?.querySelector<HTMLElement>(`[data-page="${show.page}"]`)
+    if (!show || !page || !container || !target) return
+    const rects = show.boxes.map(box => toRect(page, box))
+    const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    container.scrollTo({top: target.offsetTop + (rects[0]?.[1] ?? 0) * target.offsetHeight - container.clientHeight / 3, behavior: still ? 'auto' : 'smooth'})
+    setFlash({page: show.page, rects, seq: show.seq})
+    const timer = window.setTimeout(() => setFlash(f => f?.seq === show.seq ? null : f), 1800)
+    return () => window.clearTimeout(timer)
+  }, [show?.seq, pages])
 
   useLayoutEffect(() => {
     const node = containerRef.current
@@ -344,10 +377,13 @@ export function PdfViewer({ url, path, viewState, onViewChange }: Props) {
   }, [tool])
 
   // ▭ draws an area (a figure, an equation, a scanned page); otherwise a click
-  // on a highlight or an area opens its memo.
+  // on a highlight or an area opens its memo, and one elsewhere is a pick
+  // (`onPick`). A click that only closed a memo is neither.
+  const pickRef = useRef(onPick); pickRef.current = onPick
+  const closingMemo = useRef(false)
   const pageEvents = (n: number): PageEvents | undefined => {
-    if (!change) return undefined
-    if (tool === 'area') return {
+    if (!change && !onPick) return undefined
+    if (change && tool === 'area') return {
       onPointerDown: e => {
         if (e.button !== 0 || (e.target as Element).closest('.pdf-memo-editor, .pdf-memo-badge')) return
         e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId)
@@ -371,11 +407,13 @@ export function PdfViewer({ url, path, viewState, onViewChange }: Props) {
       onPointerCancel: () => { drawFrom.current = null; setDraft(null) },
     }
     return {
+      onPointerDown: () => { closingMemo.current = open !== null },
       onClick: e => {
         if ((e.target as Element).closest('.pdf-memo-editor, .pdf-pick, .pdf-memo-badge') || !document.getSelection()?.isCollapsed) return
         const [x, y] = pointIn(e, e.currentTarget), pad = 0.003
         const hit = [...byPage.get(n) || []].reverse().find(m => m.rects.some(r => x >= r[0] - pad && x <= r[0] + r[2] + pad && y >= r[1] - pad && y <= r[1] + r[3] + pad))
-        if (hit) setOpen(hit.id)
+        if (hit) { setOpen(hit.id); return }
+        if (pickRef.current && !closingMemo.current && pages[n - 1]) pickRef.current(n, ...toPoints(pages[n - 1], x, y))
       },
     }
   }
@@ -399,6 +437,7 @@ export function PdfViewer({ url, path, viewState, onViewChange }: Props) {
     {status && <div className="fp-loading" style={{padding:30}}><div className="spinner" /><span>{status}</span></div>}
     {error && <div className="fv-pdf-fallback"><p>{error}</p><button className="btn" onClick={()=>setReloadKey(k=>k+1)}>다시 불러오기</button><a href={url} target="_blank" rel="noopener" className="fv-download">다운로드</a></div>}
     {pages.length > 0 && <div className="pdf-toolbar">
+      {mark}
       <button className="pdf-zoom-btn" onClick={() => goToPage(currentPage-1)} disabled={currentPage===1} title="이전 페이지">‹</button>
       <output className="pdf-page-info" aria-live="polite">{currentPage} / {pages.length} 페이지</output>
       <button className="pdf-zoom-btn" onClick={() => goToPage(currentPage+1)} disabled={currentPage===pages.length} title="다음 페이지">›</button>
@@ -419,9 +458,10 @@ export function PdfViewer({ url, path, viewState, onViewChange }: Props) {
         const n = page.pageNumber, here = byPage.get(n) || []
         const editing = here.find(m => m.id === open)
         return <PdfPage key={`${reloadKey}:${url}:${n}`} page={page} width={width} zoom={zoom} root={containerRef} onText={onText} events={pageEvents(n)}
-          marks={here.length > 0 || draft?.page === n ? <div className="pdf-marks">
+          marks={here.length > 0 || draft?.page === n || flash?.page === n ? <div className="pdf-marks">
             {here.map(m => m.rects.map((r, i) => <div key={`${m.id}:${i}`} className={`pdf-mark pdf-mark-${m.kind}${open === m.id ? ' active' : ''}`} style={box(r)} />))}
             {draft?.page === n && <div className="pdf-mark pdf-mark-area drawing" style={box(draft.rect)} />}
+            {flash?.page === n && flash.rects.map((r, i) => <div key={`flash:${flash.seq}:${i}`} className="pdf-mark pdf-flash" style={box(r)} />)}
           </div> : null}>
           {here.map(m => {
             const number = numbers.get(m.id), r = m.rects[0]
