@@ -2340,10 +2340,9 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 .pdf-mark-area { border:2px dashed var(--memo); background:rgba(255 216 77 / .14); }
 .pdf-mark-area.active { border-style:solid; }
 .pdf-mark-area.drawing { border-color:var(--accent); background:rgba(124 108 240 / .14); }
-/* Where a click in the LaTeX source (or its outline) is in the PDF, for a moment. */
-.pdf-mark.pdf-flash { outline:2px solid var(--accent); outline-offset:1px; background:rgba(124 108 240 / .18); animation:pdf-flash 1.8s ease-in forwards; }
-@keyframes pdf-flash { 0%, 60% { opacity:1; } 100% { opacity:0; } }
-@media (prefers-reduced-motion: reduce) { .pdf-mark.pdf-flash { animation:none; } }
+/* A LaTeX source line and its spot in the PDF beside it, marked alike until the next link. */
+.pdf-mark.pdf-flash { border-radius:var(--radius-xs); background:rgba(124 108 240 / .13); box-shadow:inset 3px 0 0 rgba(124 108 240 / .75); mix-blend-mode:multiply; }
+.cm-wrapper .cm-linked-line { background:rgba(124 108 240 / .2); box-shadow:inset 3px 0 0 var(--accent); }
 /* A LaTeX file's PDF beside (or instead of) its source. */
 .tex-pdf { flex:1 1 0; min-width:0; min-height:0; display:flex; flex-direction:column; }
 .tex-pdf > .pdf-container { flex:1; height:auto; min-height:0; }

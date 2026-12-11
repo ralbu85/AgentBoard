@@ -153,18 +153,20 @@ export function PdfViewer({ url, path, viewState, onViewChange, onPick, show, on
   useEffect(() => { if (changes) setReloadKey(k => k + 1) }, [changes])
   const pagesSeen = useRef(onPages); pagesSeen.current = onPages
   useEffect(() => { pagesSeen.current?.(pages) }, [pages])
-  // A spot shown for the source beside it: scrolled to a third of the way down, marked for a moment.
+  // A spot shown for the source beside it: scrolled to a third of the way down and
+  // marked until the next one. A PDF read again (recompiled) drops it: things moved.
   const [flash, setFlash] = useState<{page: number; rects: Rect[]; seq: number} | null>(null)
+  const shownSeq = useRef(0)
   useEffect(() => {
+    if (show && shownSeq.current === show.seq) { setFlash(null); return }
     const page = show && pages[show.page - 1], container = containerRef.current
     const target = show && container?.querySelector<HTMLElement>(`[data-page="${show.page}"]`)
     if (!show || !page || !container || !target) return
+    shownSeq.current = show.seq
     const rects = show.boxes.map(box => toRect(page, box))
     const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches
     container.scrollTo({top: target.offsetTop + (rects[0]?.[1] ?? 0) * target.offsetHeight - container.clientHeight / 3, behavior: still ? 'auto' : 'smooth'})
     setFlash({page: show.page, rects, seq: show.seq})
-    const timer = window.setTimeout(() => setFlash(f => f?.seq === show.seq ? null : f), 1800)
-    return () => window.clearTimeout(timer)
   }, [show?.seq, pages])
 
   useLayoutEffect(() => {

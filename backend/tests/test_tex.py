@@ -2,6 +2,7 @@ import asyncio
 import os
 import shutil
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -50,7 +51,7 @@ def test_the_map_answers_only_for_the_pdf_and_source_it_was_made_from(tmp_path, 
         box = view(line)['boxes'][0]
         assert box['page'] == 1
         back = edit(1, box['h'] + box['W'] / 2, box['v'] - box['H'] / 2)
-        assert back == {'file': str(tex), 'line': line}
+        assert back == {'file': str(tex), 'line': line, 'changed': False}
     # A source changed after the compile, or a PDF written by another one, gets no answer.
     stamp = pdf.stat().st_mtime
     os.utime(tex, (stamp + 60, stamp + 60))
@@ -60,3 +61,37 @@ def test_the_map_answers_only_for_the_pdf_and_source_it_was_made_from(tmp_path, 
     assert edit(1, 200, 160).status_code == 409 and b'stale' in edit(1, 200, 160).body
     (tmp_path / 'paper.synctex.gz').unlink()
     assert b'missing' in view(4).body
+
+
+@pytest.mark.skipif(not all(shutil.which(c) for c in ('pdflatex', 'synctex', 'gzip', 'sha1sum')), reason='needs TeX, synctex, gzip and sha1sum')
+def test_the_map_follows_the_lines_it_compiled_into_the_source_edited_since(tmp_path, monkeypatch):
+    home, bin_, paper = tmp_path / 'home', tmp_path / 'bin', tmp_path / 'paper'
+    for folder in (home, bin_, paper):
+        folder.mkdir()
+    wrapper = Path(__file__).resolve().parents[2] / 'tools' / 'synctex' / 'latex-synctex'
+    (bin_ / 'pdflatex').symlink_to(wrapper)
+    tex, pdf = paper / 'p.tex', paper / 'p.pdf'
+    tex.write_text('\\documentclass{article}\n\\begin{document}\n\\section{Intro}\nFirst paragraph here.\n\n'
+                   'Second paragraph, the one we follow.\n\\end{document}\n')
+    env = {**os.environ, 'HOME': str(home), 'PATH': f'{bin_}:{os.environ["PATH"]}'}
+    subprocess.run(['pdflatex', '-interaction=nonstopmode', 'p.tex'], cwd=paper, env=env, capture_output=True, timeout=120)
+    assert (paper / 'p.synctex.gz').is_file()   # the wrapper asked for the map
+    monkeypatch.setattr(config, 'ALLOWED_ROOTS', [tmp_path])
+    monkeypatch.setattr(routes_tex, '_COPIES', home / '.cache' / 'agentboard' / 'synctex')
+    view = lambda line: asyncio.run(routes_tex.synctex_view(str(pdf), str(tex), line))
+    edit = lambda page, x, y: asyncio.run(routes_tex.synctex_edit(str(pdf), page, x, y))
+    before = view(6)['boxes'][0]
+    # After the compile, a paragraph is written above the section and the first one is reworded.
+    text = tex.read_text().split('\n')
+    text[2:4] = ['A new paragraph.', '', 'Another new one.', '', '\\section{Intro}', 'First paragraph, reworded.']
+    tex.write_text('\n'.join(text))
+    stamp = (paper / 'p.synctex.gz').stat().st_mtime
+    os.utime(tex, (stamp + 30, stamp + 30))
+    assert asyncio.run(routes_tex.tex_project(str(tex)))['synctex'] == 'ok'
+    # Its line moved from 6 to 10: both ways follow it, unchanged.
+    after = view(10)
+    assert after['changed'] is False and after['boxes'][0] == before
+    assert edit(1, before['h'] + 20, before['v'] - before['H'] / 2) == {'file': str(tex), 'line': 10, 'changed': False}
+    # A line written since isn't in the PDF; the reworded one is, as it was.
+    assert view(3).status_code == 409 and b'"new"' in view(3).body
+    assert view(8)['changed'] is True

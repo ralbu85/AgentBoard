@@ -8,14 +8,32 @@ import {quietJson} from './docSync'
  *  main file, `/api/tex-project`), followed as it is recompiled. A click on the
  *  PDF opens that line of the source, and a line of the source (`target`) is
  *  shown in the PDF, both through the SyncTeX map TeX writes with the PDF
- *  (`/api/synctex/*`). Without a current map nothing moves; the reason shows. */
+ *  (`/api/synctex/*`), followed into the source as it was edited since. Without
+ *  a current map, or for a line written since, nothing moves; the reason shows. */
 
 interface Project { root: string; pdf: string; exists: boolean; synctex: 'ok' | 'missing' | 'stale' }
 const nameOf = (path: string) => path.slice(path.lastIndexOf('/') + 1)
+type Box = [number, number, number, number]
+// A source line sets a box per printed line (5–8 for a paragraph): stacked lines
+// of one column become one block, so the mark is a calm area, not stripes.
+function blocks(boxes: Box[]): Box[] {
+  const out: Box[] = []
+  for (const [x, y, w, h] of [...boxes].sort((a, b) => a[1] - b[1])) {
+    const last = out[out.length - 1]
+    if (last && x < last[0] + last[2] && x + w > last[0] && y <= last[1] + last[3] + h) {
+      const left = Math.min(last[0], x), right = Math.max(last[0] + last[2], x + w)
+      last[3] = Math.max(last[1] + last[3], y + h) - last[1]
+      last[0] = left; last[2] = right - left
+    } else out.push([x, y, w, h])
+  }
+  return out.map(([x, y, w, h]) => [x - 3, y - 2, w + 6, h + 4])
+}
 const WHY: Record<string, string> = {
   missing: '이 PDF에는 위치표가 없어 원본과 연결되지 않습니다. 다시 컴파일하면 연결됩니다.',
   stale: '이 PDF는 위치표와 다른 컴파일에서 나왔습니다. 다시 컴파일하면 연결됩니다.',
-  edited: '원본이 PDF를 만든 뒤에 바뀌어 줄이 어긋났을 수 있습니다. 다시 컴파일하면 연결됩니다.',
+  edited: '원본이 PDF를 만든 뒤에 바뀌었고, 그 컴파일의 원본 사본이 없어 연결하지 않습니다. 다시 컴파일하면 연결됩니다.',
+  new: '이 줄은 PDF를 만든 뒤에 쓴 줄이라 PDF에 아직 없습니다. 다시 컴파일하면 나타납니다.',
+  removed: '이 부분은 PDF를 만든 뒤 원본에서 지워졌습니다.',
   outside: '이 부분은 원본 tex에 없는 글입니다(참고문헌 목록, 양식이 넣은 머리글 등).',
   none: '이 자리에 해당하는 원본을 위치표에서 찾지 못했습니다.',
 }
@@ -63,18 +81,21 @@ export function TexPdf({tab, target, viewState, onViewChange, onSource}: {
   const pick = async (page: number, x: number, y: number) => {
     if (!project) return
     const found = await ask(`/api/synctex/edit?pdf=${encodeURIComponent(project.pdf)}&page=${page}&x=${x.toFixed(2)}&y=${y.toFixed(2)}`)
-    if (found) onSource(found.file, found.line)
+    if (!found) return
+    onSource(found.file, found.line)
+    if (found.changed) say('PDF를 만든 뒤 고쳐진 줄입니다. PDF는 고치기 전 내용입니다.')
   }
 
-  const [show, setShow] = useState<{page: number; boxes: [number, number, number, number][]; seq: number}>()
+  const [show, setShow] = useState<{page: number; boxes: Box[]; seq: number}>()
   useEffect(() => {
     if (!target || !project?.exists) return
     void ask(`/api/synctex/view?pdf=${encodeURIComponent(project.pdf)}&file=${encodeURIComponent(tab.path)}&line=${target.line}`).then(found => {
       const boxes: {page: number; h: number; v: number; W: number; H: number}[] = found?.boxes || []
       if (!boxes.length) return
+      if (found.changed) say('PDF를 만든 뒤 고친 줄입니다. PDF에는 고치기 전 내용이 있습니다.')
       const page = boxes[0].page
       // A box's v is its baseline; its text rises H above it and hangs a little below.
-      setShow({page, seq: target.seq, boxes: boxes.filter(b => b.page === page).map(b => [b.h, b.v - b.H, b.W, b.H * 1.3])})
+      setShow({page, seq: target.seq, boxes: blocks(boxes.filter(b => b.page === page).map(b => [b.h, b.v - b.H, b.W, b.H * 1.25]))})
     })
   }, [target?.seq])
 

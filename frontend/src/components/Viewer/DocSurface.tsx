@@ -117,7 +117,10 @@ export function DocSurface({tab, ownerKey, memos, onContextMenu, onViewChange}: 
   const [topLine, setTopLine] = useState(1)
   // A line of the source to show in its PDF (a click in it, or an outline entry).
   const [pdfTarget, setPdfTarget] = useState<{line: number; seq: number}>()
-  const showInPdf = (line: number) => setPdfTarget(t => ({line, seq: (t?.seq || 0) + 1}))
+  // The source line linked to the PDF: marked in the source, its spot marked in the PDF.
+  const [linked, setLinked] = useState<{line: number; seq: number}>()
+  const link = (line: number) => setLinked(l => ({line, seq: (l?.seq || 0) + 1}))
+  const showInPdf = (line: number) => { link(line); setPdfTarget(t => ({line, seq: (t?.seq || 0) + 1})) }
   const editing = writable && (mode === 'edit' || mode === 'split')
   const [undoCount, setUndoCount] = useState(0)
   const undoStack = useRef<string[]>([])
@@ -161,11 +164,12 @@ export function DocSurface({tab, ownerKey, memos, onContextMenu, onViewChange}: 
     },
   }
   // A click on the PDF: its line, selected in the source (beside the PDF), or in the file it came from.
-  const showLine = (line: number, top = false) => {
+  const showLine = (line: number) => {
     const range = lineRange(contentRef.current, line)
     if (!range) return
     if (mode === 'view') setMode('split')
-    setReveal(r => ({...range, top, seq: (r?.seq || 0) + 1}))
+    link(line)
+    setReveal(r => ({from: range.from, to: range.from, seq: (r?.seq || 0) + 1}))
   }
   const onSource = (file: string, line: number) => {
     if (file === tab.path) { showLine(line); return }
@@ -228,7 +232,8 @@ export function DocSurface({tab, ownerKey, memos, onContextMenu, onViewChange}: 
         onJump={item => { setReveal(r => ({from: item.from, to: item.from, top: true, seq: (r?.seq || 0) + 1})); if (mode === 'split') showInPdf(item.line) }}/>}
       {(mode === 'split' || mode === 'source') && <CodeEditor content={tab.content} lang={kind === 'code' ? tab.lang : kind} memos={memos} readOnly={!writable} prose={prose} font={prose ? font.family : undefined}
         onChange={change} onSave={sync.flush} onContextMenu={onContextMenu} viewState={tab.viewState} onViewChange={onViewChange} reveal={reveal}
-        onTop={kind === 'tex' ? setTopLine : undefined} onCaretClick={kind === 'tex' && mode === 'split' ? showInPdf : undefined}/>}
+        onTop={kind === 'tex' ? setTopLine : undefined} onCaretClick={kind === 'tex' && mode === 'split' ? showInPdf : undefined}
+        linked={kind === 'tex' ? linked : undefined}/>}
       {showsPreview && (kind === 'html'
         ? <HtmlPreview content={tab.content} path={tab.path} local={local} doc={doc} slot={slot} onOpenFile={file => void openFileTab(file, ownerKey)}/>
         : kind === 'tex' ? <TexPdf tab={tab} target={pdfTarget} viewState={tab.viewState} onViewChange={onViewChange} onSource={onSource}/>

@@ -103,6 +103,20 @@ const texHeadings = ViewPlugin.fromClass(class {
   update(update: ViewUpdate) { if (update.docChanged || update.viewportChanged) this.decorations = sectionLines(update.view) }
 }, {decorations: plugin => plugin.decorations})
 
+// The line linked to a spot of the PDF beside it, marked until the next link.
+const linkedLine = Decoration.line({ class: 'cm-linked-line' })
+const setLinked = StateEffect.define<number | null>()
+const linkedField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(deco, tr) {
+    for (const e of tr.effects) if (e.is(setLinked)) {
+      return e.value && e.value <= tr.state.doc.lines ? Decoration.set([linkedLine.range(tr.state.doc.line(e.value).from)]) : Decoration.none
+    }
+    return deco.map(tr.changes)
+  },
+  provide: f => EditorView.decorations.from(f),
+})
+
 // Memo line highlight decoration
 const memoLineDeco = Decoration.line({ class: 'cm-memo-line' })
 const setMemosEffect = StateEffect.define<{ startLine: number; endLine: number }[]>()
@@ -145,10 +159,11 @@ interface Props {
   font?: string     // the prose's font-family
   onTop?: (line: number) => void   // the line (from 1) at the top of the view, as it scrolls
   onCaretClick?: (line: number) => void   // a click (not a drag) put the caret on this line
+  linked?: { line: number; seq: number }   // the line linked to the PDF beside it: marked until the next one
   ariaLabel?: string
 }
 
-export function CodeEditor({ content, lang, memos, onChange, onSave, onContextMenu, viewState, onViewChange, readOnly=false, onRun, compact=false, prose=false, font, onTop, onCaretClick, ariaLabel, reveal }: Props) {
+export function CodeEditor({ content, lang, memos, onChange, onSave, onContextMenu, viewState, onViewChange, readOnly=false, onRun, compact=false, prose=false, font, onTop, onCaretClick, linked, ariaLabel, reveal }: Props) {
   const containerRef = useRef<HTMLDivElement>(null)
   const viewRef = useRef<EditorView | null>(null)
   const readonlyComp=useRef(new Compartment())
@@ -217,6 +232,7 @@ export function CodeEditor({ content, lang, memos, onChange, onSave, onContextMe
       ...(compact && lang !== 'markdown' ? [] : [EditorView.lineWrapping]),
       getLangExt(lang),
       memoField,
+      linkedField,
     ]
 
     const view = new EditorView({
@@ -298,6 +314,7 @@ export function CodeEditor({ content, lang, memos, onChange, onSave, onContextMe
     const first = font.split(',')[0].trim()
     if (first.startsWith('"')) void document.fonts?.load(`15px ${first}`).then(() => viewRef.current?.requestMeasure(), () => {})
   }, [font])
+  useEffect(() => { viewRef.current?.dispatch({ effects: setLinked.of(linked?.line ?? null) }) }, [linked?.seq])
   useEffect(() => {
     const view = viewRef.current
     if (!view || !reveal) return

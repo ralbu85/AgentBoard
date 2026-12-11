@@ -1,10 +1,13 @@
 """A LaTeX file's document: its main file, the PDF made from it, and where a
 spot of that PDF is in the source (and back), read from the SyncTeX map TeX
 writes beside the PDF. Every compile on this machine writes one
-(tools/synctex/install.sh). A map is used only when it comes from the compile
-that wrote the PDF and the source hasn't changed since: otherwise nothing is
-answered, never a guess."""
+(tools/synctex/install.sh), and keeps a copy of the .tex files it read. A map
+is used only when it comes from the compile that wrote the PDF. Its lines are
+those of that copy: they are followed into the source as it is now by a line
+diff, and a line written since (not in the PDF) gets no answer, never a guess."""
 import asyncio
+import difflib
+import hashlib
 import re
 import shutil
 from pathlib import Path
@@ -23,6 +26,7 @@ _TEX_INPUT = re.compile(r'\\(?:input|include|subfile)\s*\{([^{}\n]+)\}')
 _TEX_FILES = 40
 _SAME_COMPILE = 10   # seconds between the PDF and its map: TeX writes both as it ends
 _SYNCTEX_TIMEOUT = 10
+_COPIES = Path.home() / '.cache' / 'agentboard' / 'synctex'   # where the wrapper copies the sources
 
 
 def _tex_text(p: Path) -> str:
@@ -92,6 +96,59 @@ def _edited(source: Path, pdf: Path) -> bool:
     return not sync or source.stat().st_mtime > sync.stat().st_mtime + 2
 
 
+def _compiled_copy(source: Path, pdf: Path) -> list[str] | None:
+    """`source` as the compile that wrote the PDF's map read it (the wrapper's
+    copy, made as that compile ended), by lines."""
+    sync = _synctex_map(pdf)
+    if not sync:
+        return None
+    folder = _COPIES / hashlib.sha1(str(sync).encode()).hexdigest()[:20]
+    try:
+        if (folder / '.map').read_text().strip() != str(sync):
+            return None
+        # Made right after this map: a later compile without the wrapper leaves an older copy.
+        if not 0 <= folder.stat().st_mtime - sync.stat().st_mtime < 120:
+            return None
+        cwd = Path((folder / '.cwd').read_text().strip())
+        return (folder / source.relative_to(cwd)).read_text(errors='replace').split('\n')
+    except (OSError, ValueError):
+        return None
+
+
+def _lines(path: Path) -> list[str]:
+    return path.read_text(errors='replace').split('\n')
+
+
+def _blocks(old: list[str], new: list[str]):
+    return difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes()
+
+
+def _now_line(old: list[str], new: list[str], line: int) -> tuple[int | None, bool]:
+    """A line of the compiled copy → that line in the source now, and whether it
+    was rewritten since (then: where its rewrite is). None when it was deleted."""
+    for tag, i1, i2, j1, j2 in _blocks(old, new):
+        if i1 <= line - 1 < i2:
+            if tag == 'equal':
+                return j1 + line - i1, False
+            if tag == 'replace':
+                return (j1 + line - i1 if i2 - i1 == j2 - j1 else j1 + 1), True
+            return None, True
+    return None, True
+
+
+def _compiled_line(old: list[str], new: list[str], line: int) -> tuple[int | None, bool]:
+    """A line of the source now → that line in the compiled copy. None when it
+    was written since and so isn't in the PDF."""
+    for tag, i1, i2, j1, j2 in _blocks(old, new):
+        if j1 <= line - 1 < j2:
+            if tag == 'equal':
+                return i1 + line - j1, False
+            if tag == 'replace' and i2 - i1 == j2 - j1:
+                return i1 + line - j1, True
+            return None, True
+    return None, True
+
+
 async def _synctex(*args: str) -> str:
     exe = shutil.which('synctex')
     if not exe:
@@ -129,7 +186,10 @@ async def tex_project(path: str = Query(...), _=Depends(verify)):
         return JSONResponse({"error": "Not a LaTeX file"}, 404)
     root = await asyncio.to_thread(_tex_root, p)
     pdf = root.with_suffix('.pdf')
-    return {"root": str(root), "pdf": str(pdf), "exists": pdf.is_file(), "synctex": _map_state(pdf) if pdf.is_file() else 'missing'}
+    state = _map_state(pdf) if pdf.is_file() else 'missing'
+    if state == 'ok' and _edited(p, pdf) and await asyncio.to_thread(_compiled_copy, p, pdf) is None:
+        state = 'edited'
+    return {"root": str(root), "pdf": str(pdf), "exists": pdf.is_file(), "synctex": state}
 
 
 @router.get("/synctex/edit")
@@ -156,9 +216,15 @@ async def synctex_edit(pdf: str = Query(..., max_length=4096), page: int = Query
             break
     if source is None or source.suffix.lower() != '.tex':
         return _refused('outside')   # a reference list (.bbl), a class's running head …
-    if _edited(source, p):
-        return _refused('edited')
-    return {"file": str(source), "line": int(found[1][1])}
+    line = int(found[1][1])
+    old = await asyncio.to_thread(_compiled_copy, source, p)
+    if old is None:
+        return _refused('edited') if _edited(source, p) else {"file": str(source), "line": line, "changed": False}
+    new = await asyncio.to_thread(_lines, source)
+    now, changed = (line, False) if old == new else _now_line(old, new, line)
+    if now is None:
+        return _refused('removed')
+    return {"file": str(source), "line": now, "changed": changed}
 
 
 @router.get("/synctex/view")
@@ -176,8 +242,16 @@ async def synctex_view(pdf: str = Query(..., max_length=4096), file: str = Query
     state = _map_state(p)
     if state != 'ok':
         return _refused(state)
-    if _edited(source, p):
-        return _refused('edited')
+    old, changed = await asyncio.to_thread(_compiled_copy, source, p), False
+    if old is None:
+        if _edited(source, p):
+            return _refused('edited')
+    else:
+        new = await asyncio.to_thread(_lines, source)
+        if old != new:
+            line, changed = _compiled_line(old, new, line)
+            if line is None:
+                return _refused('new')
     out = await _synctex('view', '-i', f'{line}:0:{source}', '-o', str(p))
     boxes = []
     for record in out.split('Output:')[1:]:
@@ -186,4 +260,4 @@ async def synctex_view(pdf: str = Query(..., max_length=4096), file: str = Query
             boxes.append({"page": int(float(fields['Page'])), "h": float(fields['h']), "v": float(fields['v']), "W": float(fields['W']), "H": float(fields['H'])})
     if not boxes:
         return _refused('none')
-    return {"boxes": boxes[:20]}
+    return {"boxes": boxes[:20], "changed": changed}

@@ -4,6 +4,10 @@
 # spot of the PDF is in the source), so AgentBoard can go between a paper's
 # source and its PDF exactly. Installed as pdflatex, xelatex, lualatex and latex
 # by tools/synctex/install.sh; it runs the next real one on PATH with -synctex=1.
+#
+# Once the compile ends, the project's .tex files it read are copied as they
+# were ($HOME/.cache/agentboard/synctex/<key>/): the map's line numbers are those
+# of this copy, and AgentBoard follows them into the files as they are edited.
 name=${0##*/}
 real=
 IFS=:
@@ -20,9 +24,46 @@ if [ -z "$real" ]; then
   exit 127
 fi
 # Asked for already, or not a compile (building a format, a version or help query).
+out=. prev=
 for arg in "$@"; do
   case $arg in
     -synctex=*|--synctex=*|-ini|--ini|-version|--version|-help|--help) exec "$real" "$@" ;;
+    -output-directory=*|--output-directory=*) out=${arg#*=} ;;
   esac
+  case $prev in -output-directory|--output-directory) out=$arg ;; esac
+  prev=$arg
 done
-exec "$real" -synctex=1 "$@"
+
+# A fixed place under the home folder: AgentBoard's server reads it with its own environment.
+store="$HOME/.cache/agentboard/synctex"
+mark=
+[ -n "${HOME:-}" ] && mark=$(mktemp 2>/dev/null)
+[ -n "$mark" ] || exec "$real" -synctex=1 "$@"
+"$real" -synctex=1 "$@"
+status=$?
+
+# The project's own .tex files the map names (relative to where TeX ran), as this compile read them.
+snapshot() {
+  map_dir=$(cd "$(dirname "$1")" 2>/dev/null && pwd -P) || return
+  map="$map_dir/${1##*/}"
+  here=$(pwd -P)
+  key=$(printf '%s' "$map" | sha1sum | cut -c1-20)
+  tmp="$store/.$key.$$"
+  rm -rf "$tmp" && mkdir -p "$tmp" || return
+  gzip -dc "$map" 2>/dev/null | sed -n 's/^Input:[0-9]*://p' | sort -u | while IFS= read -r src; do
+    case $src in *.tex) ;; *) continue ;; esac
+    file=$(cd "$(dirname "$src")" 2>/dev/null && pwd -P)/${src##*/} || continue
+    case $file in "$here"/*) ;; *) continue ;; esac
+    [ -f "$file" ] && [ "$(wc -c < "$file")" -le 5000000 ] || continue
+    rel=${file#"$here"/}
+    mkdir -p "$tmp/$(dirname "$rel")" && cp -p "$file" "$tmp/$rel"
+  done
+  printf '%s\n' "$map" > "$tmp/.map"
+  printf '%s\n' "$here" > "$tmp/.cwd"
+  rm -rf "$store/$key" && mv "$tmp" "$store/$key"
+}
+find "$out" -maxdepth 1 -name '*.synctex.gz' -newer "$mark" 2>/dev/null | while IFS= read -r map; do snapshot "$map"; done
+rm -f "$mark"
+# Copies of PDFs nobody compiled for two months go.
+find "$store" -mindepth 1 -maxdepth 1 -type d -mtime +60 -exec rm -rf {} + 2>/dev/null
+exit $status
