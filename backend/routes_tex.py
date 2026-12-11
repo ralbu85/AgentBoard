@@ -10,6 +10,7 @@ import difflib
 import hashlib
 import re
 import shutil
+import time
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, Query
@@ -27,6 +28,8 @@ _TEX_FILES = 40
 _SAME_COMPILE = 10   # seconds between the PDF and its map: TeX writes both as it ends
 _SYNCTEX_TIMEOUT = 10
 _COPIES = Path.home() / '.cache' / 'agentboard' / 'synctex'   # where the wrapper copies the sources
+_CHECK = Path(__file__).resolve().parents[1] / 'tools' / 'synctex' / 'install.sh'
+_wrapper_seen: tuple[float, bool] | None = None
 
 
 def _tex_text(p: Path) -> str:
@@ -162,6 +165,26 @@ async def _synctex(*args: str) -> str:
     return out.decode(errors='replace')
 
 
+async def _wrapped() -> bool:
+    """Whether a compile in a new session goes through the wrapper, and so writes
+    a map: without it, compiling again links nothing. Known for a minute."""
+    global _wrapper_seen
+    if _wrapper_seen and time.monotonic() - _wrapper_seen[0] < 60:
+        return _wrapper_seen[1]
+    try:
+        proc = await asyncio.create_subprocess_exec('sh', str(_CHECK), '--check', stdout=asyncio.subprocess.DEVNULL,
+                                                    stderr=asyncio.subprocess.DEVNULL)
+    except OSError:
+        return True   # unknown: don't claim it is missing
+    try:
+        wrapped = await asyncio.wait_for(proc.wait(), _SYNCTEX_TIMEOUT) != 1   # 2: an older copy, still writes maps
+    except asyncio.TimeoutError:
+        proc.kill()
+        return True
+    _wrapper_seen = (time.monotonic(), wrapped)
+    return wrapped
+
+
 def _refused(reason: str):
     return JSONResponse({"error": reason}, 409)
 
@@ -178,7 +201,8 @@ def _pdf_arg(pdf: str):
 @router.get("/tex-project")
 async def tex_project(path: str = Query(...), _=Depends(verify)):
     """A LaTeX source's document: its main file, the PDF made from it (beside
-    the main file, named after it) and whether that PDF has a current map."""
+    the main file, named after it), whether that PDF has a current map, and
+    without one, whether compiling again would write one (`wrapped`)."""
     p = _safe_path(path)
     if p is None:
         return _forbidden()
@@ -189,7 +213,8 @@ async def tex_project(path: str = Query(...), _=Depends(verify)):
     state = _map_state(pdf) if pdf.is_file() else 'missing'
     if state == 'ok' and _edited(p, pdf) and await asyncio.to_thread(_compiled_copy, p, pdf) is None:
         state = 'edited'
-    return {"root": str(root), "pdf": str(pdf), "exists": pdf.is_file(), "synctex": state}
+    wrapped = state == 'ok' or await _wrapped()
+    return {"root": str(root), "pdf": str(pdf), "exists": pdf.is_file(), "synctex": state, "wrapped": wrapped}
 
 
 @router.get("/synctex/edit")

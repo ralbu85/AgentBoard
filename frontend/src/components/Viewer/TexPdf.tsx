@@ -11,7 +11,7 @@ import {quietJson} from './docSync'
  *  (`/api/synctex/*`), followed into the source as it was edited since. Without
  *  a current map, or for a line written since, nothing moves; the reason shows. */
 
-interface Project { root: string; pdf: string; exists: boolean; synctex: 'ok' | 'missing' | 'stale' }
+interface Project { root: string; pdf: string; exists: boolean; synctex: 'ok' | 'missing' | 'stale' | 'edited'; wrapped: boolean }
 const nameOf = (path: string) => path.slice(path.lastIndexOf('/') + 1)
 type Box = [number, number, number, number]
 // A source line sets a box per printed line (5–8 for a paragraph): stacked lines
@@ -36,7 +36,11 @@ const WHY: Record<string, string> = {
   removed: '이 부분은 PDF를 만든 뒤 원본에서 지워졌습니다.',
   outside: '이 부분은 원본 tex에 없는 글입니다(참고문헌 목록, 양식이 넣은 머리글 등).',
   none: '이 자리에 해당하는 원본을 위치표에서 찾지 못했습니다.',
+  // What a recompile would fix, when compiles on this server write no map.
+  unwrapped: '이 서버의 LaTeX 컴파일은 위치표를 만들지 않아, 다시 컴파일해도 원본과 연결되지 않습니다. 서버에서 tools/synctex/install.sh를 실행하면 됩니다.',
 }
+const why = (error: string, project: Project | null) =>
+  project?.wrapped === false && ['missing', 'stale', 'edited'].includes(error) ? WHY.unwrapped : WHY[error]
 
 export function TexPdf({tab, target, viewState, onViewChange, onSource}: {
   tab: ViewerTab
@@ -74,7 +78,7 @@ export function TexPdf({tab, target, viewState, onViewChange, onSource}: {
   const ask = async (url: string) => {
     const res = await fetch(url, {credentials: 'include'}).catch(() => null)
     const data = await res?.json().catch(() => null)
-    if (!res?.ok) { say(WHY[data?.error] || '위치표를 읽지 못했습니다.'); return null }
+    if (!res?.ok) { say(why(data?.error, project) || '위치표를 읽지 못했습니다.'); return null }
     return data
   }
 
@@ -103,7 +107,7 @@ export function TexPdf({tab, target, viewState, onViewChange, onSource}: {
   if (!project) return <div className="tex-pdf-note">PDF를 찾는 중…</div>
   if (!project.exists) return <div className="tex-pdf-note"><b>{nameOf(project.pdf)}</b>가 아직 없습니다. 컴파일하면 여기에 나타납니다.</div>
   return <div className="tex-pdf">
-    {project.synctex !== 'ok' && <div className="tex-sync-note" role="status">{WHY[project.synctex]}</div>}
+    {project.synctex !== 'ok' && <div className="tex-sync-note" role="status">{why(project.synctex, project)}</div>}
     <PdfViewer url={`/api/file-raw?path=${encodeURIComponent(project.pdf)}`} path={project.pdf} viewState={viewState} onViewChange={onViewChange}
       onPick={(page, x, y) => void pick(page, x, y)} show={show} onPages={setPages}/>
     {note && <div className="tex-sync-toast" role="status">{note}</div>}

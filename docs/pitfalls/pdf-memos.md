@@ -1,0 +1,11 @@
+# Pitfalls: PDF memos
+
+How each rule in CLAUDE.md's "PDF memos" section was found: the incident, the user's words,
+what was measured and what was tried. CLAUDE.md keeps the rule and its reason; when a rule
+changes, change both.
+
+- **Keep PDF memos beside the file, never in it.** The PDFs here are mostly compiled (LaTeX, Quarto); the next compile overwrites the file and any annotation written into it. Memos go to `/api/notes` (one JSON per path, written atomically: it is rewritten half a second after every pause in typing), and the PDF on disk is never touched.
+- **A passage is found by its words; its boxes are only a cache.** A memo stores the quote, 40 characters on either side and its offset in the page's text. Each time a page's text layer appears, its passages are measured again, and a recompiled PDF moves them. Spaces and line breaks don't count. A passage stays on its own page only if the words around it are there too; otherwise the best match over all pages wins, and only a distinctive one. If the words before and after it now sit together on its page, it was deleted or rewritten there: 찾지 못함, probably fixed. Checked on 9 real PDFs (papers, Korean notices, a 422-page engine manual), 150 random passages each. Found in place: 100%. Found after words were added above it: 100%. Found after every page shifted by one: ~94%. Reported missing when deleted: ~96%. The misses are text that repeats (running headers, references, part lists).
+- **The page's text is its text items joined with nothing.** That is exactly the text nodes of pdf.js's `TextLayer` (verified on 72 real pages). A line end is a `<br>` with no text, so offsets come from text nodes only. `readText` puts a space there for the quote people read and the request sent to chat. Measure a range text node by text node: a range's own boxes include the elements it spans, such as the selection helper below, which can cover the whole page.
+- **Port pdf.js's selection helper with the text layer.** Without its `endOfContent` block, moved after the selection's moving end, a drag across the gap between lines selects to the end of the page. TextLayer also appends a measuring canvas to `body`; `.hiddenCanvasElement` must stay hidden.
+- **Scanned PDFs have no text — that is what ▭ is for.** An area memo is a box on the page; it can't follow a recompile and isn't re-anchored.

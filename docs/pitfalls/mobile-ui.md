@@ -1,0 +1,23 @@
+# Pitfalls: Mobile / UI
+
+How each rule in CLAUDE.md's "Mobile / UI" section was found: the incident, the user's words,
+what was measured and what was tried. CLAUDE.md keeps the rule and its reason; when a rule
+changes, change both.
+
+- **Style with the role tokens at the top of `index.css`; don't add a value.** Rules written over time used 27 font sizes and 136 colours. Purple and blue both meant "selected", and "working" was green in one place and purple in another. Next to Paseo the app read as small and busy (2026-12-02). The roles:
+  - **Type:** one face, Pretendard (`--font-sans`), everywhere but code and terminals (D2Coding). Windows had mixed Segoe UI with Malgun Gothic, and every device drew Hangul differently. Buttons and fields inherit it; browsers otherwise give them the system's face. Six sizes, `--fs-xs` 12px to `--fs-xl` 22px. What is read and what is typed share `--fs-content` 15px (the conversation, documents, the input). Names (sessions in the list, tabs) use `--fs-base` 14px, and secondary rows and code use `--fs-sm` 13px. Raising only the reading size (16px) made the input smaller than the text it answers. A phone's text fields stay at 16px.
+  - **Colour:** a dark grey page (`#1b1c20`) under off-white text (`#d5d7dd`), ~12:1. Near-white on near-black (16:1) glared and tired the eyes ("검은색에 하얀 글씨 눈이 피로", 2026-12-06). The terminal's background and default text in `TerminalManager`/`MobileTerminalView`, and the page's first paint in `index.html`, repeat these two values.
+  - **Surfaces, text and lines:** `--bg-*`, `--text-*`, `--border*`.
+  - **Selection:** `--selection*` for whatever is open or chosen.
+  - **States:** `--st-*` for every session state.
+  - **Accent:** `--accent` only for a surface's one primary action, links and keyboard focus.
+  - **Buttons and borders:** buttons are filled, with no outline. Borders go on inputs, cards, menus and pane edges.
+  - **File kinds:** `--kind-*`, one colour per family of files (`fileKinds.ts`), only in a kind's mark. Files all looked alike ("파일형태별로 정체성이 잘 구분되지 않는다", 2026-12-11): the explorer drew one grey icon for every file, and tabs marked only PDF, NB and MD, the rest `▤`. The same mark (TEX, PDF, MD, QMD, HTML, NB, PY, IMG …) now starts each explorer row, tab and document toolbar. A kind names its rendered view after what it shows (LaTeX: PDF, HTML: 페이지).
+  - **Literal colours:** only in document content (code colours, callouts, diffs, PDF memos).
+- **The session manager attaches; it doesn't list what to attach.** It had a separate 미연결 filter whose rows were connected one at a time, and it was always empty (0 of 39 live sessions on 2026-12-05), so its purpose was unclear ("실체가 모호하다"). Opening it, or 새로고침, now calls `/api/attach-all`, which attaches every tmux session on this computer the app doesn't show (one started outside the app, or a record marked ended whose session still runs) and says how many it attached. A live session can't be removed from the app, so nothing is attached against someone's choice; 숨김 is the way to keep one out of sight.
+- **Don't auto-reload from the client.** Slow mobile + reload script = infinite loop. Cache-bust on the server side instead.
+- **An open page keeps running the old build after a deploy.** Nothing inside it (a view's 새로고침) can show the new app. `appUpdate` compares the entry chunk the served `index.html` names with its own on WS reconnect (a deploy restarts the server) and on focus, then shows a notice with a 새로고침 button; the preview's 새로고침 reloads the app instead when it is outdated. Still user-initiated, never automatic.
+- **Don't asymmetrically resize fonts on keyboard show/hide.** Viewport jitters; users lose their place.
+- **Don't apply every `visualViewport` resize to `--vvh` (app height).** The keyboard slide fires a burst of resizes (per-frame app reflow = "화면이 보였다 안 보였다" flicker), and the Korean IME suggestion bar toggles ~50px on nearly every keystroke. `main.tsx` debounces to settle-once (120 ms) and ignores <100px wobbles while an input is focused (re-synced on `focusout`).
+- **Don't forget to re-fit the terminal on session switch and font change.** Saved scrollTop must be restored after fit.
+- **Don't shrink the mobile font to fit 80 cols — it goes to ~8px and is unreadable.** `CANONICAL_COLS` is fixed at 80 for cross-client consistency, so fitting 80 cols to a phone width forced a tiny font. Mobile now uses a FIXED readable font (`TARGET_FONT=14`; `refit` skips the width-shrink on mobile) and the 80-col grid overflows horizontally (`.xterm-wrap` `overflow-x:auto` + `touch-action:pan-x`). Bonus: a fixed font also stops the keyboard show/hide font jitter. Mobile `.input-textarea` is 16px (also stops iOS focus auto-zoom, which triggers under 16px).

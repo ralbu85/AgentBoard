@@ -9,6 +9,17 @@ import pytest
 from backend import config, routes_tex
 
 
+@pytest.fixture(autouse=True)
+def wrapper_check(tmp_path, monkeypatch):
+    """Whether compiles here go through the wrapper is this machine's config (and
+    the live tmux server's PATH): each test says what the check answers."""
+    check = tmp_path / 'check.sh'
+    check.write_text('exit 0\n')
+    monkeypatch.setattr(routes_tex, '_CHECK', check)
+    monkeypatch.setattr(routes_tex, '_wrapper_seen', None)
+    return check
+
+
 def test_a_latex_source_finds_its_main_file_and_pdf(tmp_path, monkeypatch):
     monkeypatch.setattr(config, 'ALLOWED_ROOTS', [tmp_path])
     paper = tmp_path / 'paper'
@@ -33,6 +44,27 @@ def test_a_latex_source_finds_its_main_file_and_pdf(tmp_path, monkeypatch):
     alone = project(paper / 'old.tex')
     assert alone['root'] == str(paper / 'old.tex') and not alone['exists']
     assert project(tmp_path.parent / 'x.tex').status_code == 403
+
+
+def test_a_pdf_without_a_map_says_whether_compiling_again_would_write_one(tmp_path, monkeypatch, wrapper_check):
+    monkeypatch.setattr(config, 'ALLOWED_ROOTS', [tmp_path])
+    (tmp_path / 'p.tex').write_text('\\documentclass{article}\n')
+    (tmp_path / 'p.pdf').write_bytes(b'%PDF')
+    project = lambda: asyncio.run(routes_tex.tex_project(str(tmp_path / 'p.tex')))
+    # New sessions find TeX's own engines first (a rebuilt machine): no compile writes a map.
+    fake = tmp_path / 'bin'
+    fake.mkdir()
+    (fake / 'tmux').write_text('#!/bin/sh\necho PATH=/usr/bin:/bin\n')
+    (fake / 'tmux').chmod(0o755)
+    monkeypatch.setenv('PATH', f'{fake}:{os.environ["PATH"]}')
+    monkeypatch.setattr(routes_tex, '_CHECK', Path(__file__).resolve().parents[2] / 'tools' / 'synctex' / 'install.sh')
+    assert project() == {'root': str(tmp_path / 'p.tex'), 'pdf': str(tmp_path / 'p.pdf'), 'exists': True,
+                         'synctex': 'missing', 'wrapped': False}
+    # An older copy of the wrapper still writes maps.
+    wrapper_check.write_text('exit 2\n')
+    monkeypatch.setattr(routes_tex, '_CHECK', wrapper_check)
+    monkeypatch.setattr(routes_tex, '_wrapper_seen', None)
+    assert project()['wrapped'] is True
 
 
 @pytest.mark.skipif(not shutil.which('pdflatex') or not shutil.which('synctex'), reason='needs TeX and synctex')
