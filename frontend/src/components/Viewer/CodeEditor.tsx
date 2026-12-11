@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, type CSSProperties } from 'react'
 import { EditorView, keymap, lineNumbers, highlightActiveLine, Decoration, ViewPlugin, type DecorationSet, type ViewUpdate } from '@codemirror/view'
 import { EditorState, type Extension, StateField, StateEffect, Compartment, Prec } from '@codemirror/state'
 import { defaultKeymap, history, historyKeymap, indentWithTab, insertNewline } from '@codemirror/commands'
@@ -134,7 +134,7 @@ interface Props {
   memos?: Memo[]
   onChange: (value: string) => void
   viewState?: { editorScroll?: number; cursor?: number }
-  reveal?: { from: number; to: number; seq: number }   // select this range and scroll it into view (a new seq each time)
+  reveal?: { from: number; to: number; seq: number; top?: boolean }   // select this range and scroll it into view (a new seq each time), centred or at the top
   onViewChange?: (view: {editorScroll: number; cursor: number}) => void
   onSave: () => void
   onContextMenu?: (info: SelectionInfo) => void
@@ -142,15 +142,17 @@ interface Props {
   onRun?: () => void
   compact?: boolean
   prose?: boolean   // a document's source (LaTeX): the reading face and size, in a column
+  font?: string     // the prose's font-family
+  onTop?: (line: number) => void   // the line (from 1) at the top of the view, as it scrolls
   ariaLabel?: string
 }
 
-export function CodeEditor({ content, lang, memos, onChange, onSave, onContextMenu, viewState, onViewChange, readOnly=false, onRun, compact=false, prose=false, ariaLabel, reveal }: Props) {
+export function CodeEditor({ content, lang, memos, onChange, onSave, onContextMenu, viewState, onViewChange, readOnly=false, onRun, compact=false, prose=false, font, onTop, ariaLabel, reveal }: Props) {
   const containerRef = useRef<HTMLDivElement>(null)
   const viewRef = useRef<EditorView | null>(null)
   const readonlyComp=useRef(new Compartment())
-  const cbRef = useRef({ onChange, onSave, onContextMenu, onViewChange, onRun })
-  cbRef.current = { onChange, onSave, onContextMenu, onViewChange, onRun }
+  const cbRef = useRef({ onChange, onSave, onContextMenu, onViewChange, onRun, onTop })
+  cbRef.current = { onChange, onSave, onContextMenu, onViewChange, onRun, onTop }
 
   // Recreate editor when lang changes (tab switch)
   useEffect(() => {
@@ -213,8 +215,17 @@ export function CodeEditor({ content, lang, memos, onChange, onSave, onContextMe
       parent: containerRef.current,
     })
     viewRef.current = view
-    const scroll = () => cbRef.current.onViewChange?.({editorScroll: view.scrollDOM.scrollTop, cursor: view.state.selection.main.head})
-    const frame = requestAnimationFrame(() => { view.scrollDOM.scrollTop = viewState?.editorScroll || 0 })
+    let topFrame = 0
+    const top = () => {
+      topFrame = 0
+      const block = view.lineBlockAtHeight(view.scrollDOM.getBoundingClientRect().top - view.documentTop + 10)
+      cbRef.current.onTop?.(view.state.doc.lineAt(block.from).number)
+    }
+    const scroll = () => {
+      cbRef.current.onViewChange?.({editorScroll: view.scrollDOM.scrollTop, cursor: view.state.selection.main.head})
+      if (cbRef.current.onTop && !topFrame) topFrame = requestAnimationFrame(top)
+    }
+    const frame = requestAnimationFrame(() => { view.scrollDOM.scrollTop = viewState?.editorScroll || 0; top() })
     view.scrollDOM.addEventListener('scroll', scroll)
 
     const handleCtx = (e: MouseEvent) => {
@@ -243,7 +254,7 @@ export function CodeEditor({ content, lang, memos, onChange, onSave, onContextMe
     if (prose) view.scrollDOM.addEventListener('mousedown', besideColumn)
 
     return () => {
-      cancelAnimationFrame(frame)
+      cancelAnimationFrame(frame); cancelAnimationFrame(topFrame)
       view.scrollDOM.removeEventListener('scroll', scroll)
       view.scrollDOM.removeEventListener('mousedown', besideColumn)
       view.dom.removeEventListener('contextmenu', handleCtx)
@@ -269,11 +280,19 @@ export function CodeEditor({ content, lang, memos, onChange, onSave, onContextMe
   }, [content])
 
   useEffect(()=>{viewRef.current?.dispatch({effects:readonlyComp.current.reconfigure(EditorState.readOnly.of(readOnly))})},[readOnly])
+  // Another face changes every line's height. CodeMirror measures once when it
+  // starts, so it measures again now and once the face has loaded.
+  useEffect(() => {
+    if (!font) return
+    viewRef.current?.requestMeasure()
+    const first = font.split(',')[0].trim()
+    if (first.startsWith('"')) void document.fonts?.load(`15px ${first}`).then(() => viewRef.current?.requestMeasure(), () => {})
+  }, [font])
   useEffect(() => {
     const view = viewRef.current
     if (!view || !reveal) return
     const end = view.state.doc.length, from = Math.min(reveal.from, end), to = Math.min(reveal.to, end)
-    view.dispatch({ selection: { anchor: from, head: to }, effects: EditorView.scrollIntoView(from, { y: 'center' }) })
+    view.dispatch({ selection: { anchor: from, head: to }, effects: EditorView.scrollIntoView(from, reveal.top ? { y: 'start', yMargin: 6 } : { y: 'center' }) })
     view.focus()
   }, [reveal?.seq])
 
@@ -285,5 +304,5 @@ export function CodeEditor({ content, lang, memos, onChange, onSave, onContextMe
     view.dispatch({ effects: setMemosEffect.of(ranges) })
   }, [memos])
 
-  return <div ref={containerRef} className={`cm-wrapper ${compact?'cm-cell-editor':''}${prose?' cm-prose':''}`} />
+  return <div ref={containerRef} className={`cm-wrapper ${compact?'cm-cell-editor':''}${prose?' cm-prose':''}`} style={font ? {'--prose-font': font} as CSSProperties : undefined} />
 }

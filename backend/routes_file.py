@@ -144,6 +144,72 @@ async def read_file_raw(path: str = Query(...), download: bool = False, _=Depend
     return StreamingResponse(iterfile(), media_type=mime, headers={"X-File-Signature": _signature(os.fstat(f.fileno()))})
 
 
+_TEX_ROOT = re.compile(r'^\s*%\s*!\s*TEX\s+root\s*=\s*(.+?)\s*$', re.I | re.M)
+_TEX_CLASS = re.compile(r'^[^%\n]*\\documentclass', re.M)
+_TEX_INPUT = re.compile(r'\\(?:input|include|subfile)\s*\{([^{}\n]+)\}')
+_TEX_FILES = 40
+
+
+def _tex_text(p: Path) -> str:
+    try:
+        with open(p, encoding='utf-8', errors='replace') as f:
+            return f.read(2_000_000)
+    except OSError:
+        return ''
+
+
+def _tex_files(root: Path) -> list[Path]:
+    """The main file and every file it pulls in (\\input, \\include), in reading
+    order. Their paths are relative to the main file's folder, as TeX reads them."""
+    files, queue = [], [root]
+    while queue and len(files) < _TEX_FILES:
+        f = queue.pop(0)
+        if f in files:
+            continue
+        files.append(f)
+        found = []
+        for m in _TEX_INPUT.finditer(re.sub(r'(?<!\\)%.*', '', _tex_text(f))):
+            name = m[1].strip()
+            p = _safe_path(str(root.parent / (name if name.endswith('.tex') else name + '.tex')))
+            if p and p.is_file():
+                found.append(p)
+        queue[:0] = found   # depth first: an included file's own inputs come before the next one
+    return files
+
+
+def _tex_root(p: Path) -> Path:
+    """The file a LaTeX source is compiled from: named by `% !TEX root =`, the file
+    itself when it has \\documentclass, or a main file beside it or one folder up
+    that pulls it in."""
+    text = _tex_text(p)
+    m = _TEX_ROOT.search(text[:4000])
+    if m:
+        named = _safe_path(str(p.parent / m[1]))
+        if named and named.is_file():
+            return named
+    if _TEX_CLASS.search(text):
+        return p
+    for folder in (p.parent, p.parent.parent):
+        for main in sorted(folder.glob('*.tex'))[:30]:
+            if main != p and _safe_path(str(main)) and _TEX_CLASS.search(_tex_text(main)) and p in _tex_files(main):
+                return main
+    return p
+
+
+@router.get("/tex-project")
+async def tex_project(path: str = Query(...), _=Depends(verify)):
+    """A LaTeX source's document: its main file and the PDF made from it
+    (beside the main file, named after it)."""
+    p = _safe_path(path)
+    if p is None:
+        return _forbidden()
+    if p.suffix.lower() != '.tex' or not p.is_file():
+        return JSONResponse({"error": "Not a LaTeX file"}, 404)
+    root = await asyncio.to_thread(_tex_root, p)
+    pdf = root.with_suffix('.pdf')
+    return {"root": str(root), "pdf": str(pdf), "exists": pdf.is_file()}
+
+
 _DIFF_MAX = 800_000  # cap diff payload so a huge change set doesn't flood the client
 
 

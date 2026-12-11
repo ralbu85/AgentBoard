@@ -76,6 +76,29 @@
   font-weight: 400; font-style: normal; font-display: swap;
 }
 
+/* Faces a LaTeX source can be read in (글꼴 in its toolbar; OFL, from Fontsource).
+   Latin only, in versioned folders the server lets browsers keep: one is
+   fetched only when picked, and Hangul stays Pretendard. The serifs carry
+   their optical-size axis, so 15px text gets the text cut. */
+@font-face { font-family: "Literata Variable"; font-style: normal; font-display: swap; font-weight: 200 900;
+  src: url(/fonts/literata-5.3.1/literata-latin-ext-opsz-normal.woff2) format("woff2-variations");
+  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF; }
+@font-face { font-family: "Literata Variable"; font-style: normal; font-display: swap; font-weight: 200 900;
+  src: url(/fonts/literata-5.3.1/literata-latin-opsz-normal.woff2) format("woff2-variations");
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+@font-face { font-family: "Source Serif 4 Variable"; font-style: normal; font-display: swap; font-weight: 200 900;
+  src: url(/fonts/sourceserif-5.3.2/source-serif-4-latin-ext-opsz-normal.woff2) format("woff2-variations");
+  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF; }
+@font-face { font-family: "Source Serif 4 Variable"; font-style: normal; font-display: swap; font-weight: 200 900;
+  src: url(/fonts/sourceserif-5.3.2/source-serif-4-latin-opsz-normal.woff2) format("woff2-variations");
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+@font-face { font-family: "Atkinson Hyperlegible Next Variable"; font-style: normal; font-display: swap; font-weight: 200 800;
+  src: url(/fonts/atkinson-5.3.1/atkinson-hyperlegible-next-latin-ext-wght-normal.woff2) format("woff2-variations");
+  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF; }
+@font-face { font-family: "Atkinson Hyperlegible Next Variable"; font-style: normal; font-display: swap; font-weight: 200 800;
+  src: url(/fonts/atkinson-5.3.1/atkinson-hyperlegible-next-latin-wght-normal.woff2) format("woff2-variations");
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+
 * { box-sizing: border-box; margin: 0; padding: 0; }
 
 /* ── Scrollbar — thin, blends with background ── */
@@ -1114,7 +1137,7 @@ body {
    (about 90 characters), section lines as headings. Line numbers stay level
    with the first row of their line. */
 .cm-wrapper.cm-prose .cm-content,
-.cm-wrapper.cm-prose .cm-line { font-family: var(--font-sans); line-height: 1.75; }
+.cm-wrapper.cm-prose .cm-line { font-family: var(--prose-font, var(--font-sans)); line-height: 1.75; }
 .cm-wrapper.cm-prose .cm-content { max-width: 50em; padding: 12px 20px 12px 10px; }
 .cm-wrapper.cm-prose .cm-gutters { font-size: .8em; line-height: calc(1.75 / .8); }
 .cm-prose .cm-tex-h1 { font-size: 1.25em; font-weight: 650; }
@@ -1920,6 +1943,7 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 /* A narrow pane wraps the toolbar onto a second row; items never shrink into each other. */
 .doc-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:4px 6px; min-height:33px; padding:4px 8px; flex-shrink:0; white-space:nowrap; background:var(--bg-secondary); border-bottom:1px solid var(--border); font-size:var(--fs-sm); }
 .doc-toolbar .doc-modes { display:inline-flex; flex-shrink:0; gap:2px; padding:2px; border-radius:var(--radius); background:var(--bg-tertiary); }
+.doc-toolbar .doc-label { flex-shrink:0; color:var(--text-muted); font-size:var(--fs-sm); }
 .doc-toolbar .doc-modes button { height:22px; padding:0 10px; border:0; border-radius:var(--radius-sm); background:transparent; color:var(--text-muted); font-size:var(--fs-sm); cursor:pointer; }
 .doc-toolbar .doc-modes button:hover { color:var(--text-primary); }
 .doc-toolbar .doc-modes button[aria-pressed="true"] { background:var(--bg-hover); color:var(--text-primary); }
@@ -1952,7 +1976,22 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 @media (max-width:768px) {
   .doc-split { flex-direction:column; }
   .doc-split > .cm-wrapper { border-right:0; border-bottom:1px solid var(--border); }
+  .tex-outline { display:none; }
 }
+/* A LaTeX source's outline, left of it: sections, then (그림·표) floats by caption. */
+.tex-outline { flex:0 0 230px; min-height:0; overflow:auto; padding:6px 0 24px; border-right:1px solid var(--border); background:var(--bg-primary); font-size:var(--fs-sm); }
+.tex-outline-head { display:flex; align-items:center; justify-content:space-between; padding:4px 10px 8px; color:var(--text-muted); }
+.tex-outline-floats { height:22px; padding:0 8px; border:0; border-radius:var(--radius-sm); background:var(--bg-tertiary); color:var(--text-muted); font-size:var(--fs-xs); cursor:pointer; }
+.tex-outline-floats[aria-pressed="true"] { background:var(--bg-hover); color:var(--text-primary); }
+.tex-outline ol { list-style:none; }
+.tex-outline-item { display:flex; align-items:baseline; gap:6px; width:100%; padding:3px 10px; border:0; border-left:2px solid transparent; background:transparent; color:var(--text-secondary); text-align:left; line-height:1.45; cursor:pointer; }
+.tex-outline-item:hover { background:var(--bg-hover); color:var(--text-primary); }
+.tex-outline-item.current { border-left-color:var(--selection); background:var(--selection-bg); color:var(--text-primary); }
+.tex-outline-item:is(.kind-part, .kind-chapter, .kind-section, .kind-abstract, .kind-appendix, .kind-references) { color:var(--text-primary); font-weight:600; }
+.tex-outline-item:is(.kind-paragraph, .kind-figure, .kind-table) { color:var(--text-muted); }
+.tex-outline-title { overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+.tex-outline-kind { flex:none; padding:0 4px; border:1px solid var(--border); border-radius:var(--radius-xs); color:var(--text-muted); font-size:var(--fs-xs); font-weight:400; }
+.tex-outline-empty { padding:4px 10px; color:var(--text-muted); }
 /* The inline block editor (Markdown blocks, notebook markdown cells). */
 .md-block-editor-bar { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-top:4px; font-size:var(--fs-sm); }
 .md-block-editor-bar > button { height:24px; padding:0 8px; border-radius:var(--radius-sm); border:1px solid transparent; background:var(--bg-tertiary); color:var(--text-primary); font-size:var(--fs-sm); cursor:pointer; }
@@ -2290,6 +2329,10 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 .pdf-mark-area { border:2px dashed var(--memo); background:rgba(255 216 77 / .14); }
 .pdf-mark-area.active { border-style:solid; }
 .pdf-mark-area.drawing { border-color:var(--accent); background:rgba(124 108 240 / .14); }
+/* A LaTeX file's PDF beside (or instead of) its source. */
+.tex-pdf { flex:1 1 0; min-width:0; min-height:0; display:flex; flex-direction:column; }
+.tex-pdf > .pdf-container { flex:1; height:auto; min-height:0; }
+.tex-pdf-note { flex:1 1 0; min-width:0; padding:24px; color:var(--text-secondary); font-size:var(--fs-base); }
 .pdf-pages.drawing .pdf-page { cursor:crosshair; touch-action:none; user-select:none; -webkit-user-select:none; }
 .pdf-pages.drawing .textLayer { pointer-events:none; }
 .pdf-memo-badge { position:absolute; z-index:3; transform:translate(-30%, -65%); min-width:18px; height:18px; padding:0 5px; border:0; border-radius:var(--radius-full); background:var(--memo); color:var(--on-memo); font-size:var(--fs-xs); font-weight:700; line-height:18px; cursor:pointer; box-shadow:0 1px 3px rgba(0 0 0 / .4); }
