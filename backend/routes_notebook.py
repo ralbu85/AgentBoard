@@ -3,8 +3,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, ConfigDict
 
-from .auth import verify
-from .routes_desktop import same_origin
+from .auth import same_origin, verify
 from .notebooks import manager, MAX_KERNELS
 
 

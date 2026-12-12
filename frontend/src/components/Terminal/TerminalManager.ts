@@ -9,7 +9,7 @@ import {NativeTerminalSelection} from './nativeSelection'
 import {MobileTerminalView} from './MobileTerminalView'
 import {useToasts} from '../../toasts'
 import { send } from '../../ws'
-import { useStore, workspaceId } from '../../store'
+import { useStore } from '../../store'
 
 // The terminal's whole buffer (scrollback + visible) as plain text.
 export function getBufferText(id: string): string {
@@ -206,11 +206,10 @@ export function create(id: string): TermInstance {
 
   const searchAddon = new SearchAddon()
   term.loadAddon(searchAddon)
+  // A link opens in a new tab of the browser the app runs in.
   term.loadAddon(new WebLinksAddon((event, url) => {
     event.preventDefault()
-    if(event.ctrlKey||event.metaKey||event.shiftKey){window.open(url,'_blank','noopener,noreferrer');return}
-    const state=useStore.getState(), session=state.sessions[id]
-    state.openBrowser(url,session?workspaceId(session.cwd||'~',session.host||'local'):undefined)
+    window.open(url,'_blank','noopener,noreferrer')
   }))
   // Match tmux's character-width tables for emoji/CJK — without this, xterm
   // measures some emoji as narrow that tmux counted as wide, shifting every

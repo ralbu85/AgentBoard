@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { WorkbenchIcon } from '../WorkbenchIcon'
 import { useStore } from '../../store'
 import type { SpawnProfile } from '../../types'
 
@@ -54,7 +55,7 @@ export function ProfileEditor() {
               <input className="pe-icon" value={p.icon} onChange={(e) => update(i, 'icon', e.target.value)} placeholder="🤖" maxLength={4} />
               <input className="pe-label" value={p.label} onChange={(e) => update(i, 'label', e.target.value)} placeholder="이름" />
               <input className="pe-cmd" value={p.command} onChange={(e) => update(i, 'command', e.target.value)} placeholder="claude --flag" spellCheck={false} />
-              <button className="pe-del" onClick={() => del(i)} title="삭제">🗑</button>
+              <button className="pe-del" onClick={() => del(i)} title="삭제" aria-label="삭제"><WorkbenchIcon name="trash" /></button>
             </div>
           ))}
           <button className="pe-add" onClick={add}>+ 프로필 추가</button>

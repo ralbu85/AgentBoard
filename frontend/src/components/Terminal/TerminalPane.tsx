@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type MouseEvent } from 'react'
+import { WorkbenchIcon } from '../WorkbenchIcon'
 import { useStore, sessionLabel } from '../../store'
 import { api } from '../../api'
 import { useToasts } from '../../toasts'
@@ -131,9 +132,9 @@ export function TerminalPane({ sessionId }: { sessionId?: string }) {
           <button aria-pressed={conversation} disabled={agentSession?.host!=='local'&&!!agentSession?.host} onClick={()=>choose('conversation')} title="에이전트가 쓴 원문을 이 화면 폭에 맞춰 읽기">대화</button>
         </div>}
         {!conversation && <div className="terminal-font-controls" aria-label="터미널 가독성 설정">
-          <button onClick={() => changeReadability({fontSize: readability.fontSize - 1})} disabled={readability.fontSize <= 12} title="터미널 글씨 작게">A−</button>
+          <button className="icon" onClick={() => changeReadability({fontSize: readability.fontSize - 1})} disabled={readability.fontSize <= 12} title="터미널 글씨 작게" aria-label="터미널 글씨 작게"><WorkbenchIcon name="minus" /></button>
           <button onClick={() => changeReadability({fontSize: isMobile ? 12 : 15, lineHeight: 1})} title="기본 글씨 크기와 행간으로">{readability.fontSize}px</button>
-          <button onClick={() => changeReadability({fontSize: readability.fontSize + 1})} disabled={readability.fontSize >= 22} title="터미널 글씨 크게">A+</button>
+          <button className="icon" onClick={() => changeReadability({fontSize: readability.fontSize + 1})} disabled={readability.fontSize >= 22} title="터미널 글씨 크게" aria-label="터미널 글씨 크게"><WorkbenchIcon name="plus" /></button>
           <span className="terminal-width-mode" title={isMobile?'글씨 크기를 유지하고 긴 출력을 화면 폭에 맞춰 줄바꿈합니다.':'세션의 폭은 바꾸지 않습니다. 영역이 좁으면 출력을 그 폭에 맞춰 줄바꿈하고, 비슷하면 살짝 줄여 보여 줍니다.'}>{isMobile?'자동 줄바꿈':'자동 폭'}</span>
         </div>}
       {activeId && (
@@ -144,10 +145,10 @@ export function TerminalPane({ sessionId }: { sessionId?: string }) {
       )}
       {canFullLog && !conversation && (
         <button className="full-log-btn" onClick={openFullLog} title="전체 스크롤백을 뷰어에서 열기">
-          📜 전체 로그
+          <WorkbenchIcon name="log" />전체 로그
         </button>
       )}
-      {activeId && !isMobile && !conversation && <button className="select-text-btn" onMouseDown={e=>e.preventDefault()} onClick={()=>void TM.copySelection(activeId)} title="선택한 텍스트 복사 (Ctrl+C / Cmd+C)">선택 복사</button>}
+      {activeId && !isMobile && !conversation && <button className="select-text-btn" onMouseDown={e=>e.preventDefault()} onClick={()=>void TM.copySelection(activeId)} title="선택한 텍스트 복사 (Ctrl+C / Cmd+C)"><WorkbenchIcon name="copy" />선택 복사</button>}
       </div>
       {fallback === activeId && !conversation && <p className="conversation-fallback">이 세션의 대화 기록을 찾지 못해 터미널로 보여 줍니다. <button className="btn btn-xs" onClick={()=>choose('conversation')}>대화 직접 선택</button></p>}
       {conversation&&activeId?<>
@@ -161,8 +162,8 @@ export function TerminalPane({ sessionId }: { sessionId?: string }) {
           aria-label="맨 아래로"
           title="맨 아래로"
         >
-          <span className="sb-arrow">↓</span>
-          <span className="sb-text"> 맨아래</span>
+          <WorkbenchIcon name="arrow-down" />
+          <span className="sb-text">맨 아래</span>
         </button>
       )}
       </div>}

@@ -48,7 +48,6 @@ it('keeps selection separate from working and completed, and clears only the unr
   await act(async()=>host.querySelector<HTMLButtonElement>('[data-state=working]')!.click())
   let selected=host.querySelector<HTMLButtonElement>('.workspace-session.selected')!
   expect(selected.getAttribute('aria-current')).toBe('true')
-  expect(selected.querySelector('.workspace-selection-mark')?.textContent).toBe('›')
   expect(selected.querySelector('.session-status-badge')?.getAttribute('data-status')).toBe('working')
   act(()=>useStore.getState().applySessionState(serverState(['1'],{'1':{aiState:'idle',completionEvent:'fresh-result'}})))
   selected=host.querySelector<HTMLButtonElement>('.workspace-session.selected')!

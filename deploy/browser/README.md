@@ -1,5 +1,9 @@
 # Isolated browser worker
 
+The app itself launches no browser since the in-app browser was removed (2026-12-12).
+This worker is for scripts that launch one through `backend/browser_security.py`,
+such as `examples/paper-collection`.
+
 The web server must not launch a root browser. `backend/browser_security.py`
 refuses root launches and always enables Chromium's sandbox for local non-root
 launches. Desktop Electron also rejects root and sandbox-disabling switches.

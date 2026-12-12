@@ -1,4 +1,5 @@
 import {memo,useEffect,useMemo,useRef,useState} from 'react'
+import {WorkbenchIcon} from '../WorkbenchIcon'
 import {renderMarkdown} from '../../markdown'
 
 // An agent's conversation from its own transcript: paragraphs, tables and code
@@ -57,7 +58,7 @@ export function conversationItems(entries:Entry[]):Item[]{
   return items
 }
 
-const mark=(run:ToolRun)=>!run.result?'…':run.result.error?'✕':'✓'
+const mark=(run:ToolRun)=>!run.result?'…':<WorkbenchIcon name={run.result.error?'close':'check'}/>
 
 function ToolLine({run,detail}:{run:ToolRun;detail:(run:ToolRun)=>Promise<{input:string;output:string;error:boolean;done:boolean}>}){
   const [open,setOpen]=useState(false),[data,setData]=useState<{input:string;output:string;error:boolean;done:boolean}>(),[error,setError]=useState('')
@@ -88,7 +89,7 @@ function ToolGroup({runs,detail}:{runs:ToolRun[];detail:(run:ToolRun)=>Promise<{
   const last=runs[runs.length-1]
   return <div className={`conversation-tool-group${failed?' failed':''}${running?' running':''}`}>
     <button className="conversation-tool-line" aria-expanded={open} onClick={()=>setOpen(!open)}>
-      <span className="conversation-tool-mark">{running?'…':failed?'✕':'✓'}</span>
+      <span className="conversation-tool-mark">{running?'…':<WorkbenchIcon name={failed?'close':'check'}/>}</span>
       <span className="conversation-tool-name">도구 {runs.length}개</span>
       <span className="conversation-tool-summary">{failed?`${failed}개 실패 · `:''}{open?'':`${last.name} ${last.summary||''}`}</span>
     </button>
@@ -229,7 +230,7 @@ export function ConversationView({sessionId,onUnavailable}:{sessionId:string;onU
     </div>}
     {(away||newer)&&<button className="scroll-bottom-btn" aria-label="맨 아래로" title="맨 아래로"
       onClick={()=>{follow.current=true;area.current?.scrollTo({top:area.current.scrollHeight});setNewer(false);setAway(false)}}>
-      <span className="sb-arrow">↓</span><span className="sb-text">{newer?' 새 메시지':' 맨아래'}</span>
+      <WorkbenchIcon name="arrow-down"/><span className="sb-text">{newer?'새 메시지':'맨 아래'}</span>
     </button>}
   </div>
 }

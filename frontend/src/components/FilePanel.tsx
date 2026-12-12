@@ -1,4 +1,5 @@
 import { KindMark } from './KindMark'
+import { WorkbenchIcon } from './WorkbenchIcon'
 import { kindOfName } from '../fileKinds'
 import {HtmlPreview} from './Viewer/HtmlPreview'
 import { useState, useEffect, useRef, useCallback } from 'react'
@@ -47,18 +48,14 @@ function TreeDir({ dirPath, name, depth, onFileClick, refresh, bump, onUpload, d
     <>
       {depth > 0 && (
         <div className={`tree-row tree-dir${dropDir === dirPath ? ' drop-target' : ''}`} data-dir={dirPath} style={{ paddingLeft: depth * 12 + 4 }} onClick={toggle}>
-          <span className={`tree-arrow ${open ? 'open' : ''}`}>{'▶'}</span>
-          <svg className="tree-icon" width="14" height="14" viewBox="0 0 20 20" fill="none">
-            <path d="M2 5C2 4 3 3 4 3H8L10 5H16C17 5 18 6 18 7V15C18 16 17 17 16 17H4C3 17 2 16 2 15V5Z"
-              fill={open ? 'var(--accent)' : 'none'} opacity={open ? '0.2' : '1'}
-              stroke="var(--accent)" strokeWidth="1.5"/>
-          </svg>
+          <span className={`tree-arrow ${open ? 'open' : ''}`}><WorkbenchIcon name="chevron-right" /></span>
+          <span className="tree-icon"><WorkbenchIcon name="folder" /></span>
           <span className="tree-name tree-dirname">{name}</span>
           <RowActions>
-            <button title="이 폴더에 파일 올리기" onClick={() => onUpload(dirPath)}>⬆</button>
-            <button title="새 폴더" onClick={() => doMkdir(dirPath, bump)}>＋</button>
-            <button title="이름 변경" onClick={() => doRename(dirPath, name, bump)}>✎</button>
-            <button title="삭제" onClick={() => doDelete(dirPath, name, bump)}>🗑</button>
+            <button title="이 폴더에 파일 올리기" aria-label="이 폴더에 파일 올리기" onClick={() => onUpload(dirPath)}><WorkbenchIcon name="upload" /></button>
+            <button title="새 폴더" aria-label="새 폴더" onClick={() => doMkdir(dirPath, bump)}><WorkbenchIcon name="folder-plus" /></button>
+            <button title="이름 변경" aria-label="이름 변경" onClick={() => doRename(dirPath, name, bump)}><WorkbenchIcon name="pencil" /></button>
+            <button title="삭제" aria-label="삭제" onClick={() => doDelete(dirPath, name, bump)}><WorkbenchIcon name="trash" /></button>
           </RowActions>
         </div>
       )}
@@ -75,9 +72,9 @@ function TreeDir({ dirPath, name, depth, onFileClick, refresh, bump, onUpload, d
             <span className="tree-name">{entry.name}</span>
             <span className="tree-size">{fmtSize(entry.size)}</span>
             <RowActions>
-              <button title="다운로드" onClick={() => downloadFile(full)}>⬇</button>
-              <button title="이름 변경" onClick={() => doRename(full, entry.name, bump)}>✎</button>
-              <button title="삭제" onClick={() => doDelete(full, entry.name, bump)}>🗑</button>
+              <button title="다운로드" aria-label="다운로드" onClick={() => downloadFile(full)}><WorkbenchIcon name="download" /></button>
+              <button title="이름 변경" aria-label="이름 변경" onClick={() => doRename(full, entry.name, bump)}><WorkbenchIcon name="pencil" /></button>
+              <button title="삭제" aria-label="삭제" onClick={() => doDelete(full, entry.name, bump)}><WorkbenchIcon name="trash" /></button>
             </RowActions>
           </div>
         )
@@ -375,31 +372,23 @@ export function FilePanel({ initialPath, onClose }: Props) {
     return (
       <div className="file-viewer">
         <div className="file-viewer-header">
-          <button className="fv-btn fv-back" onClick={() => setPreview(null)}>
-            <svg width="20" height="20" viewBox="0 0 20 20" fill="none"><path d="M12 4L6 10L12 16" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>
-          </button>
+          <button className="fv-btn fv-back" onClick={() => setPreview(null)} aria-label="목록으로"><WorkbenchIcon name="chevron-left" /></button>
           <div className="fv-title">
             <span className="fv-name">{preview.name}</span>
             <span className="fv-lang">{preview.lang?.toUpperCase() || preview.type.toUpperCase()}</span>
           </div>
           <div className="fv-header-actions">
             {preview.type !== 'pdf' && preview.type !== 'image' && (
-              <button className="fv-btn" title="Copy" onClick={() => {
+              <button className="fv-btn" title="내용 복사" aria-label="내용 복사" onClick={() => {
                 navigator.clipboard.writeText(preview.content).catch(() => {})
-              }}>
-                <svg width="18" height="18" viewBox="0 0 20 20" fill="none"><rect x="6" y="6" width="10" height="10" rx="1.5" stroke="currentColor" strokeWidth="1.5"/><path d="M4 14V4h10" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/></svg>
-              </button>
+              }}><WorkbenchIcon name="copy" /></button>
             )}
-            <button className="fv-btn" title="Download" onClick={() => {
+            <button className="fv-btn" title="내려받기" aria-label="내려받기" onClick={() => {
               if (preview.type === 'pdf' || preview.type === 'image') {
                 downloadFile(new URL(preview.content, location.origin).searchParams.get('path') || '')
               } else downloadText(preview.name, preview.content)
-            }}>
-              <svg width="18" height="18" viewBox="0 0 20 20" fill="none"><path d="M10 3v10m0 0l-3-3m3 3l3-3M4 15v1a1 1 0 001 1h10a1 1 0 001-1v-1" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/></svg>
-            </button>
-            <button className="fv-btn fv-close" onClick={onClose}>
-              <svg width="20" height="20" viewBox="0 0 20 20" fill="none"><path d="M5 5L15 15M15 5L5 15" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/></svg>
-            </button>
+            }}><WorkbenchIcon name="download" /></button>
+            <button className="fv-btn fv-close" onClick={onClose} aria-label="닫기"><WorkbenchIcon name="close" /></button>
           </div>
         </div>
         <div className="fv-body">
@@ -436,21 +425,13 @@ export function FilePanel({ initialPath, onClose }: Props) {
       onDrop={onDrop}
     >
       <div className="fp-header">
-        <div className="fp-folder" title={path}>📁 {folder}</div>
-        <button className="fv-btn" onClick={bump} title="파일 목록 새로고침">↻</button>
-        <button className="fv-btn" onClick={showDiff} title="변경사항 (git diff)">⇄</button>
-        <button className="fv-btn" onClick={newFile} title="새 파일">
-          <svg width="14" height="14" viewBox="0 0 20 20" fill="none"><path d="M5 2H12L16 6V18H5C4 18 3 17 3 16V4C3 3 4 2 5 2Z" stroke="currentColor" strokeWidth="1.5"/><path d="M10 9V14M7.5 11.5H12.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/></svg>
-        </button>
-        <button className="fv-btn file-newfolder-btn" onClick={() => doMkdir(initialPath, bump)} title="새 폴더">
-          <svg width="14" height="14" viewBox="0 0 20 20" fill="none"><path d="M2 5C2 4 3 3 4 3H8L10 5H16C17 5 18 6 18 7V15C18 16 17 17 16 17H4C3 17 2 16 2 15V5Z" stroke="currentColor" strokeWidth="1.5"/><path d="M10 9V13M8 11H12" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/></svg>
-        </button>
-        <button className="fv-btn file-upload-btn" onClick={() => pick(initialPath)} title="이 워크스페이스 폴더에 파일 올리기 (폴더에 바로 올리려면 폴더 줄의 ⬆, 또는 파일을 그 폴더에 끌어다 놓기)">
-          <svg width="14" height="14" viewBox="0 0 20 20" fill="none"><path d="M10 14V4M10 4L6 8M10 4L14 8M4 16H16" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>
-        </button>
-        <button className="fv-btn" onClick={onClose} title="Close">
-          <svg width="14" height="14" viewBox="0 0 20 20" fill="none"><path d="M5 5L15 15M15 5L5 15" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/></svg>
-        </button>
+        <div className="fp-folder" title={path}><WorkbenchIcon name="folder" />{folder}</div>
+        <button className="fv-btn" onClick={bump} title="파일 목록 새로고침" aria-label="파일 목록 새로고침"><WorkbenchIcon name="refresh" /></button>
+        <button className="fv-btn" onClick={showDiff} title="변경사항 (git diff)" aria-label="변경사항"><WorkbenchIcon name="diff" /></button>
+        <button className="fv-btn" onClick={newFile} title="새 파일" aria-label="새 파일"><WorkbenchIcon name="file-plus" /></button>
+        <button className="fv-btn file-newfolder-btn" onClick={() => doMkdir(initialPath, bump)} title="새 폴더" aria-label="새 폴더"><WorkbenchIcon name="folder-plus" /></button>
+        <button className="fv-btn file-upload-btn" onClick={() => pick(initialPath)} title="이 워크스페이스 폴더에 파일 올리기 (폴더에 바로 올리려면 폴더 줄의 올리기 단추, 또는 파일을 그 폴더에 끌어다 놓기)" aria-label="파일 올리기"><WorkbenchIcon name="upload" /></button>
+        <button className="fv-btn" onClick={onClose} title="닫기" aria-label="파일 탐색기 닫기"><WorkbenchIcon name="close" /></button>
         <input ref={fileInputRef} type="file" multiple style={{ display: 'none' }} onChange={handleUpload} />
       </div>
       {dropDir && <div className="fp-drop-overlay">놓으면 「{dropDir.split('/').filter(Boolean).pop() || dropDir}」 폴더에 올립니다</div>}

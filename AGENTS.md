@@ -1,7 +1,7 @@
 # Browser safety for this workspace
 
 Browser execution must use a non-root account with Chromium/Electron sandboxing
-explicitly enabled. This applies to UI tests as well as the in-app browser.
+explicitly enabled. This applies to UI tests and to any script that launches a browser.
 Never use `--no-sandbox`, disable namespace/seccomp sandboxes, or weaken the
 host/container security policy to make a browser start. Use the dedicated worker
 in `deploy/browser` or a sandbox-capable desktop environment. If neither is

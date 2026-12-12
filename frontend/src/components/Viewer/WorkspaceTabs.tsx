@@ -8,8 +8,8 @@ import { WorkbenchIcon } from '../WorkbenchIcon'
 import { SessionStatusBadge } from '../SessionStatusBadge'
 import { sessionStatus } from '../../sessionStatus'
 
-const isFile = (tab: ViewerTab) => tab.type !== 'terminal' && tab.type !== 'browser'
-const kinds: Record<ViewerTab['type'], string> = {terminal:'터미널',browser:'웹',pdf:'PDF',notebook:'노트북',markdown:'문서',code:'코드',latex:'LaTeX',image:'이미지',diff:'변경사항'}
+const isFile = (tab: ViewerTab) => tab.type !== 'terminal'
+const kinds: Record<ViewerTab['type'], string> = {terminal:'터미널',pdf:'PDF',notebook:'노트북',markdown:'문서',code:'코드',latex:'LaTeX',image:'이미지',diff:'변경사항'}
 
 interface Props {
   tabs: ViewerTab[]
@@ -82,7 +82,7 @@ export function WorkspaceTabs({tabs, paneIds, activeId, onSelect, onClose, onDro
     window.addEventListener('resize',place)
     return()=>{document.removeEventListener('pointerdown',outside);document.removeEventListener('keydown',escape,true);window.removeEventListener('resize',place)}
   },[open])
-  const filtered=tabs.filter(t=>(filter==='all'||filter==='terminal'&&t.type==='terminal'||filter==='file'&&isFile(t)||filter==='browser'&&t.type==='browser')&&`${title(t)} ${detail(t)}`.toLocaleLowerCase().includes(query.toLocaleLowerCase()))
+  const filtered=tabs.filter(t=>(filter==='all'||filter==='terminal'&&t.type==='terminal'||filter==='file'&&isFile(t))&&`${title(t)} ${detail(t)}`.toLocaleLowerCase().includes(query.toLocaleLowerCase()))
   const savedFiles=tabs.filter(t=>isFile(t)&&!t.dirty&&t.id!==activeId)
 
   return <div className="vtab-bar">
@@ -117,7 +117,7 @@ export function WorkspaceTabs({tabs, paneIds, activeId, onSelect, onClose, onDro
       <div className="workspace-tabs-heading"><strong>열린 탭 <span>{tabs.length}</span></strong><button onClick={closeMenu} aria-label="탭 목록 닫기"><WorkbenchIcon name="close" /></button></div>
       <input ref={input} className="workspace-tabs-search" aria-label="탭 검색" placeholder="탭 이름 또는 경로 검색" value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&filtered.length){onSelect(filtered[0].id);setOpen(false)}}}/>
       <div className="workspace-tabs-filters" aria-label="탭 종류">
-        {[['all','전체'],['terminal','터미널'],['file','파일'],['browser','웹']].map(([id,label])=><button key={id} aria-pressed={filter===id} onClick={()=>setFilter(id)}>{label} <span>{tabs.filter(t=>id==='all'||id==='terminal'&&t.type==='terminal'||id==='file'&&isFile(t)||id==='browser'&&t.type==='browser').length}</span></button>)}
+        {[['all','전체'],['terminal','터미널'],['file','파일']].map(([id,label])=><button key={id} aria-pressed={filter===id} onClick={()=>setFilter(id)}>{label} <span>{tabs.filter(t=>id==='all'||id==='terminal'&&t.type==='terminal'||id==='file'&&isFile(t)).length}</span></button>)}
       </div>
       <div className="workspace-tabs-list">
         {filtered.map(t=>{const status=activity(t);return <div key={t.id} className={`workspace-tab-row ${t.id===activeId?'selected':''}`}>

@@ -478,7 +478,7 @@ function InlineBar({mode, onCommit, onCancel, onDelete, onSource}: {
   const keep = (e: React.MouseEvent) => e.preventDefault()   // buttons must not take the caret out of the text
   return <div className="md-block-editor-bar">
     <button className="primary" onMouseDown={keep} onClick={() => onCommit()}>저장</button>
-    <button onMouseDown={keep} onClick={() => onCommit('add')}>＋ 아래에 추가</button>
+    <button onMouseDown={keep} onClick={() => onCommit('add')}><WorkbenchIcon name="plus"/>아래에 추가</button>
     {mode === 'edit' && <button onMouseDown={keep} onClick={onDelete}>삭제</button>}
     <button onMouseDown={keep} onClick={onSource} title="이 블록을 마크다운 원문으로 고칩니다 (굵게·링크·수식 넣기)">원문</button>
     <button onMouseDown={keep} onClick={onCancel} title="이번 수정을 버립니다">취소</button>
@@ -522,7 +522,7 @@ function BlockEditor({editor, onDraft, onCommit, onCancel, onDelete}: {
       }}/>
     <div className="md-block-editor-bar">
       <button className="primary" onMouseDown={keep} onClick={() => onCommit(value())}>저장</button>
-      <button onMouseDown={keep} onClick={() => onCommit(value(), 'add')}>＋ 아래에 추가</button>
+      <button onMouseDown={keep} onClick={() => onCommit(value(), 'add')}><WorkbenchIcon name="plus"/>아래에 추가</button>
       {editor.mode === 'edit' && <button onMouseDown={keep} onClick={onDelete}>삭제</button>}
       <button onMouseDown={keep} onClick={onCancel} title="이번 수정을 버립니다">취소</button>
       <span className="md-block-editor-hint">{multiline ? `${MOD}+S 저장 · ${MOD}+Enter 아래에 추가 · Esc 닫기` : `Enter 저장 · Shift+Enter 줄바꿈 · ${MOD}+Enter 아래에 추가 · Esc 닫기`}</span>

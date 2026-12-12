@@ -2,23 +2,18 @@
   "name": "agentboard-desktop",
   "version": "0.1.0",
   "private": true,
-  "description": "AgentBoard desktop with local Chromium tabs",
+  "description": "AgentBoard desktop app",
   "author": "AgentBoard contributors",
   "main": "main.cjs",
   "scripts": {
     "start": "electron .",
     "pack": "electron-builder --dir",
     "dist": "electron-builder",
-    "test": "node --test test/*.test.cjs",
-    "test:integration": "node test/integration.cjs"
-  },
-  "dependencies": {
-    "ws": "8.23.2"
+    "test": "node --test test/*.test.cjs"
   },
   "devDependencies": {
     "electron": "44.12.2",
-    "electron-builder": "26.15.3",
-    "playwright-core": "1.58.0"
+    "electron-builder": "26.15.3"
   },
   "build": {
     "appId": "dev.agentboard.desktop",

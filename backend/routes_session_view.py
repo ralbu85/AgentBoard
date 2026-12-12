@@ -22,25 +22,23 @@ def read_state():
     if not STATE_FILE.exists():
         return {'revision': 0, 'visibility': {}, 'orders': {}}
     try:
-        return json.loads(STATE_FILE.read_text())
+        state = json.loads(STATE_FILE.read_text())
     except (ValueError, OSError) as exc:
         raise HTTPException(503, '세션 탭 설정을 읽을 수 없습니다.') from exc
-
-
-class BrowserHistory(BaseModel):
-    history: list[Text] = Field(default_factory=list, max_length=50)
-    index: int = Field(default=-1, ge=-1, le=49)
+    # Web tabs were removed with the in-app browser; a list saved before keeps none.
+    for key, tabs in state.get('tabs', {}).items():
+        state['tabs'][key] = [t for t in tabs if t.get('type') != 'browser']
+    return state
 
 
 class SharedTab(BaseModel):
     """A tab as every device opens it: where it points, never what it holds."""
     id: str = Field(min_length=1, max_length=4096)
-    type: Literal['code', 'markdown', 'latex', 'pdf', 'image', 'notebook', 'browser']
+    type: Literal['code', 'markdown', 'latex', 'pdf', 'image', 'notebook']
     path: str = Field(default='', max_length=4096)
     name: str = Field(default='', max_length=512)
     lang: str = Field(default='', max_length=64)
     content: str = Field(default='', max_length=8192)  # a PDF's or image's address
-    browser: BrowserHistory | None = None
 
 
 class Change(BaseModel):
@@ -160,7 +158,7 @@ def change_workspaces(state, body: Change):
 
 def same_tab(tabs, tab):
     """Where this tab already is: the same id, or the same file."""
-    return next((i for i, t in enumerate(tabs) if t['id'] == tab['id'] or (tab['type'] != 'browser' and t.get('path') == tab['path'] and t['type'] != 'browser')), -1)
+    return next((i for i, t in enumerate(tabs) if t['id'] == tab['id'] or t.get('path') == tab['path']), -1)
 
 
 def commit(state, announce=True):

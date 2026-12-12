@@ -19,13 +19,12 @@ describe('sharing a tab', () => {
 describe('tabs another device changed', () => {
   const a = file('/p/a.py'), b = file('/p/b.md', { type: 'markdown' })
   it('opens what was opened elsewhere, reading text files from disk', () => {
-    const page: ViewerTab = { id: 'browser:1', path: 'browser:1', name: 'example.com', type: 'browser', lang: '', content: '', browser: { history: ['https://example.com/'], index: 0 } }
     const pdf = file('/p/c.pdf', { type: 'pdf', content: '/api/file-raw?path=%2Fp%2Fc.pdf' })
-    const { tabs, added } = mergeShared([a], [entry(a), entry(b), entry(page), entry(pdf)])
-    expect(tabs.map(t => t.id)).toEqual(['/p/a.py', '/p/b.md', 'browser:1', '/p/c.pdf'])
+    const { tabs, added } = mergeShared([a], [entry(a), entry(b), entry(pdf)])
+    expect(tabs.map(t => t.id)).toEqual(['/p/a.py', '/p/b.md', '/p/c.pdf'])
     expect(tabs[0]).toBe(a)
-    expect(added.map(t => [t.id, !!t.pending])).toEqual([['/p/b.md', true], ['browser:1', false], ['/p/c.pdf', false]])
-    expect(tabs[3].content).toBe('/api/file-raw?path=%2Fp%2Fc.pdf')
+    expect(added.map(t => [t.id, !!t.pending])).toEqual([['/p/b.md', true], ['/p/c.pdf', false]])
+    expect(tabs[2].content).toBe('/api/file-raw?path=%2Fp%2Fc.pdf')
   })
   it('closes what was closed elsewhere, except a tab still being edited here', () => {
     const editing = file('/p/c.py', { dirty: true })
@@ -44,11 +43,5 @@ describe('tabs another device changed', () => {
       .toEqual(['terminal:1', '/p/b.md', 'terminal:2', '/p/a.py', 'diff:/p'])
     expect(mergeShared(local, [{ id: 'terminal:2', type: 'terminal' }, entry(b), entry(a)]).tabs.map(t => t.id))
       .toEqual(['terminal:1', 'terminal:2', '/p/b.md', '/p/a.py', 'diff:/p'])
-  })
-  it('follows a page navigated on another device', () => {
-    const page: ViewerTab = { id: 'browser:1', path: 'browser:1', name: 'a.test', type: 'browser', lang: '', content: '', browser: { history: ['https://a.test/'], index: 0 } }
-    const moved = { ...entry(page), name: 'b.test', browser: { history: ['https://a.test/', 'https://b.test/'], index: 1 } }
-    expect(mergeShared([page], [moved]).tabs[0]).toMatchObject({ name: 'b.test', browser: { index: 1 } })
-    expect(mergeShared([page], [entry(page)]).tabs[0]).toBe(page)
   })
 })

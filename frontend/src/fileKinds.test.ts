@@ -14,7 +14,6 @@ it('names a file by what it is, with one colour per family', () => {
   expect(kindOfName('build.gradle')).toMatchObject({mark: 'GRAD', family: 'code'})
   expect(kindOfName('Makefile')).toMatchObject({mark: 'FILE', family: 'plain'})
   const tab = (t: Partial<ViewerTab>) => ({id: 'x', name: 'x', path: '/x', content: '', type: 'code', lang: '', ...t}) as ViewerTab
-  expect(kindOfTab(tab({type: 'browser', name: 'example.org'})).mark).toBe('WEB')
   expect(kindOfTab(tab({type: 'diff'})).mark).toBe('DIFF')
   expect(kindOfTab(tab({id: 'log:3', name: '전체 로그'})).mark).toBe('LOG')
 })

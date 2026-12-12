@@ -34,10 +34,10 @@ def test_another_site_cannot_type_into_a_terminal():
     assert client.get('/api/file', headers={'sec-fetch-site': 'cross-site'}).status_code == 200
 
 
-def test_the_app_its_desktop_relay_and_agents_still_get_in():
+def test_the_app_older_browsers_and_agents_still_get_in():
     client = app()
     for headers in [{'sec-fetch-site': 'same-origin', 'origin': 'https://agent.tail.ts.net'},
-                    {'origin': 'https://agent.tail.ts.net'},   # the desktop relay (Node): Origin, no Fetch Metadata
+                    {'origin': 'https://agent.tail.ts.net'},   # a browser without Fetch Metadata: Origin only
                     {}]:                                       # remote agents and CLI tools: no Origin
         assert client.post('/api/input', headers=headers).status_code == 200
         with client.websocket_connect('wss://agent.tail.ts.net/ws', headers=headers) as socket:

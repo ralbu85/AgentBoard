@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
+import { WorkbenchIcon } from '../WorkbenchIcon'
 import { api } from '../../api'
 import { useStore } from '../../store'
 import { CLEAN_TERMINAL, spawnAndFocus } from '../../spawn'
@@ -68,7 +69,7 @@ export function SpawnModal({ open, onClose }: Props) {
                 title={f} onClick={() => setCwd(f)}>{f.split('/').pop() || f}</button>)}
             </div>}
             <button type="button" className="spawn-options-toggle" aria-expanded={advanced} onClick={() => setAdvanced(!advanced)}>
-              {advanced ? '▾' : '▸'} 고급 옵션 · 서버 / 실행 명령
+              <WorkbenchIcon name={advanced ? 'chevron-down' : 'chevron-right'} /> 고급 옵션 · 서버 / 실행 명령
             </button>
             {advanced && <div className="spawn-options">
               <label className="spawn-label" htmlFor="spawn-host">실행 서버</label>

@@ -9,7 +9,6 @@ import { notifyActive } from '../../ws'
 import { api } from '../../api'
 import { FileContent, type Memo, type SelectionInfo } from './FileContent'
 import { PdfViewer } from '../PdfViewer'
-import { BrowserPane } from './BrowserPane'
 import { WorkbenchIcon } from '../WorkbenchIcon'
 import { DocSurface } from './DocSurface'
 import { useFileChanges } from './docSync'
@@ -229,7 +228,7 @@ function LeafPane({ node, tabs, activeTabId, split, onClose, onSelect, onMove, o
 
   const [copied, setCopied] = useState(false)
   const copyContent = async () => {
-    if (!activeTab || activeTab.type === 'terminal' || activeTab.type === 'browser' || activeTab.type === 'pdf' || activeTab.type === 'image') return
+    if (!activeTab || activeTab.type === 'terminal' || activeTab.type === 'pdf' || activeTab.type === 'image') return
     try { await navigator.clipboard.writeText(activeTab.content); setCopied(true); setTimeout(() => setCopied(false), 1500) } catch {}
   }
 
@@ -255,25 +254,27 @@ function LeafPane({ node, tabs, activeTabId, split, onClose, onSelect, onMove, o
           <button className="vtab-action vtab-action-split" title="상하 분할 (선택한 탭을 아래로)" aria-label="상하 분할" disabled={node.tabIds.length<2} onClick={()=>activeTab&&onMove(activeTab.id,node.id,'bottom')}><WorkbenchIcon name="split-down"/></button>
           {split&&<button className="vtab-action vtab-action-split" title="분할 합치기" aria-label="분할 합치기" onClick={onMerge}><WorkbenchIcon name="merge"/></button>}
           {isTextTab && <button className="vtab-action" onClick={copyContent} title="내용 복사" aria-label="내용 복사"><WorkbenchIcon name={copied ? 'check' : 'copy'}/></button>}
-          {activeTab?.type !== 'terminal' && activeTab?.type !== 'browser' && <button className="vtab-action" onClick={() => void downloadTab()} title="내려받기" aria-label="내려받기"><WorkbenchIcon name="download"/></button>}
-          {activeTab?.type !== 'terminal' && activeTab?.type !== 'browser' && !followsDisk && <button className="vtab-action" onClick={refreshTab} title="다시 불러오기" aria-label="다시 불러오기"><WorkbenchIcon name="refresh"/></button>}
+          {activeTab?.type !== 'terminal' && <button className="vtab-action" onClick={() => void downloadTab()} title="내려받기" aria-label="내려받기"><WorkbenchIcon name="download"/></button>}
+          {activeTab?.type !== 'terminal' && !followsDisk && <button className="vtab-action" onClick={refreshTab} title="다시 불러오기" aria-label="다시 불러오기"><WorkbenchIcon name="refresh"/></button>}
           {isTextTab && memos.length > 0 && (
             <MemoChatButton ownerKey={ownerKey} count={memos.length} disabled={notesBusy} compose={memoRequest} />
           )}
         </div>
       } />
+      {/* The tab strip sits on the frame; what the tab shows is one sheet under it. */}
+      <div className="pane-sheet">
       <div className="viewer-body">
-      <div ref={contentRef} className={`viewer-content ${activeTab?.type === 'terminal' ? 'terminal-tab-content' : activeTab?.type === 'browser' ? 'browser-tab-content' : ''}`} onClick={e => {
+      <div ref={contentRef} className={`viewer-content ${activeTab?.type === 'terminal' ? 'terminal-tab-content' : ''}`} onClick={e => {
         setCtxMenu(null)
         const link=(e.target as HTMLElement).closest('a')
         const href=link?.getAttribute('href')
-        if(activeTab?.type!=='browser'&&href&&/^https?:\/\//i.test(href)&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&!e.altKey){e.preventDefault();if(activeTab)onSelect(node.id,activeTab.id);useStore.getState().openBrowser(href,ownerKey)}
+        // A web link opens in a new tab of the browser, never in place of the app.
+        if(href&&/^https?:\/\//i.test(href)&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&!e.altKey){e.preventDefault();window.open(href,'_blank','noopener,noreferrer')}
       }}>
         {!activeTab ? <div className="viewer-empty">Drop here</div>
           : activeTab.pending ? <div className="viewer-empty">불러오는 중…</div>
           : activeTab.missing ? <div className="viewer-empty">파일을 읽지 못했습니다. 지워졌거나 옮겨졌을 수 있습니다.<br/>{activeTab.path}</div>
           : activeTab.type === 'terminal' ? <TerminalTab key={activeTab.sessionId} sessionId={activeTab.sessionId!} />
-          : activeTab.type === 'browser' ? <BrowserPane key={activeTab.id} tab={activeTab} ownerKey={ownerKey} />
           : activeTab.type === 'diff' ? <DiffView diff={activeTab.content} />
           : activeTab.type === 'pdf' ? <PdfViewer key={activeTab.id} url={activeTab.content} path={activeTab.path.startsWith('/') ? activeTab.path : undefined} viewState={activeTab.viewState} onViewChange={rememberView} mark={<KindMark kind={kindOfTab(activeTab)}/>} />
           : activeTab.type === 'image' ? <FileContent content={fileChanges ? `${activeTab.content}&_v=${fileChanges}` : activeTab.content} type="image" lang="" mark={<KindMark kind={kindOfTab(activeTab)}/>} />
@@ -285,7 +286,7 @@ function LeafPane({ node, tabs, activeTabId, split, onClose, onSelect, onMove, o
       {dropZone&&<div className={`pane-drop-overlay pane-drop-${dropZone}`}>{dropZone==='center'?'이 화면으로 탭 이동':'여기에 화면 분할'}</div>}
       {ctxMenu && (
         <div className="ctx-menu" style={{ left: ctxMenu.x, top: ctxMenu.y }} onClick={e => e.stopPropagation()}>
-          <button className="ctx-menu-item" disabled={notesBusy} onClick={addNoteFromCtx}>＋ 메모 추가</button>
+          <button className="ctx-menu-item" disabled={notesBusy} onClick={addNoteFromCtx}><WorkbenchIcon name="plus"/>메모 추가</button>
         </div>
       )}
       {selInfo && (
@@ -302,6 +303,7 @@ function LeafPane({ node, tabs, activeTabId, split, onClose, onSelect, onMove, o
           ))}
         </div>
       )}
+      </div>
     </div>
   )
 }

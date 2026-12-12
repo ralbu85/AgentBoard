@@ -6,19 +6,20 @@ import { ProfileEditor } from './SpawnModal/ProfileEditor'
 import { WorkspaceModal } from './Sidebar/WorkspaceModal'
 import { pushSupported, notificationsEnabled, enableNotifications, disableNotifications } from '../push'
 import { useToasts } from '../toasts'
+import { WorkbenchIcon } from './WorkbenchIcon'
 
 interface Props {
   onToggleSidebar: () => void
 }
 
-const ACTIVE_STATE_DISPLAY: Record<string, { label: string; icon: string; cls: string }> = {
-  working:   { label: '작업 중', icon: '●', cls: 'badge-working' },
-  waiting:   { label: '입력 대기',   icon: '◆', cls: 'badge-waiting' },
-  completed: { label: '완료',     icon: '✓', cls: 'badge-done' },
-  idle:      { label: '대기',     icon: '○', cls: 'badge-idle' },
-  disconnected: { label: '연결 끊김', icon: '○', cls: 'badge-offline' },
-  running: { label: '확인 중', icon: '○', cls: 'badge-idle' },
-  stopped:   { label: '종료',  icon: '■', cls: 'badge-stopped' },
+const ACTIVE_STATE_DISPLAY: Record<string, { label: string; cls: string }> = {
+  working:   { label: '작업 중', cls: 'badge-working' },
+  waiting:   { label: '입력 대기', cls: 'badge-waiting' },
+  completed: { label: '완료', cls: 'badge-done' },
+  idle:      { label: '대기', cls: 'badge-idle' },
+  disconnected: { label: '연결 끊김', cls: 'badge-offline' },
+  running: { label: '확인 중', cls: 'badge-idle' },
+  stopped:   { label: '종료', cls: 'badge-stopped' },
 }
 
 export function Header({ onToggleSidebar }: Props) {
@@ -85,35 +86,35 @@ export function Header({ onToggleSidebar }: Props) {
     <header className="header">
       <div className="header-left">
         <button className="btn btn-icon" onClick={onToggleSidebar} title="워크스페이스 열기/닫기 (Ctrl+B)" aria-label="워크스페이스 열기/닫기">
-          ☰
+          <WorkbenchIcon name="sidebar" />
         </button>
         <span id="status-dot" className={`status-dot ${connection==='online'?'':'off'}`} title={connection==='online'?'서버 연결됨':'서버 재연결 중'} />
         <span className="logo">AgentBoard</span>
       </div>
       <div className="header-center">
-        {counts.working > 0 && <span className="badge badge-working">● {counts.working} 작업 중</span>}
-        {counts.waiting > 0 && <span className="badge badge-waiting">◆ {counts.waiting} 입력 대기</span>}
-        {counts.idle > 0 && <span className="badge badge-idle">○ {counts.idle} 대기</span>}
+        {counts.working > 0 && <span className="badge badge-working"><b>{counts.working}</b> 작업 중</span>}
+        {counts.waiting > 0 && <span className="badge badge-waiting"><b>{counts.waiting}</b> 입력 대기</span>}
+        {counts.idle > 0 && <span className="badge badge-idle"><b>{counts.idle}</b> 대기</span>}
       </div>
       {activeDisplay && (
         <div className={`header-active-state ${activeDisplay.cls}`}>
           {activeHostLabel && <span className="header-host-label">{activeHostLabel}</span>}
-          <span>{activeDisplay.icon}</span> {activeDisplay.label}
+          {activeDisplay.label}
         </div>
       )}
       <div className="header-right">
-        <button className="btn" title="인앱 브라우저 탭 열기" onClick={()=>useStore.getState().openBrowser()}>◎ 웹</button>
         {canNotify && (
           <button
             className={`btn btn-icon ${notif ? 'notif-on' : ''}`}
             onClick={toggleNotif}
             title={notif ? '알림 켜짐 (클릭해서 끄기)' : '알림 켜기 — 입력 대기/완료 시 푸시'}
+            aria-label={notif ? '알림 끄기' : '알림 켜기'} aria-pressed={notif}
           >
-            {notif ? '🔔' : '🔕'}
+            <WorkbenchIcon name={notif ? 'bell' : 'bell-off'} />
           </button>
         )}
-        <button className="btn" onClick={() => setShowScan(true)} title="전체 세션 관리 및 외부 tmux 세션 찾기">세션 관리</button>
-        <button className="btn btn-primary" onClick={handleSpawn}>＋ 터미널</button>
+        <button className="btn btn-ghost" onClick={() => setShowScan(true)} title="전체 세션 관리 및 외부 tmux 세션 찾기"><WorkbenchIcon name="list" />세션 관리</button>
+        <button className="btn btn-primary" onClick={handleSpawn}><WorkbenchIcon name="plus" />터미널</button>
       </div>
 
       <SpawnModal open={spawnOpen} onClose={closeSpawn} />

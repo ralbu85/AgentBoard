@@ -14,11 +14,8 @@ from .routes_session import router as session_router
 from .routes_session_view import router as session_view_router
 from .routes_session_state import router as session_state_router
 from .routes_conversation import router as conversation_router
-from .routes_browser import router as browser_router
-from .routes_desktop import router as desktop_router
 from .routes_notebook import router as notebook_router
 from .notebooks import manager as notebook_manager
-from .browser import manager as browser_manager
 from .routes_file import router as file_router
 from .routes_preview import router as preview_router
 from .routes_tex import router as tex_router
@@ -63,7 +60,6 @@ async def lifespan(app: FastAPI):
     notebook_reaper.cancel()
     await asyncio.gather(notebook_reaper, return_exceptions=True)
     await notebook_manager.shutdown()
-    await browser_manager.shutdown()
     await transcriber.stop()
     await streamer.stop_all()
     await tunnel.stop()
@@ -77,8 +73,6 @@ app.include_router(session_router)
 app.include_router(session_view_router)
 app.include_router(session_state_router)
 app.include_router(conversation_router)
-app.include_router(browser_router)
-app.include_router(desktop_router)
 app.include_router(notebook_router)
 app.include_router(file_router)
 app.include_router(preview_router)

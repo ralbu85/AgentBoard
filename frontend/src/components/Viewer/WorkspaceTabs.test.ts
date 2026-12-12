@@ -7,7 +7,7 @@ import {useStore} from '../../store'
 
 let root: Root, host: HTMLDivElement
 const tab=(id:string,type:ViewerTab['type']='code',dirty=false):ViewerTab=>({id,name:id,path:'/project/'+id,content:'',type,lang:'',dirty})
-const tabs=[tab('current.py'),tab('saved.py'),tab('draft.py','code',true),tab('terminal:1','terminal'),tab('browser:1','browser')]
+const tabs=[tab('current.py'),tab('saved.py'),tab('draft.py','code',true),tab('terminal:1','terminal')]
 beforeEach(()=>{
   ;(globalThis as any).IS_REACT_ACT_ENVIRONMENT=true
   vi.stubGlobal('ResizeObserver',class {observe(){} disconnect(){}})
@@ -54,7 +54,7 @@ it('shows the same activity on tabs and their menu while keeping selection and u
   act(()=>useStore.setState({connection:'offline'}))
   expect(host.querySelector('.session-status-badge')?.getAttribute('data-status')).toBe('disconnected')
 })
-it('filters the workspace list and protects active, dirty, terminal, and browser tabs from file cleanup',()=>{
+it('filters the workspace list and protects active, dirty and terminal tabs from file cleanup',()=>{
   const {onClose}=mount()
   const popup=document.querySelector('.workspace-tabs-popup')!
   const fileFilter=Array.from(popup.querySelectorAll<HTMLButtonElement>('.workspace-tabs-filters button')).find(b=>b.textContent?.startsWith('파일'))!

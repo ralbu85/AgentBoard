@@ -38,7 +38,7 @@ def foreign_request(headers) -> bool:
     site = headers.get('sec-fetch-site')
     if site:
         return site not in ('same-origin', 'none')
-    return not same_origin(headers)   # browsers without Fetch Metadata, and the desktop relay
+    return not same_origin(headers)   # browsers without Fetch Metadata
 
 
 class OriginGuard:

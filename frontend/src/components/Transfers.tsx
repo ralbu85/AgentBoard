@@ -1,4 +1,5 @@
 import {useEffect, useState} from 'react'
+import { WorkbenchIcon } from './WorkbenchIcon'
 import {activeUploads, cancelAll, cancelUpload, clearFinished, retryUpload, settleExisting, useTransfers, type Upload} from '../transfers'
 import {useToasts} from '../toasts'
 
@@ -44,7 +45,7 @@ export function Transfers() {
           <span className="transfer-name" title={u.path || `${u.dir}/${u.name}`}>{u.name}</span>
           <span className="transfer-where">→ {folder(u.dir)}</span>
           <span className="transfer-state">{STATUS[u.status]}{u.status === 'sending' && u.size ? ` ${Math.floor((u.sent + u.piece) / u.size * 100)}%` : ''} · {size(u.size)}</span>
-          {(u.status === 'waiting' || u.status === 'sending' || u.status === 'retrying') && <button className="transfer-x" title="이 파일 취소" onClick={() => cancelUpload(u.id)}>✕</button>}
+          {(u.status === 'waiting' || u.status === 'sending' || u.status === 'retrying') && <button className="transfer-x" title="이 파일 취소" aria-label="이 파일 취소" onClick={() => cancelUpload(u.id)}><WorkbenchIcon name="close" /></button>}
         </div>
         {u.status === 'exists' && <div className="transfer-ask">
           <button className="btn btn-xs" onClick={() => settleExisting(u.id, 'replace')}>덮어쓰기</button>

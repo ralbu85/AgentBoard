@@ -6,6 +6,7 @@ import { FilePanel } from '../FilePanel'
 import * as TM from './TerminalManager'
 import { isMobileInputDevice } from './inputDevice'
 import { inserters, startVoice, stopVoice, useVoice, voiceAvailable } from './voiceInput'
+import { WorkbenchIcon } from '../WorkbenchIcon'
 
 interface Props {
   sessionId: string
@@ -20,7 +21,7 @@ const QUICK_KEYS = [
   { label: 'PgDn', key: 'PageDown' },
   { label: '\u23CE', key: 'Enter' },
   { label: 'Tab', key: 'Tab' },
-  { label: '■ 실행 중단', key: 'C-c' },
+  { label: '실행 중단', key: 'C-c' },
 ]
 
 const isMobile = isMobileInputDevice
@@ -144,12 +145,13 @@ export function InputCard({ sessionId }: Props) {
 
   // Files go up from the file explorer only: a drop here uploaded them and
   // typed their paths, which read as sending them to the agent.
+  // One box holds the text and its buttons, the send button last.
   return (
     <div className="input-card">
       <div className="input-row">
         {isMobile() && (
-          <button className="btn file-browse-btn" data-action="browse" disabled={host !== 'local'} onClick={() => setShowFiles(true)} title={host === 'local' ? 'Files' : '원격 파일 탐색은 아직 지원하지 않습니다.'}>
-            <svg width="18" height="18" viewBox="0 0 20 20" fill="none"><path d="M2 5C2 4 3 3 4 3H8L10 5H16C17 5 18 6 18 7V15C18 16 17 17 16 17H4C3 17 2 16 2 15V5Z" stroke="currentColor" strokeWidth="1.5"/></svg>
+          <button className="btn composer-tool file-browse-btn" data-action="browse" disabled={host !== 'local'} onClick={() => setShowFiles(true)} title={host === 'local' ? '파일' : '원격 파일 탐색은 아직 지원하지 않습니다.'} aria-label="파일">
+            <WorkbenchIcon name="folder" />
           </button>
         )}
         <textarea
@@ -168,23 +170,23 @@ export function InputCard({ sessionId }: Props) {
         />
         {voiceReady && !isMobile() && <>
           {/* pointerdown keeps the caret in the text box, where the words will go */}
-          <button className={`btn voice-btn${recording ? ' recording' : ''}`} onPointerDown={e => e.preventDefault()}
+          <button className={`btn composer-tool voice-btn${recording ? ' recording' : ''}`} onPointerDown={e => e.preventDefault()}
             disabled={voice.phase === 'transcribing' || (voice.phase !== 'idle' && !myVoice)}
             onClick={() => recording ? stopVoice() : void startVoice(draftKey)}
             title={recording ? '녹음을 끝내고 입력창에 넣기 (Esc: 취소)' : voice.phase === 'transcribing' && myVoice ? '받아쓰는 중…' : '말로 입력 — 이 서버에서 받아씁니다'}
             aria-label={recording ? '녹음 끝내기' : '말로 입력'}>
-            {recording ? `■ ${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, '0')}` : voice.phase === 'transcribing' && myVoice ? '받아쓰는 중…' : '🎤'}
+            {recording ? <><WorkbenchIcon name="stop" />{`${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, '0')}`}</> : voice.phase === 'transcribing' && myVoice ? '받아쓰는 중…' : <WorkbenchIcon name="mic" />}
           </button>
-          {recording && <button className="btn voice-cancel" onPointerDown={e => e.preventDefault()} onClick={() => stopVoice(true)} title="녹음 취소" aria-label="녹음 취소">✕</button>}
+          {recording && <button className="btn composer-tool voice-cancel" onPointerDown={e => e.preventDefault()} onClick={() => stopVoice(true)} title="녹음 취소" aria-label="녹음 취소"><WorkbenchIcon name="close" /></button>}
         </>}
-        {!isMobile() && <button className="btn keys-toggle" aria-pressed={keysOpen} onClick={toggleKeys}
-          title={keysOpen ? '키 버튼 줄 숨기기' : '키 버튼 줄 보이기 (Esc, 화살표, Tab, 실행 중단)'} aria-label="키 버튼 줄">⌨</button>}
-        <button className="btn send-btn" disabled={sending} onClick={doSend} title={isMobile()?'작성한 내용 전송':'작성한 내용 전송 (Ctrl+Enter)'} aria-keyshortcuts={isMobile()?undefined:'Control+Enter'}>Send</button>
+        {!isMobile() && <button className="btn composer-tool keys-toggle" aria-pressed={keysOpen} onClick={toggleKeys}
+          title={keysOpen ? '키 버튼 줄 숨기기' : '키 버튼 줄 보이기 (Esc, 화살표, Tab, 실행 중단)'} aria-label="키 버튼 줄"><WorkbenchIcon name="keyboard" /></button>}
+        <button className="btn send-btn" disabled={sending} onClick={doSend} title={isMobile()?'작성한 내용 전송':'작성한 내용 전송 (Ctrl+Enter)'} aria-label="보내기" aria-keyshortcuts={isMobile()?undefined:'Control+Enter'}><WorkbenchIcon name="send" /></button>
       </div>
       {(isMobile() || keysOpen) && <div className="quick-keys">
         <button className="btn quick-key" title="입력창에 하이픈 두 개 삽입" onPointerDown={e => e.preventDefault()} onClick={insertDoubleHyphen}>--</button>
         {QUICK_KEYS.filter(k=>!isMobile()||k.key!=='Enter').map((k) => (
-          <button key={k.key} className="btn quick-key" title={k.key==='C-c'?'복사가 아니라 실행 중단 신호를 보냅니다':undefined} onClick={() => onQuickKey(k.key)}>
+          <button key={k.key} className={`btn quick-key${k.key==='C-c'?' quick-key-stop':''}`} title={k.key==='C-c'?'복사가 아니라 실행 중단 신호를 보냅니다':undefined} onClick={() => onQuickKey(k.key)}>
             {k.label}
           </button>
         ))}

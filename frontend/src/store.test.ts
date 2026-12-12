@@ -219,27 +219,14 @@ it('prepares every workspace session as a separate tab without replacing the act
   expect(useStore.getState()._viewerState[key].activeTabId).toBe(tab.id)
 })
 
-it('keeps browser navigation and tabs isolated from files and other workspaces', async () => {
+it('leaves out a web tab saved before the in-app browser was removed', async () => {
   const s=useStore.getState(), key=viewerKey(useStore.getState())
-  s.openBrowser('example.com');s.openBrowser('https://example.com/')
-  const view=useStore.getState()._viewerState[key], id=view.tabs[0].id
-  expect(view.tabs).toHaveLength(1)
-  s.navigateBrowser(id,'https://example.org/next',key)
-  s.stepBrowser(id,-1,key)
-  expect(useStore.getState()._viewerState[key].tabs[0].browser?.index).toBe(0)
-  s.setWorkspace('/another');s.openBrowser('example.com')
-  s.stepBrowser(id,1,key)
-  expect(useStore.getState()._viewerState[key].tabs[0].browser?.index).toBe(1)
-  const read=vi.spyOn(api,'readFile')
+  localStorage.setItem(`agentboard.viewer.${key}`,JSON.stringify({activeTabId:'browser:1',tabs:[
+    {id:'browser:1',path:'browser:1',name:'example.com',type:'browser',lang:'',browser:{history:['https://example.com/'],index:0}},
+    {id:'/p/a.pdf',path:'/p/a.pdf',name:'a.pdf',type:'pdf',lang:'',content:'/api/file-raw?path=%2Fp%2Fa.pdf'}]}))
   useStore.setState({_viewerState:{},_restoredWorkspaces:{}})
   await s.restoreViewerTabs(key)
-  expect(read).not.toHaveBeenCalled()
-  expect(useStore.getState()._viewerState[key].tabs[0]).toMatchObject({id,type:'browser',browser:{history:['https://example.com/','https://example.org/next'],index:1}})
-  vi.restoreAllMocks()
-})
-it('never opens a browser tab for executable URLs',()=>{
-  const s=useStore.getState();s.openBrowser('javascript:alert(1)')
-  expect(useStore.getState()._viewerState[viewerKey(useStore.getState())]).toBeUndefined()
+  expect(useStore.getState()._viewerState[key].tabs.map(t=>t.id)).toEqual(['/p/a.pdf'])
 })
 
 describe('session lifecycle reliability', () => {
@@ -265,16 +252,6 @@ describe('session lifecycle reliability', () => {
     s.removeSession('1');s.ensureSessionTabs(viewerKey(useStore.getState()))
     expect(useStore.getState()._viewerState[viewerKey(useStore.getState())].tabs.map(t=>t.id)).toEqual([tab.id])
   })
-})
-
-it('persists the actual Chromium location in its owning workspace', () => {
-  const s=useStore.getState();s.setWorkspace('/alpha');s.openBrowser('https://example.com/start')
-  const key=viewerKey(useStore.getState()), id=useStore.getState()._viewerState[key].activeTabId!
-  s.setWorkspace('/beta')
-  s.syncBrowserLocation(id,'https://example.com/internal','Internal page',key)
-  const saved=JSON.parse(localStorage.getItem(`agentboard.viewer.${key}`)!)
-  expect(saved.tabs[0]).toMatchObject({id,name:'Internal page',browser:{history:['https://example.com/internal'],index:0}})
-  expect(useStore.getState().workspaceCwd).toBe('/beta')
 })
 
 describe('closed session tabs stay closed',()=>{
@@ -432,15 +409,14 @@ describe('tabs shared between devices', () => {
     const sent: any[] = []
     vi.spyOn(api, 'changeSessionView').mockImplementation(async (body: any) => { sent.push(body); return {...view(2, {tabs: {}}), ok: true} as any })
     const here = workspaceId('/project'), remote = workspaceId('/far', 'office')
-    localStorage.setItem(`agentboard.viewer.${here}`, JSON.stringify({tabs: [tab, {id: 'diff:1', path: 'diff:1', name: 'diff', type: 'diff'}]}))
-    localStorage.setItem(`agentboard.viewer.${remote}`, JSON.stringify({tabs: [{id: '/far/x.md', path: '/far/x.md', name: 'x.md', type: 'markdown'},
+    localStorage.setItem(`agentboard.viewer.${here}`, JSON.stringify({tabs: [tab, {id: 'diff:1', path: 'diff:1', name: 'diff', type: 'diff'},
       {id: 'browser:1', path: 'browser:1', name: 'page', type: 'browser', browser: {history: ['https://example.com/'], index: 0}}]}))
+    localStorage.setItem(`agentboard.viewer.${remote}`, JSON.stringify({tabs: [{id: '/far/x.md', path: '/far/x.md', name: 'x.md', type: 'markdown'}]}))
     localStorage.setItem('agentboard.viewer.3', JSON.stringify({tabs: [tab]}))
     s().applySessionView(view(1, {tabs: {[here]: [{id: b.id, type: 'markdown', path: b.path, name: 'b.md'}]}}))
     await flush()
     expect(sent.filter(c => c.action === 'tab-seed')).toEqual([
-      {action: 'tab-seed', key: here, tabs: [{id: tab.id, type: 'code', path: tab.path, name: 'a.py', lang: 'python'}]},
-      {action: 'tab-seed', key: remote, tabs: [{id: 'browser:1', type: 'browser', path: 'browser:1', name: 'page', lang: '', browser: {history: ['https://example.com/'], index: 0}}]}])
+      {action: 'tab-seed', key: here, tabs: [{id: tab.id, type: 'code', path: tab.path, name: 'a.py', lang: 'python'}]}])
     expect(localStorage.getItem('agentboard.tabs.merged')).toBe('1')
     // Once is enough: the next start follows the shared list.
     sent.length = 0

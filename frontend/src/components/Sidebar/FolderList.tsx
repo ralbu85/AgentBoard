@@ -106,9 +106,9 @@ export function FolderList({ onSelect }: Props) {
             <span className="workspace-picker-title"><WorkbenchIcon name="folder" /><span className="workspace-picker-name">{name}</span></span>
             {(ambiguous||entry.host!=='local')&&<span className="workspace-picker-path">{entry.host === 'local' ? entry.cwd : `${entry.host} · ${entry.cwd}`}</span>}
             <span className="workspace-activity-summary">
-              {working>0&&<span className="workspace-activity-working" title={`작업 중인 세션 ${working}개`} aria-label={`작업 중 ${working}개`}>● {working}</span>}
-              {waiting>0&&<span className="workspace-activity-waiting" title={`입력을 기다리는 세션 ${waiting}개`} aria-label={`입력 대기 ${waiting}개`}>◆ {waiting}</span>}
-              {unread>0&&<span className="workspace-activity-completed" title={`확인하지 않은 완료 결과 ${unread}개`} aria-label={`미확인 완료 ${unread}개`}>✓ {unread}</span>}
+              {working>0&&<span className="workspace-activity-working" title={`작업 중인 세션 ${working}개`} aria-label={`작업 중 ${working}개`}>{working}</span>}
+              {waiting>0&&<span className="workspace-activity-waiting" title={`입력을 기다리는 세션 ${waiting}개`} aria-label={`입력 대기 ${waiting}개`}>{waiting}</span>}
+              {unread>0&&<span className="workspace-activity-completed" title={`확인하지 않은 완료 결과 ${unread}개`} aria-label={`미확인 완료 ${unread}개`}>{unread}</span>}
               <span className="workspace-session-count" title={`전체 세션 ${entry.ids.length}개`} aria-label={`전체 세션 ${entry.ids.length}개`}>{entry.ids.length}</span>
             </span>
           </button>
@@ -126,7 +126,6 @@ export function FolderList({ onSelect }: Props) {
           return <button key={id} data-state={status} data-unread={pending||undefined} data-completed={completed||undefined} aria-current={state.activeId === id && active ? 'true' : undefined}
             aria-label={`${selected?'선택됨, ':''}${sessionLabel(session,state.titles)}, ${display.label}${pending?', 미확인 완료':''}`} className={`workspace-session ${selected ? 'selected' : ''} ${pending ? 'has-unread' : ''}`}
             title={`${sessionLabel(session, state.titles)}${pending?'\n확인하지 않은 완료 결과 · 선택하면 확인 처리':''}\n${session.cmd || session.process || '터미널'}${session.createdAt ? ' · '+new Date(session.createdAt*1000).toLocaleString('ko-KR') : ''}`} onClick={() => { state.setActive(id); state.acknowledgeCompletion(id); onSelect?.() }}>
-            <span className="workspace-selection-mark" aria-hidden="true">{selected?'›':''}</span>
             <AgentIcon session={session} />
             <span className="tab-terminal-fallback" aria-hidden="true"><WorkbenchIcon name="terminal" /></span>
             <span className="workspace-session-details"><span className="workspace-session-name">{sessionLabel(session, state.titles)}</span></span>
@@ -137,7 +136,7 @@ export function FolderList({ onSelect }: Props) {
       })}
       {!visible.length && <div className="folder-empty">{q ? '검색 결과가 없습니다.' : statusFilter==='working' ? '작업 중인 세션이 없습니다.' : statusFilter==='waiting' ? '입력 대기 중인 세션이 없습니다.' : statusFilter==='completed' ? '확인하지 않은 완료 결과가 없습니다.' : '워크스페이스를 추가해 주세요.'}</div>}
       {removed.length > 0 && <div className="workspace-removed">
-        <button className="btn btn-xs" onClick={() => setShowRemoved(v => !v)} aria-expanded={showRemoved}>제거한 항목 ({removed.length}) {showRemoved ? '▴' : '▾'}</button>
+        <button className="btn btn-xs" onClick={() => setShowRemoved(v => !v)} aria-expanded={showRemoved}>제거한 항목 ({removed.length}) <WorkbenchIcon name={showRemoved ? 'chevron-up' : 'chevron-down'} /></button>
         {showRemoved && removed.map(entry => <button key={entry.key} className="workspace-restore" onClick={() => select(entry)} title={`${entry.host}: ${entry.cwd}`}>
           <span>{entry.cwd.split('/').filter(Boolean).pop() || entry.cwd} · {entry.host}</span><span>다시 열기</span>
         </button>)}

@@ -2,7 +2,6 @@ import {uiId} from './uiId'
 import { create } from 'zustand'
 import type { Session, WsMessage, SpawnProfile, SessionStateSnapshot } from './types'
 import { useToasts } from './toasts'
-import { browserUrl } from './components/Viewer/browserUrl'
 import { api, type SaveResult } from './api'
 import { mergeShared, readsFile, sharedTab, tabFromShared, isShared, type SharedTab, type SharedSelection, type SharedView } from './sharedTabs'
 
@@ -11,12 +10,11 @@ export interface ViewerTab {
   name: string
   path: string
   content: string
-  type: 'code' | 'markdown' | 'latex' | 'pdf' | 'image' | 'diff' | 'notebook' | 'terminal' | 'browser'
+  type: 'code' | 'markdown' | 'latex' | 'pdf' | 'image' | 'diff' | 'notebook' | 'terminal'
   lang: string
   dirty?: boolean
   version?: string
   disk?: string      // the file's content at `version`: the base when the tab and an agent both changed it
-  browser?: { history: string[]; index: number }
   sessionId?: string
   viewState?: { scrollTop?: number; scrollLeft?: number; page?: number; zoom?: number; pageOffset?: number; pdfScrollLeft?: number; cursor?: number; editorScroll?: number }
   pending?: boolean  // opened before its text arrived from disk
@@ -116,10 +114,6 @@ interface AppState {
   saveProfiles: (profiles: SpawnProfile[]) => Promise<void>
   setActive: (id: string | null) => void
   removeSession: (id: string) => void
-  syncBrowserLocation: (id: string, url: string, title: string, key: string) => void
-  openBrowser: (url?: string, key?: string) => void
-  navigateBrowser: (id: string, url: string, key: string) => void
-  stepBrowser: (id: string, delta: number, key: string) => void
   openTab: (tab: ViewerTab, key?: string) => void
   closeTab: (id: string, key?: string) => void
   updateTab: (tabId: string, content: string, key?: string) => void
@@ -137,6 +131,9 @@ interface AppState {
 
 // Persist open-tab structure (not live content) per session, so a reload can
 // re-open the same files — read fresh from disk on restore.
+// A web tab kept from before the in-app browser was removed: never restored.
+const isWebTab = (tab: {type: string}) => tab.type === 'browser'
+
 function persistViewer(sessionId: string, vs: { tabs: ViewerTab[]; activeTabId: string | null }) {
   try {
     const meta = vs.tabs
@@ -144,7 +141,7 @@ function persistViewer(sessionId: string, vs: { tabs: ViewerTab[]; activeTabId: 
       // never restored from disk (their `path` isn't a real file).
       .filter((t) => t.type !== 'diff' && !t.id.startsWith('log:'))
       .map((t) => ({
-        id: t.id, path: t.path, name: t.name, type: t.type, lang: t.lang, sessionId: t.sessionId, browser: t.browser, viewState: t.viewState,
+        id: t.id, path: t.path, name: t.name, type: t.type, lang: t.lang, sessionId: t.sessionId, viewState: t.viewState,
         content: (t.type === 'pdf' || t.type === 'image') ? t.content : undefined,
       }))
     localStorage.setItem(`agentboard.viewer.${sessionId}`, JSON.stringify({ tabs: meta, activeTabId: vs.activeTabId }))
@@ -266,8 +263,8 @@ function shareKeptTabs(){
     const key=item.slice('agentboard.viewer.'.length)
     let kept:ViewerTab[]=[],onHub=false
     try{kept=JSON.parse(localStorage.getItem(item)||'null')?.tabs||[];onHub=JSON.parse(key)[0]==='local'}catch{/* not a workspace's tabs */}
-    // Files are read from the hub's disk, so a remote workspace shares only web tabs.
-    const tabs=kept.filter(tab=>onHub||tab.type==='browser')
+    // Files are read from the hub's disk, so a remote workspace shares none; web tabs are gone.
+    const tabs=kept.filter(tab=>onHub&&!isWebTab(tab))
       .map(tab=>sharedTab({...tab,name:tab.name||'',lang:tab.lang||'',content:tab.content||''})).filter(Boolean)
     return tabs.length?publishSessionView({action:'tab-seed',key,tabs},key):Promise.resolve(true)
   })
@@ -537,55 +534,6 @@ export const useStore = create<AppState>((set, get) => ({
       _viewerState: { ...state._viewerState, [key]: { tabs, activeTabId: tabId } } }
   }),
 
-  syncBrowserLocation: (id, url, title, key) => set(state => {
-    const view = state._viewerState[key], tab = view?.tabs.find(t=>t.id===id)
-    if (!view || !tab || !browserUrl(url)) return {}
-    const name = title?.slice(0,128) || new URL(url).host
-    if (tab.name === name && tab.browser?.history[tab.browser.index] === url) return {}
-    const next = {...view, tabs:view.tabs.map(t=>t.id===id?{...t,name,browser:{history:[url],index:0}}:t)}
-    persistViewer(key,next)
-    publishTab(key,next.tabs.find(t=>t.id===id)!)
-    return {_viewerState:{...state._viewerState,[key]:next}}
-  }),
-
-  openBrowser: (input = '', owner) => {
-    const state = get(), key = owner || viewerKey(state)
-    const url = input ? browserUrl(input) : null
-    if (input && !url) { useToasts.getState().push('HTTP 또는 HTTPS 주소를 입력해 주세요.'); return }
-    const existing = state._viewerState[key]?.tabs.find(t=>t.type==='browser' && t.browser?.history[t.browser.index]===url)
-    if (existing) {
-      const current=state._viewerState[key], next={...current,activeTabId:existing.id}
-      set({_viewerState:{...state._viewerState,[key]:next}});persistViewer(key,next);publishSelection(key,existing.id);return
-    }
-    const id = `browser:${uiId()}`
-    state.openTab({id,path:id,name:url?new URL(url).host:'새 웹 탭',type:'browser',content:'',lang:'',browser:{history:url?[url]:[],index:url?0:-1}},key)
-  },
-  navigateBrowser: (id, input, key) => set(state => {
-    const url=browserUrl(input), current=state._viewerState[key]
-    if (!url || !current) return {}
-    const tabs=current.tabs.map(tab=>{
-      if(tab.id!==id||tab.type!=='browser')return tab
-      const browser=tab.browser||{history:[],index:-1}
-      const history=[...browser.history.slice(0,browser.index+1),url].slice(-50)
-      return {...tab,name:new URL(url).host,browser:{history,index:history.length-1}}
-    })
-    const next={...current,tabs};persistViewer(key,next)
-    const moved=tabs.find(t=>t.id===id);if(moved)publishTab(key,moved)
-    return {_viewerState:{...state._viewerState,[key]:next}}
-  }),
-  stepBrowser: (id, delta, key) => set(state => {
-    const current=state._viewerState[key];if(!current)return {}
-    const tabs=current.tabs.map(tab=>{
-      if(tab.id!==id||tab.type!=='browser'||!tab.browser)return tab
-      const index=Math.max(0,Math.min(tab.browser.history.length-1,tab.browser.index+delta))
-      const url=tab.browser.history[index]
-      return url?{...tab,name:new URL(url).host,browser:{...tab.browser,index}}:tab
-    })
-    const next={...current,tabs};persistViewer(key,next)
-    const moved=tabs.find(t=>t.id===id);if(moved)publishTab(key,moved)
-    return {_viewerState:{...state._viewerState,[key]:next}}
-  }),
-
   openTab: (tab, key) => {
     const { _viewerState } = get()
     const activeId = key || viewerKey(get())
@@ -736,11 +684,7 @@ export const useStore = create<AppState>((set, get) => ({
         if (open) restored.push(open)
         continue
       }
-      if (tab.type === 'browser') {
-        const history=(tab.browser?.history||[]).map(browserUrl).filter((url):url is string=>!!url).slice(-50)
-        const index=Math.max(-1,Math.min(history.length-1,tab.browser?.index??history.length-1))
-        restored.push({...tab,content:'',browser:{history,index}});continue
-      }
+      if (isWebTab(tab)) continue
       // Files are read from the hub's disk, so a remote workspace has none.
       if (!onHub || tab.type === 'diff' || tab.id.startsWith('log:')) continue
       if (tab.type === 'pdf' || tab.type === 'image') { restored.push({...tab, content: tab.content || ''}); continue }

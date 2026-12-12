@@ -1,4 +1,5 @@
 import {useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties} from 'react'
+import { WorkbenchIcon } from '../WorkbenchIcon'
 import {writeClipboard} from './clipboard'
 
 export interface CopySnapshot {text:string; firstVisibleLine:number; fontSize?:number}
@@ -70,7 +71,7 @@ export function TerminalCopyOverlay({snapshot,onClose}:{snapshot:CopySnapshot;on
     }}>
     <div className="tso-bar">
       <strong id={titleId}>범위 복사</strong>
-      <button className="tso-close" onClick={onClose} aria-label="복사 화면 닫기">✕ 닫기</button>
+      <button className="tso-close" onClick={onClose} aria-label="복사 화면 닫기"><WorkbenchIcon name="close" />닫기</button>
     </div>
     <div className="tso-controls">
       <div className="tso-modes" role="group" aria-label="범위 선택 방식">

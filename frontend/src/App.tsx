@@ -7,10 +7,10 @@ import { Toaster } from './components/Toaster'
 import { Header } from './components/Header'
 import { ExplorerColumn } from './components/Sidebar/ExplorerColumn'
 import { Sidebar } from './components/Sidebar/Sidebar'
-import { BrowserSurfaces } from './components/Viewer/BrowserPane'
 import { DesktopSplitLayout } from './components/Viewer/DesktopSplitLayout'
 import * as TM from './components/Terminal/TerminalManager'
 import { isSidebarKey } from './components/Terminal/clipboard'
+import { WorkbenchIcon } from './components/WorkbenchIcon'
 
 const isDesktop = () => window.innerWidth > 768
 
@@ -173,7 +173,6 @@ export function App() {
 
   return (
     <div className="app">
-      <BrowserSurfaces />
       <Toaster />
       <Header onToggleSidebar={() => setSidebarOpen((v) => !v)} />
       <div className="workspace">
@@ -203,7 +202,7 @@ export function App() {
             document.body.style.cursor = 'col-resize'
             document.addEventListener('mousemove', move); document.addEventListener('mouseup', up)
           }} />
-        </> : <button className="explorer-reopen" onClick={() => setExplorerOpen(true)} title="파일 탐색기 열기">파일 ›</button>)}
+        </> : <button className="explorer-reopen" onClick={() => setExplorerOpen(true)} title="파일 탐색기 열기"><WorkbenchIcon name="folder" />파일</button>)}
         {!desktop && <>
           <button className="mobile-files-toggle" onClick={() => setExplorerOpen(v => !v)}>파일</button>
           {explorerOpen && <ExplorerColumn width={Math.min(320, window.innerWidth - 40)} onClose={() => setExplorerOpen(false)} />}

@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { WorkbenchIcon } from '../WorkbenchIcon'
 import { useStore } from '../../store'
 import { api } from '../../api'
 
@@ -61,7 +62,7 @@ export function WorkspaceModal() {
         <div className="spawn-body">
           <label className="spawn-label">폴더 경로</label>
           <div className="ws-pathrow">
-            <button className="btn btn-xs" onClick={parent} title="상위 폴더">↑</button>
+            <button className="btn btn-xs" onClick={parent} title="상위 폴더" aria-label="상위 폴더"><WorkbenchIcon name="arrow-up" /></button>
             <input className="spawn-host-select" value={path} spellCheck={false}
               onChange={(e) => setPath(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter') browse(path) }} />
@@ -72,7 +73,7 @@ export function WorkspaceModal() {
               : dirs.length === 0 ? <div className="ws-empty">하위 폴더 없음</div>
               : dirs.map((d) => (
                 <div key={d} className="ws-diritem" onClick={() => browse(`${path.replace(/\/$/, '')}/${d}`)}>
-                  <span>📁</span> {d}
+                  <WorkbenchIcon name="folder" /> {d}
                 </div>
               ))}
           </div>

@@ -70,8 +70,8 @@ def get_json(path):
 def restart_ready():
     notebooks=get_json('/api/notebooks')['sessions']
     active=any(item.get('kernel',True) or item.get('dirty',True) or item.get('state')!='stopped' for item in notebooks)
-    if active or get_json('/api/browser/tabs')['tabs']:
-        raise RuntimeError('Active notebook/browser sessions; stop them explicitly before backend restart')
+    if active:
+        raise RuntimeError('Active notebook sessions; stop them explicitly before backend restart')
     result = subprocess.run(['supervisorctl','status','agentboard'], capture_output=True, text=True)
     if result.returncode or 'RUNNING' not in result.stdout:
         raise RuntimeError('Named agentboard service is not running; no process will be killed')

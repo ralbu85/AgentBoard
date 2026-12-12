@@ -60,7 +60,6 @@ export function kindOfName(name: string): FileKind {
 }
 
 export function kindOfTab(tab: ViewerTab): FileKind {
-  if (tab.type === 'browser') return {mark: 'WEB', name: '웹 페이지', family: 'web'}
   if (tab.type === 'diff') return {mark: 'DIFF', name: '변경사항', family: 'plain'}
   if (tab.id.startsWith('log:')) return {mark: 'LOG', name: '터미널 전체 기록', family: 'plain'}
   return kindOfName(tab.name)

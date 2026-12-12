@@ -79,32 +79,39 @@ def test_open_tabs_are_shared_per_workspace_and_merge_between_devices(tmp_path, 
     key = '["local","/연구"]'
     post = lambda **body: client.post('/api/session-view', json=body)
     pdf = {'id': '/연구/a.pdf', 'type': 'pdf', 'path': '/연구/a.pdf', 'name': 'a.pdf', 'content': '/api/file-raw?path=%2F%EC%97%B0%EA%B5%AC%2Fa.pdf'}
-    page = {'id': 'browser:1', 'type': 'browser', 'path': 'browser:1', 'name': 'example.com', 'browser': {'history': ['https://example.com/'], 'index': 0}}
+    page = {'id': '/연구/c.ipynb', 'type': 'notebook', 'path': '/연구/c.ipynb', 'name': 'c.ipynb'}
     # Each device adds the tabs it kept before sharing; a file both had is listed once.
     assert post(action='tab-seed', key=key, tabs=[pdf]).status_code == 200
     post(action='tab-seed', key=key, tabs=[{**pdf, 'id': 'other-id', 'name': 'other.pdf'}, page])
-    assert [t['id'] for t in view.read_state()['tabs'][key]] == [pdf['id'], 'browser:1']
+    assert [t['id'] for t in view.read_state()['tabs'][key]] == [pdf['id'], page['id']]
     # Two devices opening tabs one after the other both keep theirs.
     post(action='tab-open', key=key, tab={'id': '/연구/b.md', 'type': 'markdown', 'path': '/연구/b.md', 'name': 'b.md'})
     post(action='tab-open', key=key, tab=page)
-    # Opening the same file again, or navigating a page, updates it in place.
+    # Opening the same file again updates it in place.
     post(action='tab-open', key=key, tab={**pdf, 'name': 'renamed.pdf'})
-    post(action='tab-open', key=key, tab={**page, 'browser': {'history': ['https://example.com/', 'https://example.org/'], 'index': 1}})
     tabs = view.read_state()['tabs'][key]
-    assert [t['id'] for t in tabs] == [pdf['id'], 'browser:1', '/연구/b.md']
-    assert tabs[0]['name'] == 'renamed.pdf' and tabs[1]['browser']['index'] == 1
+    assert [t['id'] for t in tabs] == [pdf['id'], page['id'], '/연구/b.md']
+    assert tabs[0]['name'] == 'renamed.pdf'
     # Order places terminal tabs by id among the rest; unlisted tabs stay at the end.
-    post(action='tab-order', key=key, items=['terminal:3', 'browser:1', pdf['id'], 'log:3'])
-    assert [t['id'] for t in view.read_state()['tabs'][key]] == ['terminal:3', 'browser:1', pdf['id'], '/연구/b.md']
+    post(action='tab-order', key=key, items=['terminal:3', page['id'], pdf['id'], 'log:3'])
+    assert [t['id'] for t in view.read_state()['tabs'][key]] == ['terminal:3', page['id'], pdf['id'], '/연구/b.md']
     post(action='tab-close', key=key, id=pdf['id'])
-    assert [t['id'] for t in view.read_state()['tabs'][key]] == ['terminal:3', 'browser:1', '/연구/b.md']
+    assert [t['id'] for t in view.read_state()['tabs'][key]] == ['terminal:3', page['id'], '/연구/b.md']
     assert events[-1] == {'type': 'session-view', **view.read_state()}
     # Picking a tab is kept for devices that come back, without telling every device now.
     announced = len(events)
-    state = post(action='tab-select', key=key, id='browser:1', device='phone').json()
+    state = post(action='tab-select', key=key, id=page['id'], device='phone').json()
     assert len(events) == announced
-    assert state['selected'] == {key: 'browser:1'}
-    assert state['last'] == {'key': key, 'id': 'browser:1', 'revision': state['revision'], 'device': 'phone'}
+    assert state['selected'] == {key: page['id']}
+    assert state['last'] == {'key': key, 'id': page['id'], 'revision': state['revision'], 'device': 'phone'}
+
+
+def test_web_tabs_saved_before_the_in_app_browser_was_removed_are_left_out(tmp_path, monkeypatch):
+    client, _ = _client(tmp_path, monkeypatch)
+    view.STATE_FILE.write_text(json.dumps({'revision': 3, 'tabs': {'k': [
+        {'id': 'browser:1', 'type': 'browser', 'path': 'browser:1', 'name': 'example.com'},
+        {'id': '/a.md', 'type': 'markdown', 'path': '/a.md', 'name': 'a.md'}]}}))
+    assert [t['id'] for t in client.get('/api/session-view').json()['tabs']['k']] == ['/a.md']
 
 
 def test_shared_tabs_refuse_terminal_entries_content_and_oversized_lists(tmp_path, monkeypatch):
@@ -112,7 +119,7 @@ def test_shared_tabs_refuse_terminal_entries_content_and_oversized_lists(tmp_pat
     post = lambda **body: client.post('/api/session-view', json=body)
     assert post(action='tab-open', key='k', tab={'id': 'terminal:1', 'type': 'terminal'}).status_code == 422
     assert post(action='tab-open', key='k', tab={'id': '/a', 'type': 'code', 'content': 'x' * 9000}).status_code == 422
-    assert post(action='tab-open', key='k', tab={'id': 'browser:1', 'type': 'browser', 'browser': {'history': ['https://a.test/'] * 51, 'index': 0}}).status_code == 422
+    assert post(action='tab-open', key='k', tab={'id': 'browser:1', 'type': 'browser', 'path': 'browser:1'}).status_code == 422
     for i in range(view.MAX_TABS):
         assert post(action='tab-open', key='k', tab={'id': f'/f{i}', 'type': 'code', 'path': f'/f{i}'}).status_code == 200
     assert post(action='tab-open', key='k', tab={'id': '/one-more', 'type': 'code', 'path': '/one-more'}).status_code == 400
