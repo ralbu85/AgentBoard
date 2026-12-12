@@ -22,6 +22,14 @@ def test_publish_preserves_previous_chunks_and_exact_rollback_backup(tmp_path):
     assert (release/'receipt.json').stat().st_mode & 0o777 == 0o600
 
 
+def test_a_nested_page_is_published_with_the_assets(tmp_path):
+    stage,live,releases=(tmp_path/p for p in ('stage','live','releases'))
+    build(stage,'app-new.js','new')
+    (stage/'rhwp-studio').mkdir();(stage/'rhwp-studio/index.html').write_text('<html>studio</html>')
+    publish(stage,live,releases,'commit')
+    assert (live/'rhwp-studio/index.html').read_text()=='<html>studio</html>'
+
+
 def test_invalid_build_is_rejected_before_replacing_live_index(tmp_path):
     stage=tmp_path/'stage';stage.mkdir()
     (stage/'index.html').write_text('<script src="/assets/missing.js"></script>')

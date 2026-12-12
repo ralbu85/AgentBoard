@@ -51,8 +51,9 @@ def publish(stage: Path, live: Path, releases: Path, revision: str):
     if live.exists():shutil.copytree(live, release/'previous-dist')
     live.mkdir(parents=True, exist_ok=True)
     # Hashed assets coexist: old clients can still load their own lazy chunks.
+    # The app's index.html goes last; a nested one (the Hangul editor's page) is an asset.
     for path in stage.rglob('*'):
-        if path.is_file() and path.name != 'index.html':
+        if path.is_file() and path != stage/'index.html':
             atomic_copy(path, live/path.relative_to(stage))
     atomic_copy(stage/'index.html', live/'index.html')
     receipt = {'release': release.name, 'revision': revision, 'indexSha256': digest(live/'index.html'),
