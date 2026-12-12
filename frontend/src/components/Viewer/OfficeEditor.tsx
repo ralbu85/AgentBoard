@@ -1,4 +1,5 @@
-import {lazy, Suspense, useState, type ReactNode} from 'react'
+import {lazy, Suspense, useCallback, useRef, useState, type ReactNode} from 'react'
+import type {XlsxPluginSelection} from '@betteroffice/xlsx-react'
 import type {ViewerTab} from '../../store'
 import {kindOfTab} from '../../fileKinds'
 import {KindMark} from '../KindMark'
@@ -13,13 +14,22 @@ import {isLegacyOffice, type OfficeKind} from './officeKinds'
  *  edit, and the first write keeps the original. An old format (.doc, .ppt,
  *  .xls…) opens read-only through LibreOffice's OOXML copy; a file the editor
  *  can't open shows its text (`fallback`). Each format's engine loads with its
- *  first file. */
+ *  first file. A new version from disk (an agent's write) opens a new editor
+ *  where the reader was (`OfficePlace`). */
+
+/** Where the reader is in a document: Word's page, a deck's slide, a workbook's sheet and selection. */
+export type OfficePlace = {page: number} | {slide: number}
+  | {sheet: string; sheetIndex: number; cells: NonNullable<XlsxPluginSelection>['cells']}
 
 /** What a format's pane gets from the tab. */
 export interface OfficePaneProps {
   bytes: Uint8Array
   name: string
   readOnly: boolean
+  /** Where the reader was when the last version was replaced; the pane opens there. */
+  place: OfficePlace | null
+  /** How to read where the reader is now (null when the pane can't). */
+  onPlace: (read: (() => OfficePlace | null) | null) => void
   onEdit: () => void
   onExport: (exporter: DocumentExport | null) => void
   onSaveKey: () => void
@@ -43,7 +53,13 @@ export default function OfficeEditor({tab, kind, fallback}: {tab: ViewerTab; kin
   const writable = !legacy && tab.path.startsWith('/')
   const [mode, setMode] = useDocMode(`office-${kind}`, ['view', 'edit'])
   const editing = writable && mode === 'edit'
-  const doc = useDocumentFile(tab, {writable, source: legacy ? `/api/office-convert?path=${encodeURIComponent(tab.path)}` : undefined})
+  const place = useRef<OfficePlace | null>(null)
+  const readPlace = useRef<(() => OfficePlace | null) | null>(null)
+  const onPlace = useCallback((read: (() => OfficePlace | null) | null) => { readPlace.current = read }, [])
+  const notePlace = () => {
+    try { place.current = readPlace.current?.() ?? place.current } catch { /* the editor is going away */ }
+  }
+  const doc = useDocumentFile(tab, {writable, source: legacy ? `/api/office-convert?path=${encodeURIComponent(tab.path)}` : undefined, beforeReplace: notePlace})
   const [failed, setFailed] = useState('')
   const Pane = PANES[kind]
 
@@ -72,7 +88,7 @@ export default function OfficeEditor({tab, kind, fallback}: {tab: ViewerTab; kin
       {!doc.file ? <div className="viewer-empty">{legacy ? 'LibreOffice로 새 형식으로 바꾸는 중…' : '문서를 읽는 중…'}</div>
         : <Suspense fallback={<div className="viewer-empty">{NAMES[kind]} 편집기를 불러오는 중…</div>}>
           <Pane key={doc.file.key} bytes={doc.file.bytes} name={tab.name} readOnly={!editing}
-            onEdit={doc.edited} onExport={doc.setExport} onSaveKey={() => void doc.save()}
+            place={place.current} onPlace={onPlace} onEdit={doc.edited} onExport={doc.setExport} onSaveKey={() => void doc.save()}
             onFail={setFailed}/>
         </Suspense>}
     </div>

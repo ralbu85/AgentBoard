@@ -9,8 +9,9 @@ const TAB: ViewerTab = {id: 'd', name: 'fuel.xlsx', path: '/w/fuel.xlsx', conten
 let root: Root, host: HTMLDivElement, doc: DocumentFile
 let disk: {signature: string; reads: number}, writes: {expected: string; backup: boolean; body: Uint8Array}[], reply: (n: number) => {status: number; body: object}
 
+let shownBefore: (number | undefined)[]   // the version on screen each time a read was about to replace it
 function Probe({source}: {source?: string}) {
-  doc = useDocumentFile(TAB, {writable: true, idle: 20, source})
+  doc = useDocumentFile(TAB, {writable: true, idle: 20, source, beforeReplace: () => shownBefore.push(doc?.file?.bytes[0])})
   return null
 }
 const wait = (ms: number) => act(() => new Promise(resolve => setTimeout(resolve, ms)))
@@ -19,6 +20,7 @@ beforeEach(() => {
   ;(globalThis as any).IS_REACT_ACT_ENVIRONMENT = true
   disk = {signature: 's1', reads: 0}
   writes = []
+  shownBefore = []
   reply = () => ({status: 200, body: {ok: true, signature: `w${writes.length}`, backup: writes.length === 1 ? '/kept/fuel.xlsx' : null}})
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     const u = new URL(url, 'http://x')
@@ -87,6 +89,8 @@ it('loads a version written outside by itself, unless the tab has unsaved work',
   await wait(2300)        // it holds still for a tick of the 1 s poll
   expect(doc.file?.key).toBe(2)
   expect(doc.file?.bytes).toEqual(new Uint8Array([2]))
+  // The editor heard of it while it still showed the old version, so it could note where the reader was.
+  expect(shownBefore).toEqual([undefined, 1])
   doc.setExport({bytes: async () => new Uint8Array([7])})
   act(() => doc.edited())
   disk.signature = 's10'

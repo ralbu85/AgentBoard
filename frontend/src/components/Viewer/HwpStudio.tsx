@@ -8,7 +8,9 @@ import type {DocumentFile} from './documentFile'
  *  Its menus and toolbars are its own; the file's lifecycle is the tab's
  *  (`chrome=embed` leaves out its open and save), so its edits reach the file
  *  through `useDocumentFile`. Same origin, so the page's keys and its engine's
- *  cached bytes (rhwpWasm) are shared. */
+ *  cached bytes (rhwpWasm) are shared, and a new version of the file (an
+ *  agent's write) goes into the same editor where the reader was: a new
+ *  iframe takes seconds and opens on page 1. */
 
 const STUDIO = '/rhwp-studio/index.html'
 const SETTINGS = 'rhwp-settings'
@@ -32,10 +34,16 @@ export default function HwpStudio({doc, name}: {doc: DocumentFile; name: string}
   const {edited, setExport, save} = doc
   const saveRef = useRef(save)
   saveRef.current = save
+  const bytesRef = useRef(bytes)
+  bytesRef.current = bytes
+  // Puts a version of the file into the open editor (null until it is open).
+  const swap = useRef<((next: Uint8Array) => void) | null>(null)
+  const hasFile = !!bytes
 
   useEffect(() => {
     const el = host.current
-    if (!el || !bytes) return
+    const first = bytesRef.current
+    if (!el || !first) return
     // `reported`: the unsaved changes since the last write were already passed on
     let alive = true, editor: RhwpEditor | null = null, poll = 0, hint = 0, reported = false
     const format = /\.hwpx$/i.test(name) ? 'hwpx' : 'hwp'
@@ -47,9 +55,26 @@ export default function HwpStudio({doc, name}: {doc: DocumentFile; name: string}
         seedSettings()
         editor = await createEditor(el, {studioUrl: `${STUDIO}?chrome=embed&lang=ko`})
         if (!alive) { editor.destroy(); return }
-        await editor.loadFile(bytes.slice(), name, {skipUnsavedGuard: true})
+        await editor.loadFile(first.slice(), name, {skipUnsavedGuard: true})
         if (!alive) return
         const ed = editor
+        // One version at a time, back at the scroll position it replaced (the studio opens a file at the top).
+        let shown = first, loading = Promise.resolve()
+        swap.current = next => {
+          loading = loading.then(async () => {
+            if (!alive || next === shown) return
+            const view = ed.element.contentDocument?.getElementById('scroll-container')
+            const top = view?.scrollTop ?? 0, left = view?.scrollLeft ?? 0
+            await ed.loadFile(next.slice(), name, {skipUnsavedGuard: true})
+            shown = next
+            reported = false
+            const put = () => { if (view) { view.scrollTop = top; view.scrollLeft = left } }
+            put()
+            requestAnimationFrame(put)
+          }).catch(e => {
+            if (alive) setPhase({error: e instanceof Error ? e.message : '한글 편집기가 새 파일을 열지 못했습니다.'})
+          })
+        }
         setExport({
           bytes: async () => {
             const protection = await ed.getSaveProtectionState().catch(() => null)
@@ -93,19 +118,24 @@ export default function HwpStudio({doc, name}: {doc: DocumentFile; name: string}
           for (const type of inputs) frame?.removeEventListener(type, onInput, true)
         }
         setPhase('ready')
+        // A version that came while the editor opened.
+        if (bytesRef.current) swap.current?.(bytesRef.current)
       } catch (e) {
         if (alive) setPhase({error: e instanceof Error ? e.message : '한글 편집기를 열지 못했습니다.'})
       }
     })()
     return () => {
       alive = false
+      swap.current = null
       window.clearInterval(poll)
       window.clearTimeout(hint)
       offKeys()
       setExport(null)
       editor?.destroy()
     }
-  }, [bytes, name, edited, setExport])
+  }, [hasFile, name, edited, setExport])
+
+  useEffect(() => { if (bytes) swap.current?.(bytes) }, [bytes])
 
   return <div className="hwp-studio">
     <div ref={host} className="hwp-studio-frame" hidden={typeof phase === 'object'}/>

@@ -43,9 +43,13 @@ export interface DocumentFile {
 
 const RETRY = 10_000
 
-export function useDocumentFile(tab: ViewerTab, opts: {source?: string; writable: boolean; idle?: number}): DocumentFile {
+/** `beforeReplace`: a read is about to land while the editor still shows the version before it
+ *  (none for the first), so it can note where the reader is. */
+export function useDocumentFile(tab: ViewerTab, opts: {source?: string; writable: boolean; idle?: number; beforeReplace?: () => void}): DocumentFile {
   const {source, writable, idle = 1500} = opts
   const path = tab.path
+  const beforeReplace = useRef(opts.beforeReplace)
+  beforeReplace.current = opts.beforeReplace
   const [file, setFile] = useState<DocumentFile['file']>(null)
   const [loadError, setLoadError] = useState('')
   const [state, setState] = useState<SaveState>('saved')
@@ -83,6 +87,7 @@ export function useDocumentFile(tab: ViewerTab, opts: {source?: string; writable
         setOutside(false)
         setState('saved')
         setError('')
+        beforeReplace.current?.()
         setFile(f => ({bytes, key: (f?.key || 0) + 1}))
       } catch (e) {
         if (alive) setLoadError(e instanceof Error ? e.message : '파일을 읽지 못했습니다.')

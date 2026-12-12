@@ -92,7 +92,7 @@ export function HwpView({tab, fallback}: {tab: ViewerTab; fallback?: () => React
     {doc.loadError ? <div className="viewer-empty">{doc.loadError}</div>
       : !doc.file ? <div className="viewer-empty">한글 문서를 읽는 중…</div>
       : editing ? <Suspense fallback={<div className="viewer-empty">한글 편집기를 불러오는 중…</div>}><HwpStudio doc={doc} name={tab.name}/></Suspense>
-      : <HwpPages key={doc.file.key} bytes={doc.file.bytes} slot={slot} onReload={doc.reread}
+      : <HwpPages bytes={doc.file.bytes} slot={slot} onReload={doc.reread}
         other={fallback ? () => setOther(true) : undefined}/>}
   </div>
 }
@@ -102,7 +102,8 @@ const HWP_TITLES: Partial<Record<DocMode, string>> = {
   edit: 'rhwp 편집기(이음오피스가 쓰는 것)로 고칩니다. 고친 내용은 잠시 뒤 저장되고, 처음 저장할 때 원본을 따로 보관합니다',
 }
 
-/** The document's pages, drawn as they come near the view; its tools go in the toolbar (`slot`). */
+/** The document's pages, drawn as they come near the view; its tools go in the toolbar (`slot`).
+ *  A new version of the file replaces the pages in place, keeping the zoom and the scroll. */
 function HwpPages({bytes, slot, onReload, other}: {bytes: Uint8Array; slot: HTMLElement | null; onReload: () => void; other?: () => void}) {
   const [doc, setDoc] = useState<{hwp: Doc; pages: {w: number; h: number}[]; prefix: string} | {error: string} | null>(null)
   const [zoom, setZoom] = useState(1)   // 1: the widest page fits the pane
@@ -160,7 +161,7 @@ function HwpPages({bytes, slot, onReload, other}: {bytes: Uint8Array; slot: HTML
 
   return <>
     {slot && ready && createPortal(<>
-      <PageControl page={page} count={ready.pages.length} onGo={goTo}/>
+      <PageControl page={Math.min(page, ready.pages.length)} count={ready.pages.length} onGo={goTo}/>
       <ZoomControl zoom={zoom} onOut={() => setZoom(z => [...ZOOM_LEVELS].reverse().find(v => v < z - 0.001) || z)}
         onIn={() => setZoom(z => ZOOM_LEVELS.find(v => v > z + 0.001) || z)} onReset={() => setZoom(1)} resetTitle="폭에 맞추기"/>
       <IconTool icon="refresh" label="다시 불러오기" onClick={onReload}/>
