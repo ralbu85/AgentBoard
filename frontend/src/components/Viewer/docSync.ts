@@ -160,7 +160,7 @@ export function useDocSync(tab: ViewerTab, ownerKey: string, opts: {paused?: () 
     if (!window.confirm('디스크에서 바뀐 내용을 이 탭의 내용으로 덮어쓸까요?')) return
     const file = await readDisk(), current = findTab(id, ownerKey)
     if (!file || !current) return
-    const res = await api.saveFile(current.path, current.content, file.version)
+    const res = await api.saveFile(current.path, current.content, file.version, current.encoding)
     if (!res.ok) { toast(`저장하지 못했습니다: ${res.error}`); return }
     useStore.getState().markTabSaved(id, current.content, res.version, ownerKey)
     setConflict(false); setError(''); settle()

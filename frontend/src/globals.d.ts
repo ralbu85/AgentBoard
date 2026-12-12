@@ -19,3 +19,9 @@ declare module '*?raw' {
 }
 
 declare module '*?url' { const url: string; export default url }
+
+// Vite ?url imports — the emitted file's address
+declare module '*?url' {
+  const url: string
+  export default url
+}

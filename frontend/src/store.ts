@@ -3,6 +3,7 @@ import { create } from 'zustand'
 import type { Session, WsMessage, SpawnProfile, SessionStateSnapshot } from './types'
 import { useToasts } from './toasts'
 import { api, type SaveResult } from './api'
+import { flushDocument } from './documentFlush'
 import { mergeShared, readsFile, sharedTab, tabFromShared, isShared, type SharedTab, type SharedSelection, type SharedView } from './sharedTabs'
 
 export interface ViewerTab {
@@ -10,8 +11,9 @@ export interface ViewerTab {
   name: string
   path: string
   content: string
-  type: 'code' | 'markdown' | 'latex' | 'pdf' | 'image' | 'diff' | 'notebook' | 'terminal'
+  type: 'code' | 'markdown' | 'latex' | 'pdf' | 'image' | 'diff' | 'notebook' | 'terminal' | 'file'   // file: not text (FileView)
   lang: string
+  encoding?: string  // the file's own when not UTF-8 (UTF-16, CP949): saved back in it
   dirty?: boolean
   version?: string
   disk?: string      // the file's content at `version`: the base when the tab and an agent both changed it
@@ -142,7 +144,7 @@ function persistViewer(sessionId: string, vs: { tabs: ViewerTab[]; activeTabId: 
       .filter((t) => t.type !== 'diff' && !t.id.startsWith('log:'))
       .map((t) => ({
         id: t.id, path: t.path, name: t.name, type: t.type, lang: t.lang, sessionId: t.sessionId, viewState: t.viewState,
-        content: (t.type === 'pdf' || t.type === 'image') ? t.content : undefined,
+        content: (t.type === 'pdf' || t.type === 'image' || t.type === 'file') ? t.content : undefined,
       }))
     localStorage.setItem(`agentboard.viewer.${sessionId}`, JSON.stringify({ tabs: meta, activeTabId: vs.activeTabId }))
   } catch { /* quota / disabled — ignore */ }
@@ -278,7 +280,9 @@ async function readTab(key:string, tab:ViewerTab){
   let loaded: Partial<ViewerTab>
   try {
     const res = await api.readFile(tab.path)
-    loaded = typeof res?.content === 'string' ? {content: res.content, version: res.version, disk: res.content} : {missing: true}
+    loaded = res?.binary ? {type: 'file', content: `/api/file-raw?path=${encodeURIComponent(tab.path)}`}
+      : typeof res?.content === 'string' ? {content: res.content, version: res.version, disk: res.content, ...(res.encoding && res.encoding !== 'utf-8' ? {encoding: res.encoding} : {})}
+      : {missing: true}
   } catch { loaded = {missing: true} }
   useStore.setState(state => {
     const view = state._viewerState[key], current = view?.tabs.find(t => t.id === tab.id)
@@ -545,7 +549,7 @@ export const useStore = create<AppState>((set, get) => ({
     }
     // A tab another device opened, whose text hasn't arrived here, takes the text just read.
     const filled = existing && (existing.pending || existing.missing) && !tab.pending && tab.version !== undefined
-      ? {...existing, content: tab.content, version: tab.version, disk: tab.content, pending: false, missing: false} : existing
+      ? {...existing, content: tab.content, version: tab.version, disk: tab.content, encoding: tab.encoding, pending: false, missing: false} : existing
     const nextVs = existing
       ? { tabs: filled === existing ? cur.tabs : cur.tabs.map(t => t === existing ? filled! : t), activeTabId: existing.id }
       : { tabs: [...cur.tabs, tab], activeTabId: tab.id }
@@ -585,6 +589,15 @@ export const useStore = create<AppState>((set, get) => ({
       })
       return
     }
+    // A document whose editor holds its work (Hangul, Word, Excel, PowerPoint) the same way.
+    const flushing = flushDocument(id)
+    if (flushing) {
+      void flushing.then(res => {
+        if (!res.ok && !window.confirm(`저장하지 못했습니다: ${tab?.name}\n${res.error || ''}\n수정 내용을 버리고 닫을까요?`)) return
+        drop()
+      })
+      return
+    }
     if (tab?.dirty && !window.confirm(`저장하지 않은 변경이 있습니다: ${tab.name}\n닫을까요?`)) return
     drop()
   },
@@ -616,7 +629,7 @@ export const useStore = create<AppState>((set, get) => ({
       const tab = get()._viewerState[owner]?.tabs.find(t => t.id === tabId)
       if (!tab?.dirty || !isEditableFile(tab)) return null
       const value = tab.content
-      const res = await api.saveFile(tab.path, value, tab.version)
+      const res = await api.saveFile(tab.path, value, tab.version, tab.encoding)
       if (res.ok) get().markTabSaved(tabId, value, res.version, owner)
       return res
     }).catch((): SaveResult => ({ ok: false, conflict: false, error: '저장 실패' }))
@@ -631,7 +644,7 @@ export const useStore = create<AppState>((set, get) => ({
     const id = `diff:${path}`
     const cur = _viewerState[activeId] || { tabs: [], activeTabId: null }
     const existing = cur.tabs.find(t => t.id === id)
-    const tab: ViewerTab = { id, name: `⇄ ${name}`, path, content: diff, type: 'diff', lang: 'diff' }
+    const tab: ViewerTab = { id, name: `${name} 변경사항`, path, content: diff, type: 'diff', lang: 'diff' }
     const tabs = existing ? cur.tabs.map(t => t.id === id ? tab : t) : [...cur.tabs, tab]
     set({ _viewerState: { ..._viewerState, [activeId]: { tabs, activeTabId: id } } })
   },
@@ -644,7 +657,7 @@ export const useStore = create<AppState>((set, get) => ({
     const id = `log:${sessionId}`
     const cur = _viewerState[activeId] || { tabs: [], activeTabId: null }
     const existing = cur.tabs.find(t => t.id === id)
-    const tab: ViewerTab = { id, name: `📜 ${name}`, path: id, content, type: 'code', lang: '' }
+    const tab: ViewerTab = { id, name: `${name} 전체 로그`, path: id, content, type: 'code', lang: '' }
     const tabs = existing ? cur.tabs.map(t => t.id === id ? tab : t) : [...cur.tabs, tab]
     set({ _viewerState: { ..._viewerState, [activeId]: { tabs, activeTabId: id } } })
   },
@@ -687,7 +700,7 @@ export const useStore = create<AppState>((set, get) => ({
       if (isWebTab(tab)) continue
       // Files are read from the hub's disk, so a remote workspace has none.
       if (!onHub || tab.type === 'diff' || tab.id.startsWith('log:')) continue
-      if (tab.type === 'pdf' || tab.type === 'image') { restored.push({...tab, content: tab.content || ''}); continue }
+      if (tab.type === 'pdf' || tab.type === 'image' || tab.type === 'file') { restored.push({...tab, content: tab.content || ''}); continue }
       if (readsFile(tab)) restored.push(shared ? rememberedView(key, tab) : {...tab, content: '', pending: true})
     }
     if (!shared && get()._sessionViewReady)

@@ -68,3 +68,13 @@ it('reads a title as it shows', () => {
   expect(plainTitle('Costs (\\$) \\& ``savings' + "''")).toBe('Costs ($) & “savings”')
   expect(texOutline('text \\% \\section{Kept}\n')[0]?.title).toBe('Kept')
 })
+
+it('lists a Markdown document\'s headings, outside front matter and code', async () => {
+  const {markdownOutline} = await import('./texOutline')
+  const src = '---\ntitle: "# Not a heading"\n---\n\n# Week 1 {#sec-w1}\n\nIntro with **bold**.\n\n```python\n# a comment, not a heading\n```\n\n## The [RMSE](https://x) of $x$\n\nSetext Title\n------------\n\n- item\n---\n'
+  const items = markdownOutline(src)
+  expect(items.map(i => [i.title, i.depth, i.line])).toEqual([['Week 1', 0, 5], ['The RMSE of x', 1, 13], ['Setext Title', 1, 15]])
+  expect(src.slice(items[0].from).startsWith('# Week 1')).toBe(true)
+  expect(src.slice(items[2].from).startsWith('Setext Title')).toBe(true)
+  expect(markdownOutline('no headings here\n')).toEqual([])
+})

@@ -8,13 +8,15 @@ import shutil
 import time
 import tempfile
 import uuid
+import zipfile
+from xml.etree import ElementTree
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, Request, Query
-from fastapi.responses import FileResponse, StreamingResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from starlette.requests import ClientDisconnect
 
-from . import config
+from . import config, convert, office, textfile
 from .auth import verify
 from .logger import log
 from .models import (
@@ -90,10 +92,13 @@ async def read_file(path: str = Query(...), _=Depends(verify)):
         return JSONResponse({"error": "File too large"}, 413)
     try:
         raw = p.read_bytes()
-        content = raw.decode("utf-8", errors="replace")
     except Exception as e:
         return JSONResponse({"error": str(e)}, 500)
-    return {"path": str(p), "content": content, "size": len(raw), "version": hashlib.sha256(raw).hexdigest()}
+    version = hashlib.sha256(raw).hexdigest()
+    text = textfile.decode(raw)
+    if text is None:   # no text: a tab must not edit it (textfile)
+        return {"path": str(p), "content": "", "binary": True, "size": len(raw), "version": version}
+    return {"path": str(p), "content": text[0], "encoding": text[1], "size": len(raw), "version": version}
 
 
 def _signature(st):
@@ -113,7 +118,75 @@ async def file_stat(path: str = Query(...), _=Depends(verify)):
         return JSONResponse({"error": "Not a file"}, 404)
     if not p.is_file():
         return JSONResponse({"error": "Not a file"}, 404)
-    return {"signature": _signature(st)}
+    return {"signature": _signature(st), "size": st.st_size, "modified": st.st_mtime}
+
+
+@router.get("/office-preview")
+async def office_preview(path: str = Query(...), _=Depends(verify)):
+    """An Office file's contents to read in a tab (office.py): an Excel book's
+    sheets (an .xls or .ods one converted by LibreOffice first), a Word or
+    Hangul document's blocks, a deck's slides."""
+    p = _safe_path(path)
+    if p is None:
+        return _forbidden()
+    if not p.is_file():
+        return JSONResponse({"error": "Not a file"}, 404)
+    source = p
+    if p.suffix.lower() in convert.TO_XLSX:   # an old Excel or OpenDocument sheet: through LibreOffice
+        made = await convert.converted(p, _signature(p.stat()), 'xlsx')
+        if isinstance(made, str):
+            return JSONResponse({"error": made}, 422)
+        source = made
+    try:
+        found = await asyncio.to_thread(office.preview, source)
+    except (OSError, ValueError, KeyError, zipfile.BadZipFile, ElementTree.ParseError) as e:
+        log.warning("office preview failed for %s: %s", p, e)
+        return JSONResponse({"error": "읽을 수 없는 파일입니다."}, 422)
+    if found is None:
+        return JSONResponse({"error": "이 형식은 미리 볼 수 없습니다."}, 415)
+    return found
+
+
+@router.get("/office-pdf")
+async def office_pdf(path: str = Query(...), check: bool = False, _=Depends(verify)):
+    """A Word, PowerPoint or OpenDocument file as LibreOffice prints it (a PDF,
+    made once per version of the file). `check=1` converts and answers whether
+    it worked, so the page can say why before the PDF viewer asks for it.
+    X-File-Signature names the source's version, which the viewer follows."""
+    p = _safe_path(path)
+    if p is None:
+        return _forbidden()
+    if not p.is_file():
+        return JSONResponse({"error": "Not a file"}, 404)
+    if p.suffix.lower() not in convert.TO_PDF:
+        return JSONResponse({"error": "이 형식은 PDF로 바꾸지 않습니다."}, 415)
+    signature = _signature(p.stat())
+    made = await convert.converted(p, signature, 'pdf')
+    if isinstance(made, str):
+        return JSONResponse({"error": made}, 422)
+    if check:
+        return {"ok": True}
+    return FileResponse(made, media_type="application/pdf", headers={"X-File-Signature": signature})
+
+
+@router.get("/office-convert")
+async def office_convert(path: str = Query(...), _=Depends(verify)):
+    """An old Office file (.doc, .ppt, .xls and their OpenDocument and RTF kin)
+    as the OOXML file LibreOffice makes of it, for the browser's editors to show
+    read-only. X-File-Signature names the source's version."""
+    p = _safe_path(path)
+    if p is None:
+        return _forbidden()
+    if not p.is_file():
+        return JSONResponse({"error": "Not a file"}, 404)
+    to = convert.TO_OOXML.get(p.suffix.lower())
+    if to is None:
+        return JSONResponse({"error": "이 형식은 바꾸지 않습니다."}, 415)
+    signature = _signature(p.stat())
+    made = await convert.converted(p, signature, to)
+    if isinstance(made, str):
+        return JSONResponse({"error": made}, 422)
+    return FileResponse(made, media_type="application/octet-stream", headers={"X-File-Signature": signature})
 
 
 @router.get("/file-raw")
@@ -130,18 +203,13 @@ async def read_file_raw(path: str = Query(...), download: bool = False, _=Depend
         return FileResponse(p, media_type=mime, filename=p.name, content_disposition_type="attachment")
 
     try:
-        f = open(p, "rb")
+        st = p.stat()
     except OSError:
         return JSONResponse({"error": "Not a file"}, 404)
-
-    def iterfile():
-        with f:
-            while chunk := f.read(65536):
-                yield chunk
-
-    # The version these bytes are, for a view that keeps its copy (a PDF):
-    # `/api/file-stat` then tells it whether the file changed since.
-    return StreamingResponse(iterfile(), media_type=mime, headers={"X-File-Signature": _signature(os.fstat(f.fileno()))})
+    # Ranges answered, so a video seeks and Safari plays it. The version these
+    # bytes are, for a view that keeps its copy (a PDF): `/api/file-stat` then
+    # tells it whether the file changed since.
+    return FileResponse(p, media_type=mime, stat_result=st, headers={"X-File-Signature": _signature(st)})
 
 
 _DIFF_MAX = 800_000  # cap diff payload so a huge change set doesn't flood the client
@@ -160,10 +228,57 @@ async def _git(args: list[str], cwd: str) -> tuple[int, str]:
         return 1, ""
 
 
+_NEW_FILES_MAX = 50          # new (untracked) files a diff shows
+_NEW_FILE_BYTES = 200_000    # past this a new file is named, its lines left out
+
+
+def _new_file_diff(rel: str, p: Path) -> str:
+    """A new (untracked) file as `git diff` shows one added: every line `+`.
+    A link shows where it points, as git records it; it is never followed."""
+    head = f"diff --git a/{rel} b/{rel}\n"
+    try:
+        if p.is_symlink():
+            target = os.readlink(p)
+            return (head + f"new file mode 120000\n--- /dev/null\n+++ b/{rel}\n@@ -0,0 +1 @@\n+{target}\n"
+                    "\\ No newline at end of file\n")
+        if not p.is_file():
+            return ""
+        st = p.stat()
+        head += f"new file mode {'100755' if st.st_mode & 0o111 else '100644'}\n"
+        if st.st_size > _NEW_FILE_BYTES:
+            return head + f"(새 파일 {st.st_size // 1024} KB: {_NEW_FILE_BYTES // 1000} KB가 넘어 내용은 싣지 않았습니다)\n"
+        data = p.read_bytes()
+    except OSError:
+        return ""
+    if not data:
+        return head
+    if b"\0" in data[:8000]:
+        return head + f"Binary files /dev/null and b/{rel} differ\n"
+    text = data.decode("utf-8", errors="replace")
+    lines = text.split("\n")
+    ends = text.endswith("\n")
+    if ends:
+        lines.pop()
+    count = "" if len(lines) == 1 else f",{len(lines)}"
+    out = head + f"--- /dev/null\n+++ b/{rel}\n@@ -0,0 +1{count} @@\n" + "".join(f"+{line}\n" for line in lines)
+    return out if ends else out + "\\ No newline at end of file\n"
+
+
+def _new_files_diff(folder: str, rels: list[str]) -> str:
+    out = ""
+    for rel in rels:
+        out += _new_file_diff(rel, Path(folder) / rel)
+        if len(out) > _DIFF_MAX:
+            break
+    return out
+
+
 @router.get("/git/diff")
 async def git_diff(path: str = Query(...), _=Depends(verify)):
     """Uncommitted changes (working tree vs HEAD) for a folder or a single file
-    — shows what an agent has changed. Returns empty if the path isn't in a repo."""
+    — shows what an agent has changed, new files included (up to
+    _NEW_FILES_MAX). Paths are the folder's own (`--relative`): a subfolder shows
+    its changes only. Returns empty if the path isn't in a repo."""
     p = _safe_path(path)
     if p is None:
         return _forbidden()
@@ -171,14 +286,21 @@ async def git_diff(path: str = Query(...), _=Depends(verify)):
     rc, top = await _git(["rev-parse", "--show-toplevel"], d)
     if rc != 0:
         return {"ok": True, "isRepo": False, "diff": "", "files": []}
+    # A repository without a commit yet: compare with the empty tree.
+    rc, _ = await _git(["rev-parse", "--verify", "-q", "HEAD"], d)
+    base = "HEAD" if rc == 0 else (await _git(["hash-object", "-t", "tree", "/dev/null"], d))[1].strip()
+    only = [] if p.is_dir() else ["--", p.name]
+    # quotePath off: a Korean file name stays readable, not octal escapes.
+    _, diff = await _git(["-c", "core.quotePath=false", "diff", base, "--relative", *only], d)
+    _, untracked = await _git(["ls-files", "--others", "--exclude-standard", "-z", *only], d)
+    new = [rel for rel in untracked.split("\0") if rel]
     if p.is_dir():
-        _, diff = await _git(["diff", "HEAD"], d)
         _, status = await _git(["status", "--porcelain"], d)
         files = [ln[3:] for ln in status.splitlines() if ln.strip()]
     else:
-        _, diff = await _git(["diff", "HEAD", "--", str(p)], d)
         files = []
-    truncated = len(diff) > _DIFF_MAX
+    diff += await asyncio.to_thread(_new_files_diff, d, new[:_NEW_FILES_MAX])
+    truncated = len(diff) > _DIFF_MAX or len(new) > _NEW_FILES_MAX
     return {"ok": True, "isRepo": True, "diff": diff[:_DIFF_MAX], "truncated": truncated,
             "files": files, "root": top.strip()}
 
@@ -190,6 +312,11 @@ async def write_file(req: FileWriteRequest, _=Depends(verify)):
         return _forbidden()
     tmp = None
     try:
+        data = textfile.encode(req.content, req.encoding)
+    except UnicodeEncodeError as e:
+        bad = req.content[e.start:e.end]
+        return {"ok": False, "error": f"이 파일은 {req.encoding.upper()}로 저장되어 있어 「{bad}」 글자를 담을 수 없습니다. 그 글자를 빼고 저장해 주세요."}
+    try:
         if req.expectedVersion is not None:
             current = hashlib.sha256(p.read_bytes()).hexdigest() if p.is_file() else ''
             if current != req.expectedVersion:
@@ -199,7 +326,7 @@ async def write_file(req: FileWriteRequest, _=Depends(verify)):
         # truncated/corrupt file. Write to a sibling temp, then os.replace().
         with tempfile.NamedTemporaryFile(dir=p.parent, prefix=f".{p.name}.tmp-", delete=False) as f:
             tmp = Path(f.name)
-            f.write(req.content.encode('utf-8'))
+            f.write(data)
         if p.exists():
             tmp.chmod(p.stat().st_mode & 0o777)
         os.replace(tmp, p)
@@ -209,7 +336,79 @@ async def write_file(req: FileWriteRequest, _=Depends(verify)):
         except Exception:
             pass
         return {"ok": False, "error": str(e)}
-    return {"ok": True, "path": str(p), "version": hashlib.sha256(req.content.encode("utf-8")).hexdigest()}
+    return {"ok": True, "path": str(p), "version": hashlib.sha256(data).hexdigest()}
+
+
+_DOC_MAX = 256 * 1024 * 1024
+# Where a document is kept as it was before an editor first wrote over it: out of
+# the user's folders (a `.bak` beside it would show in git and to agents).
+BACKUPS = Path.home() / '.cache' / 'agentboard' / 'office' / 'backup'
+_BACKUPS_KEPT = 200
+# An edited document goes back in its own container: an OLE compound file or a zip.
+_OLE = b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1'
+_DOC_MAGIC = {'.hwp': _OLE, '.hwpx': b'PK\x03\x04', '.xlsx': b'PK\x03\x04', '.xlsm': b'PK\x03\x04',
+              '.docx': b'PK\x03\x04', '.pptx': b'PK\x03\x04'}
+
+
+def _keep_backup(p: Path) -> Path:
+    BACKUPS.mkdir(parents=True, exist_ok=True)
+    tag = hashlib.sha1(str(p).encode()).hexdigest()[:8]
+    kept = BACKUPS / f"{time.strftime('%Y%m%d-%H%M%S')}-{tag}-{p.name}"
+    shutil.copy2(p, kept)
+    for old in sorted(BACKUPS.iterdir(), key=lambda f: f.name)[:-_BACKUPS_KEPT]:   # named by when kept
+        old.unlink(missing_ok=True)
+    return kept
+
+
+@router.post("/file-bytes")
+async def write_file_bytes(request: Request, path: str = Query(...), expected: str = Query(..., max_length=128),
+                           backup: bool = False, _=Depends(verify)):
+    """An edited document (Hangul, Excel, Word, PowerPoint) written over its file
+    from the bytes its editor exported. Only over the version the editor opened
+    (`expected`, the signature `/api/file-raw` sent), only bytes in the format the
+    name says, and with `backup` (an editor's first write) the file as it was is
+    copied to BACKUPS first."""
+    p = _safe_path(path)
+    if p is None:
+        return _forbidden()
+    magic = _DOC_MAGIC.get(p.suffix.lower())
+    if magic is None:
+        return JSONResponse({"ok": False, "error": "이 형식은 여기서 저장하지 않습니다."}, 415)
+    if not p.is_file():
+        return JSONResponse({"ok": False, "error": "파일이 없습니다."}, 404)
+    if int(request.headers.get('content-length') or 0) > _DOC_MAX:
+        return JSONResponse({"ok": False, "error": "256MB가 넘는 문서는 저장하지 않습니다."}, 413)
+    try:
+        data = await request.body()
+    except ClientDisconnect:
+        return JSONResponse({"ok": False, "error": "연결이 끊겨 저장하지 못했습니다."}, 400)
+    if len(data) > _DOC_MAX:
+        return JSONResponse({"ok": False, "error": "256MB가 넘는 문서는 저장하지 않습니다."}, 413)
+    if not data.startswith(magic):
+        log.warning("refused a %s save of %s: not that format", p.suffix, p)
+        return JSONResponse({"ok": False, "error": "편집기가 만든 내용이 이 형식의 파일이 아니라 저장하지 않았습니다."}, 422)
+    current = _signature(p.stat())
+    if current != expected:
+        return JSONResponse({"ok": False, "error": "파일이 바깥에서 바뀌었습니다.", "signature": current}, 409)
+    tmp = None
+    kept = None
+    try:
+        if backup:
+            kept = await asyncio.to_thread(_keep_backup, p)
+        with tempfile.NamedTemporaryFile(dir=p.parent, prefix=f".{p.name}.tmp-", delete=False) as f:
+            tmp = Path(f.name)
+            f.write(data)
+        tmp.chmod(p.stat().st_mode & 0o777)
+        if _signature(p.stat()) != expected:   # written meanwhile: leave theirs
+            tmp.unlink(missing_ok=True)
+            return JSONResponse({"ok": False, "error": "파일이 바깥에서 바뀌었습니다.", "signature": _signature(p.stat())}, 409)
+        os.replace(tmp, p)
+    except OSError as e:
+        if tmp:
+            tmp.unlink(missing_ok=True)
+        log.warning("document save of %s failed: %s", p, e)
+        return JSONResponse({"ok": False, "error": str(e)}, 500)
+    return {"ok": True, "signature": _signature(p.stat()), "backup": str(kept) if kept else None}
 
 
 @router.post("/rename")

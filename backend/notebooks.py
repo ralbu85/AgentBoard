@@ -4,6 +4,7 @@ import copy
 import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -36,6 +37,60 @@ def checked_path(value):
     return path
 
 
+def with_cell_ids(data):
+    """Give every cell an id and mark the notebook 4.5, as Jupyter does when it
+    upgrades 4.0-4.4 (their schema refuses a cell `id`, so one added cell would
+    make the whole notebook unsavable). An id comes from the cell's type and
+    source, numbered among equal cells, so the same file opens with the same ids
+    and a cell keeps its id when another is inserted."""
+    cells = data.get('cells')
+    if not isinstance(cells, list):
+        return data
+    if data.get('nbformat_minor', 0) < 5:
+        data['nbformat_minor'] = 5
+    taken = {cell['id'] for cell in cells if isinstance(cell, dict) and isinstance(cell.get('id'), str)}
+    seen = set()
+    for cell in cells:
+        if not isinstance(cell, dict):
+            continue
+        if isinstance(cell.get('id'), str) and cell['id'] not in seen:
+            seen.add(cell['id'])
+            continue
+        source = cell.get('source', '')
+        text = ''.join(source) if isinstance(source, list) else str(source)
+        base = hashlib.sha1(f"{cell.get('cell_type', '')}\0{text}".encode()).hexdigest()[:8]
+        key, number = base, 2
+        while key in taken or key in seen:
+            key, number = f'{base}-{number}', number + 1
+        cell['id'] = key
+        seen.add(key)
+    return data
+
+
+def fold_stream(text):
+    """What a terminal leaves of stream text (JupyterLab's removeOverwrittenChars):
+    a backspace removes the character before it, a carriage return writes the
+    rest of its line over the line's start. A trailing \\r stays, so the next
+    chunk overwrites that line; progress bars stay one line."""
+    if '\r' not in text and '\b' not in text:
+        return text
+    lines = []
+    for line in re.sub(r'\r+\n', '\n', text).split('\n'):
+        shown = ''
+        for segment in line.split('\r'):
+            if '\b' in segment:
+                kept = []
+                for char in segment:
+                    if char != '\b':
+                        kept.append(char)
+                    elif kept:
+                        kept.pop()
+                segment = ''.join(kept)
+            shown = segment + shown[len(segment):]
+        lines.append(shown + '\r' if line.endswith('\r') and shown else shown)
+    return '\n'.join(lines)
+
+
 def parse(content):
     if len(content.encode()) > MAX_DOCUMENT:
         raise HTTPException(413, '노트북은 10MB까지 지원합니다.')
@@ -43,7 +98,9 @@ def parse(content):
         data = json.loads(content)
         if data.get('nbformat') != 4:
             raise ValueError('nbformat 4 required')
-        nbformat.validate(data)
+        with_cell_ids(data)
+        # Extra keys (Colab's `errorDetails`, an editor's own fields) are kept, not refused.
+        nbformat.validate(data, relax_add_props=True)
         if len(data['cells']) > 2000:
             raise ValueError('too many cells')
         if len(encoded(data).encode()) > MAX_DOCUMENT:
@@ -149,16 +206,27 @@ class Document:
         if revision != self.revision:
             raise HTTPException(409, '다른 화면에서 노트북 상태가 변경되었습니다. 서버 상태를 확인하세요.')
 
-    def update(self, content, revision):
+    def check_editable(self, revision):
         self.check_revision(revision)
         if self.busy:
             raise HTTPException(409, '실행·중단이 끝난 뒤 편집하거나 저장하세요.')
-        notebook = parse(content)
-        if notebook != self.notebook:
-            self.notebook = notebook
-            self.displays.clear()
-            self.dirty = True
-            self.touch(checkpoint=True)
+
+    def update(self, content, revision):
+        self.check_editable(revision)
+        if self.replace(parse(content)):
+            self.checkpoint()
+
+    def replace(self, notebook):
+        """Take an edited notebook; True when it differs. The caller checkpoints
+        (the route does it off the event loop)."""
+        if notebook == self.notebook:
+            return False
+        self.notebook = notebook
+        self.displays.clear()
+        self.dirty = True
+        self.revision += 1
+        self.last_activity = time.monotonic()
+        return True
 
     def save(self, revision):
         self.check_revision(revision)
@@ -286,25 +354,42 @@ class Document:
                             clear_next = True
                         else:
                             self.clear_outputs(index)
+                            output_size, truncated = 0, False
                     elif kind in ('stream', 'display_data', 'execute_result', 'error', 'update_display_data'):
                         failed |= kind == 'error'
                         if clear_next:
                             self.clear_outputs(index)
                             clear_next = False
-                        size = len(json.dumps(content).encode())
-                        if output_size+size > output_budget or len(cell['outputs']) >= 1000:
+                            output_size, truncated = 0, False
+                        if truncated and kind != 'error':
+                            continue
+                        # The limit counts what is stored: a progress bar that
+                        # rewrites its line costs one line, however often it redraws.
+                        last = cell['outputs'][-1] if cell['outputs'] else None
+                        merge = kind == 'stream' and last is not None and last.get('output_type') == 'stream' and last.get('name') == content['name'] and isinstance(last.get('text'), str)
+                        if merge:
+                            # Only the last line can change, so only it is folded.
+                            head, newline, tail = last['text'].rpartition('\n')
+                            folded = fold_stream(tail + content['text'])
+                            text = head + newline + folded
+                            size = len(folded.encode()) - len(tail.encode())
+                        elif kind == 'stream':
+                            text = fold_stream(content['text'])
+                            size = len(text.encode()) + 64
+                        else:
+                            size = len(json.dumps(content).encode())
+                        if output_size+size > output_budget or (not merge and len(cell['outputs']) >= 1000):
                             if not truncated:
                                 cell['outputs'].append({'output_type': 'stream', 'name': 'stderr', 'text': '\n[표시·저장할 셀 출력 한도에 도달했습니다. 추가 출력은 생략됩니다.]\n'})
                                 truncated = True
                             self.touch()
                             continue
-                        output_size += size
-                        if kind == 'stream':
-                            output = {'output_type': kind, 'name': content['name'], 'text': content['text']}
-                            if cell['outputs'] and cell['outputs'][-1].get('output_type') == 'stream' and cell['outputs'][-1]['name'] == output['name']:
-                                cell['outputs'][-1]['text'] += output['text']
-                            else:
-                                cell['outputs'].append(output)
+                        if kind != 'update_display_data':
+                            output_size += size
+                        if merge:
+                            last['text'] = text
+                        elif kind == 'stream':
+                            cell['outputs'].append({'output_type': kind, 'name': content['name'], 'text': text})
                         elif kind == 'error':
                             cell['outputs'].append({key: content[key] for key in ('ename', 'evalue', 'traceback')} | {'output_type': 'error'})
                         else:

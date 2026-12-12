@@ -1,13 +1,16 @@
-import { useEffect, useRef, useState, useCallback, useLayoutEffect, type CSSProperties, type HTMLAttributes, type ReactNode } from 'react'
+import { memo, useEffect, useRef, useState, useCallback, useLayoutEffect, useMemo, type CSSProperties, type HTMLAttributes, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { acquirePdf, peekPdf } from './pdfCache'
-import type { PDFPageProxy } from 'pdfjs-dist'
-import { offsetIn, pageText, rangeRects, readText, renderTextLayer, textContentOf, type Rect } from './pdfText'
+import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist'
+import type { TextContent } from 'pdfjs-dist/types/src/display/api'
+import { findIn, itemAt, offsetIn, pageText, rangeRects, readText, renderTextLayer, searchableOf, searchQuery, textContentOf, type Rect } from './pdfText'
+import { destinationOf, linksOf, pageAt, type PdfLink } from './pdfNav'
 import { CONTEXT, chatMessage, inOrder, locateQuote, newMemoId, onItsPage, roundRects, sameRects, usePdfMemos, type PdfMemo, type Place } from './pdfMemos'
 import { MemoChatButton } from './Viewer/memoChat'
 import { useStore, viewerKey } from '../store'
 import { useFileChanges } from './Viewer/docSync'
 import { IconTool, PageControl, ZoomControl } from './Viewer/ToolbarControls'
+import { downloadFile } from '../transfers'
 
 interface PdfPosition { page: number; zoom: number; pageOffset: number; pdfScrollLeft: number }
 /** `path`: the file on this server; memos need it (a file browser preview has none). */
@@ -32,20 +35,35 @@ const toRect = (page: PDFPageProxy, [x, y, w, h]: Box): Rect => {
   return [Math.min(ax, bx) / view.width, Math.min(ay, by) / view.height, Math.abs(bx - ax) / view.width, Math.abs(by - ay) / view.height]
 }
 const ZOOM_LEVELS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3]
+const clampZoom = (z: number) => Math.max(ZOOM_LEVELS[0], Math.min(ZOOM_LEVELS[ZOOM_LEVELS.length - 1], z))
+// A wheel notch or a pinch's steps as a zoom factor: a notch about 0.8×, a pinch about its own scale.
+const wheelFactor = (e: WheelEvent) => Math.exp(-Math.max(-50, Math.min(50, e.deltaMode === 1 ? e.deltaY * 40 : e.deltaMode === 2 ? e.deltaY * 800 : e.deltaY)) / 200)
+// Like pdf.js's maxCanvasPixels: past this a phone draws nothing at all, and a
+// page costs 4 bytes a pixel, so a big zoom on a sharp screen draws a bit softer.
+const MAX_CANVAS_PIXELS = 2 ** 24
+const MAX_HITS = 2000
 const SIDE_KEY = 'agentboard.pdf.memoList'
 type PageEvents = Pick<HTMLAttributes<HTMLDivElement>, 'onPointerDown' | 'onPointerMove' | 'onPointerUp' | 'onPointerCancel' | 'onClick'>
 
+const percent = (v: number) => `${v * 100}%`
+const box = (r: Rect): CSSProperties => ({left: percent(r[0]), top: percent(r[1]), width: percent(r[2]), height: percent(r[3])})
+const clamp = (v: number) => Math.max(0, Math.min(1, v))
+
 // Only paint pages near the viewport; the sized placeholders make page jumps
 // possible immediately, without allocating a canvas for the entire document.
-// The text goes over the picture so it can be selected; `marks` go between them.
-function PdfPage({ page, width, zoom, root, onText, marks, events, children }: {
-  page: PDFPageProxy; width: number; zoom: number; root: React.RefObject<HTMLDivElement | null>
-  onText?: (page: number, layer: HTMLElement | null) => void; marks?: ReactNode; events?: PageEvents; children?: ReactNode
+// The text goes over the picture so it can be selected; `marks` go between them,
+// and the links over both. A page with nothing of its own drawn doesn't render
+// again when the viewer does (scrolling, a memo elsewhere).
+const PdfPage = memo(function PdfPage({ page, width, zoom, root, onText, onLink, marks, events, children }: {
+  page: PDFPageProxy; width: number; zoom: number; root: RefObject<HTMLDivElement | null>
+  onText?: (page: number, layer: HTMLElement | null) => void; onLink?: (link: PdfLink) => void
+  marks?: ReactNode; events?: PageEvents; children?: ReactNode
 }) {
   const element = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const layer = useRef<HTMLDivElement>(null)
   const [visible, setVisible] = useState(false)
+  const [links, setLinks] = useState<PdfLink[]>([])
   const base = page.getViewport({scale: 1})
   const cssWidth = Math.max(100, width - 24) * zoom
   const cssHeight = cssWidth * base.height / base.width
@@ -59,10 +77,20 @@ function PdfPage({ page, width, zoom, root, onText, marks, events, children }: {
   useEffect(() => {
     const node = canvas.current
     if (!visible || !node) return
-    const viewport = page.getViewport({scale: scale * (window.devicePixelRatio || 1)})
-    node.width = Math.ceil(viewport.width); node.height = Math.ceil(viewport.height)
-    const task = page.render({canvasContext: node.getContext('2d')!, viewport})
-    task.promise.catch(() => {}) // cancelled when zooming, switching file, or leaving viewport
+    // Drawn aside and copied in once done: a zoom or a new version of the file
+    // keeps the old picture (stretched) until then, not a blank page.
+    const ratio = Math.min(window.devicePixelRatio || 1, Math.sqrt(MAX_CANVAS_PIXELS / (base.width * base.height * scale * scale)))
+    const viewport = page.getViewport({scale: scale * ratio})
+    const aside = document.createElement('canvas')
+    aside.width = Math.ceil(viewport.width); aside.height = Math.ceil(viewport.height)
+    // Emptied once used: a phone counts every canvas's memory until it is collected.
+    const drop = () => { aside.width = 0; aside.height = 0 }
+    const task = page.render({canvasContext: aside.getContext('2d')!, viewport})
+    task.promise.then(() => {
+      node.width = aside.width; node.height = aside.height
+      node.getContext('2d')!.drawImage(aside, 0, 0)
+      drop()
+    }, drop) // cancelled when zooming, switching file, or leaving viewport
     return () => { task.cancel() }
   }, [page, visible, scale])
   useEffect(() => {
@@ -72,18 +100,27 @@ function PdfPage({ page, width, zoom, root, onText, marks, events, children }: {
     task.done.then(ok => { if (ok) report.current?.(page.pageNumber, node) }, () => {})
     return () => { task.cancel(); report.current?.(page.pageNumber, null) }
   }, [page, visible, scale])
+  useEffect(() => {
+    if (!visible) return
+    let alive = true
+    void linksOf(page).then(found => { if (alive) setLinks(found) })
+    return () => { alive = false }
+  }, [page, visible])
   return <div ref={element} className="pdf-page" data-page={page.pageNumber} {...events}
     style={{width: cssWidth, height: cssHeight, '--scale-factor': String(scale)} as CSSProperties}>
     {visible && <canvas ref={canvas} aria-label={`PDF ${page.pageNumber}페이지`} style={{width: cssWidth, height: cssHeight}} />}
     {marks}
     {visible && <div ref={layer} className="textLayer" />}
+    {/* A link is followed here and only here: not a pick for the source beside it, not a memo. */}
+    {visible && links.length > 0 && <div className="pdf-links">
+      {links.map((link, i) => <a key={i} className="pdf-link" style={box(link.rect)} href={link.url || '#'} title={link.url} draggable={false}
+        aria-label={link.url || '문서 안으로 가는 링크'} target={link.url ? '_blank' : undefined} rel={link.url ? 'noopener noreferrer' : undefined}
+        onClick={e => { e.preventDefault(); e.stopPropagation(); onLink?.(link) }} />)}
+    </div>}
     {children}
   </div>
-}
+})
 
-const percent = (v: number) => `${v * 100}%`
-const box = (r: Rect): CSSProperties => ({left: percent(r[0]), top: percent(r[1]), width: percent(r[2]), height: percent(r[3])})
-const clamp = (v: number) => Math.max(0, Math.min(1, v))
 const pointIn = (e: {clientX: number; clientY: number}, el: Element): [number, number] => {
   const r = el.getBoundingClientRect()
   return [clamp((e.clientX - r.left) / r.width), clamp((e.clientY - r.top) / r.height)]
@@ -92,6 +129,26 @@ const spanOf = (from: {x: number; y: number}, [x, y]: [number, number]): Rect =>
 const readSide = () => { try { const v = localStorage.getItem(SIDE_KEY); return v === null ? null : v === '1' } catch { return null } }
 /** Text selected on a page, before it becomes a memo. */
 interface Picked { page: number; start: number; quote: string; prefix: string; suffix: string; rects: Rect[] }
+/** A found passage: [start, end) of its page's text, and about how far down the page it is. */
+interface Hit { page: number; start: number; end: number; y: number }
+
+// How far down its page character `offset` is, from its text item, before the
+// page's text is drawn and can be measured.
+function heightOf(page: PDFPageProxy, content: TextContent, offset: number) {
+  const item = content.items[itemAt(content, offset)]
+  if (!item || !('transform' in item)) return 0
+  const view = page.getViewport({scale: 1})
+  return clamp(view.convertToViewportPoint(item.transform[4], item.transform[5] + (item.height || 0))[1] / view.height)
+}
+// The point under the pointer: its page, where on that page, and where in the view.
+function anchorAt(container: HTMLElement, clientX: number, clientY: number) {
+  const r = container.getBoundingClientRect(), x = clientX - r.left, y = clientY - r.top
+  const nodes = [...container.querySelectorAll<HTMLElement>('.pdf-page')]
+  const target = nodes[pageAt(nodes.map(n => n.offsetTop), container.scrollTop + y, 0, Infinity)]
+  if (!target) return null
+  return {page: Number(target.dataset.page), x, y,
+    fx: (container.scrollLeft + x - target.offsetLeft) / target.offsetWidth, fy: (container.scrollTop + y - target.offsetTop) / target.offsetHeight}
+}
 
 /** Writes a memo where it is on the page; every keystroke shows and saves. */
 function MemoEditor({ memo, label, onText, onDelete, onClose }: { memo: PdfMemo; label: string; onText: (text: string) => void; onDelete: () => void; onClose: () => void }) {
@@ -110,6 +167,26 @@ function MemoEditor({ memo, label, onText, onDelete, onClose }: { memo: PdfMemo;
   </div>
 }
 
+/** 찾기, in the PDF's toolbar row: Enter / Shift+Enter go through the hits, Esc closes. */
+function FindBar({ input, query, count, canStep, onQuery, onStep, onClose }: {
+  input: RefObject<HTMLInputElement | null>; query: string; count: string; canStep: boolean
+  onQuery: (query: string) => void; onStep: (by: number) => void; onClose: () => void
+}) {
+  return <span className="doc-group pdf-find" role="search" aria-label="PDF에서 찾기">
+    <input ref={input} className="pdf-find-input" value={query} placeholder="찾기" aria-label="PDF에서 찾을 말" spellCheck={false}
+      onChange={e => onQuery(e.target.value)}
+      onKeyDown={e => {
+        if (e.nativeEvent.isComposing) return
+        if (e.key === 'Enter') { e.preventDefault(); onStep(e.shiftKey ? -1 : 1) }
+        else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onClose() }
+      }}/>
+    <span className="pdf-find-count" aria-live="polite">{count}</span>
+    <IconTool icon="chevron-up" label="이전 (Shift+Enter)" disabled={!canStep} onClick={() => onStep(-1)}/>
+    <IconTool icon="chevron-down" label="다음 (Enter)" disabled={!canStep} onClick={() => onStep(1)}/>
+    <IconTool icon="close" label="찾기 닫기 (Esc)" onClick={onClose}/>
+  </span>
+}
+
 // The file a viewer shows, when it is one on this server.
 const fileOf = (url: string) => {
   try { const u = new URL(url, location.href); return u.pathname === '/api/file-raw' ? u.searchParams.get('path') || undefined : undefined }
@@ -121,7 +198,10 @@ export function PdfViewer({ url, path, viewState, onViewChange, onPick, show, on
   const [status, setStatus] = useState(() => peekPdf(url) ? '' : 'PDF 불러오는 중…')
   const [error, setError] = useState('')
   const [pages, setPages] = useState<PDFPageProxy[]>(() => peekPdf(url)?.pages || [])
+  const pagesRef = useRef(pages); pagesRef.current = pages
+  const docRef = useRef<PDFDocumentProxy | undefined>(peekPdf(url)?.document)
   const [zoom, setZoom] = useState(viewState?.zoom || 1)
+  const zoomRef = useRef(zoom); zoomRef.current = zoom
   const [currentPage, setCurrentPage] = useState(viewState?.page || 1)
   const currentRef = useRef(viewState?.page || 1)
   const offsetRef = useRef(viewState?.pageOffset || 0)
@@ -133,25 +213,38 @@ export function PdfViewer({ url, path, viewState, onViewChange, onPick, show, on
   // the file, so the disk is compared with it, not with its first look.
   const shownRef = useRef(peekPdf(url)?.signature)
   const viewChange = useRef(onViewChange); viewChange.current = onViewChange
+  // The lease of the pages on screen. A file changed on disk keeps it until the
+  // new version is read, so the reader goes on seeing the old pages meanwhile.
+  const onScreen = useRef<{release(): void} | null>(null)
+  useEffect(() => () => { onScreen.current?.release(); onScreen.current = null }, [])
   useEffect(() => {
     let cancelled = false
     const lease = acquirePdf(url, reloadKey > 0)
-    const cached = reloadKey ? undefined : peekPdf(url)
-    shownRef.current = cached?.signature
-    restoring.current = !cached
-    setPages(cached?.pages || []); setError(''); setStatus(cached ? '' : 'PDF 불러오는 중…')
+    const keep = reloadKey > 0 && !!onScreen.current && pagesRef.current.length > 0
+    if (!keep) {
+      onScreen.current?.release(); onScreen.current = lease
+      const cached = reloadKey ? undefined : peekPdf(url)
+      shownRef.current = cached?.signature; docRef.current = cached?.document
+      restoring.current = !cached
+      setPages(cached?.pages || []); setError(''); setStatus(cached ? '' : 'PDF 불러오는 중…')
+    }
+    const settle = () => { if (keep) { onScreen.current?.release(); onScreen.current = lease } }
     lease.ready.then(result => {
       if (cancelled) return
-      shownRef.current = result.signature
+      settle()
+      shownRef.current = result.signature; docRef.current = result.document
       currentRef.current = Math.max(1, Math.min(result.pages.length, currentRef.current))
       setCurrentPage(currentRef.current)
       setPages(result.pages); setStatus('')
     }).catch(error => {
-      if (!cancelled) { setError(error instanceof Error ? error.message : String(error)); setStatus('') }
+      if (cancelled) return
+      settle(); setPages([])
+      setError(error instanceof Error ? error.message : String(error)); setStatus('')
     })
-    return () => { cancelled = true; lease.release() }
+    return () => { cancelled = true; if (onScreen.current !== lease) lease.release() }
   }, [url, reloadKey])
   // The file changed on disk (a recompiled PDF): reload, keeping the page.
+  const file = path || fileOf(url)
   const changes = useFileChanges(fileOf(url), () => shownRef.current)
   useEffect(() => { if (changes) setReloadKey(k => k + 1) }, [changes])
   const pagesSeen = useRef(onPages); pagesSeen.current = onPages
@@ -183,27 +276,48 @@ export function PdfViewer({ url, path, viewState, onViewChange, onPick, show, on
   const remember = useCallback(() => {
     viewChange.current?.({page: currentRef.current, zoom, pageOffset: offsetRef.current, pdfScrollLeft: leftRef.current})
   }, [zoom])
+  const rememberRef = useRef(remember); rememberRef.current = remember
+  // Scrolling tells the tab where it is at most every 200 ms: each telling renders the pane again.
+  const rememberTimer = useRef(0)
+  const rememberSoon = useCallback(() => {
+    if (!rememberTimer.current) rememberTimer.current = window.setTimeout(() => { rememberTimer.current = 0; rememberRef.current() }, 200)
+  }, [])
+  useEffect(() => () => { if (rememberTimer.current) { window.clearTimeout(rememberTimer.current); rememberRef.current() } }, [])
 
-  const goToPage = useCallback((value: number) => {
-    const page = Math.max(1, Math.min(pages.length, value))
+  // A page gone to (typed, a link) stays the current one while the view is where
+  // the jump left it, even when its top can't come up (the last pages).
+  const jumped = useRef<number | null>(null)
+  // `y`: a height on the page (a part of it) to bring to the top, a link's destination.
+  const goTo = useCallback((value: number, y?: number) => {
+    const page = Math.max(1, Math.min(pagesRef.current.length, value))
     const container = containerRef.current
     const target = container?.querySelector<HTMLElement>(`[data-page="${page}"]`)
     if (!target || !container) return
-    offsetRef.current = 0
-    container.scrollTop = target.offsetTop
+    container.scrollTop = target.offsetTop + (y === undefined ? 0 : y * target.offsetHeight - 8)
+    jumped.current = container.scrollTop
+    offsetRef.current = Math.max(0, (container.scrollTop - target.offsetTop) / target.offsetHeight)
     currentRef.current = page; setCurrentPage(page)
-    remember()
-  }, [pages.length, remember])
+    rememberRef.current()
+  }, [])
 
   // Restore an anchor inside the page, not just the page's top edge. The ratio
-  // remains valid after zoom, column resizing and switching workspaces.
+  // remains valid after zoom, column resizing and switching workspaces. A zoom
+  // at the pointer keeps the point under it instead.
+  const anchor = useRef<ReturnType<typeof anchorAt>>(null)
   useLayoutEffect(() => {
     if (!pages.length || !width) return
-    const container = containerRef.current
-    const target = container?.querySelector<HTMLElement>(`[data-page="${currentRef.current}"]`)
+    const container = containerRef.current, at = anchor.current
+    anchor.current = null
+    const target = container?.querySelector<HTMLElement>(`[data-page="${at?.page ?? currentRef.current}"]`)
     if (container && target) {
-      container.scrollTop = target.offsetTop + offsetRef.current * target.offsetHeight
-      container.scrollLeft = leftRef.current
+      if (at) {
+        container.scrollTop = target.offsetTop + at.fy * target.offsetHeight - at.y
+        container.scrollLeft = target.offsetLeft + at.fx * target.offsetWidth - at.x
+      } else {
+        container.scrollTop = target.offsetTop + offsetRef.current * target.offsetHeight
+        container.scrollLeft = leftRef.current
+      }
+      jumped.current = at ? null : container.scrollTop
     }
     restoring.current = false
     remember()
@@ -212,16 +326,59 @@ export function PdfViewer({ url, path, viewState, onViewChange, onPick, show, on
   const onScroll = () => {
     const container = containerRef.current
     if (!container || !pages.length || restoring.current) return
-    const nodes = [...container.querySelectorAll<HTMLElement>('[data-page]')]
-    const target = [...nodes].reverse().find(node => node.offsetTop <= container.scrollTop + 1) || nodes[0]
+    leftRef.current = container.scrollLeft
+    if (jumped.current !== null && Math.abs(container.scrollTop - jumped.current) < 1) { rememberSoon(); return }
+    jumped.current = null
+    const nodes = [...container.querySelectorAll<HTMLElement>('.pdf-page')]
+    const target = nodes[pageAt(nodes.map(node => node.offsetTop), container.scrollTop, container.clientHeight, container.scrollHeight)]
     if (target) {
       const page = Number(target.dataset.page)
       currentRef.current = page; setCurrentPage(page)
       offsetRef.current = Math.max(0, (container.scrollTop - target.offsetTop) / target.offsetHeight)
-      leftRef.current = container.scrollLeft
-      remember()
+      rememberSoon()
     }
   }
+
+  // Ctrl+wheel, and a trackpad's pinch (which the browser sends as one), zoom the
+  // PDF about the pointer, not the whole app.
+  useEffect(() => {
+    const node = containerRef.current
+    if (!node) return
+    let factor = 1, timer = 0, x = 0, y = 0
+    const commit = () => {
+      timer = 0
+      const z = zoomRef.current, next = clampZoom(z * factor)
+      factor = 1
+      if (Math.abs(next - z) < 0.005) return
+      anchor.current = anchorAt(node, x, y)
+      setZoom(next)
+    }
+    const wheel = (e: WheelEvent) => {
+      if (!e.ctrlKey) return
+      e.preventDefault()
+      factor *= wheelFactor(e); x = e.clientX; y = e.clientY
+      if (!timer) timer = window.setTimeout(commit, 50)
+    }
+    node.addEventListener('wheel', wheel, {passive: false})
+    return () => { node.removeEventListener('wheel', wheel); window.clearTimeout(timer) }
+  }, [])
+
+  // A link: a web address opens in a new tab of the browser; one inside the
+  // document (contents, \ref, \cite) goes to its place.
+  const follow = useCallback(async (link: PdfLink) => {
+    if (link.url) { window.open(link.url, '_blank', 'noopener,noreferrer'); return }
+    if (link.action) {
+      const to = ({NextPage: currentRef.current + 1, PrevPage: currentRef.current - 1, FirstPage: 1, LastPage: pagesRef.current.length} as Record<string, number>)[link.action]
+      if (to) goTo(to)
+      return
+    }
+    const doc = docRef.current
+    const place = doc ? await destinationOf(doc, link.dest) : null
+    const page = place && pagesRef.current[place.index]
+    if (!place || !page) return
+    const view = page.getViewport({scale: 1})
+    goTo(place.index + 1, place.y === null ? undefined : clamp(view.convertToViewportPoint(place.x ?? 0, place.y)[1] / view.height))
+  }, [goTo])
 
   // ── Memos ──
   const ownerKey = useStore(viewerKey)
@@ -237,9 +394,11 @@ export function PdfViewer({ url, path, viewState, onViewChange, onPick, show, on
   const [side, setSide] = useState<boolean | null>(readSide)
   const layers = useRef(new Map<number, HTMLElement>())
   const [layerTick, setLayerTick] = useState(0)
+  const [finding, setFinding] = useState(false)
+  const findingRef = useRef(finding); findingRef.current = finding
   const onText = useCallback((page: number, layer: HTMLElement | null) => {
     if (layer) layers.current.set(page, layer); else layers.current.delete(page)
-    if (memosRef.current.some(m => m.kind === 'text')) setLayerTick(t => t + 1)
+    if (findingRef.current || memosRef.current.some(m => m.kind === 'text')) setLayerTick(t => t + 1)
   }, [])
 
   // Where each passage is in this PDF. A recompiled PDF moves them, or drops
@@ -383,45 +542,50 @@ export function PdfViewer({ url, path, viewState, onViewChange, onPick, show, on
 
   // ▭ draws an area (a figure, an equation, a scanned page); otherwise a click
   // on a highlight or an area opens its memo, and one elsewhere is a pick
-  // (`onPick`). A click that only closed a memo is neither.
+  // (`onPick`). A click that only closed a memo is neither. The same handlers
+  // serve every page (it reads its number), so a page doesn't render for them.
   const pickRef = useRef(onPick); pickRef.current = onPick
   const closingMemo = useRef(false)
-  const pageEvents = (n: number): PageEvents | undefined => {
-    if (!change && !onPick) return undefined
-    if (change && tool === 'area') return {
+  const live = useRef({byPage, open, change}); live.current = {byPage, open, change}
+  const hasPick = !!onPick
+  const events = useMemo<PageEvents | undefined>(() => {
+    if (!memoOn && !hasPick) return undefined
+    const pageOf = (e: {currentTarget: HTMLElement}) => Number(e.currentTarget.dataset.page)
+    if (memoOn && tool === 'area') return {
       onPointerDown: e => {
         if (e.button !== 0 || (e.target as Element).closest('.pdf-memo-editor, .pdf-memo-badge')) return
         e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId)
-        const [x, y] = pointIn(e, e.currentTarget)
+        const [x, y] = pointIn(e, e.currentTarget), n = pageOf(e)
         drawFrom.current = {page: n, x, y}; setDraft({page: n, rect: [x, y, 0, 0]})
       },
       onPointerMove: e => {
         const from = drawFrom.current
-        if (from?.page === n) setDraft({page: n, rect: spanOf(from, pointIn(e, e.currentTarget))})
+        if (from?.page === pageOf(e)) setDraft({page: from.page, rect: spanOf(from, pointIn(e, e.currentTarget))})
       },
       onPointerUp: e => {
-        const from = drawFrom.current
+        const from = drawFrom.current, n = pageOf(e), changeMemos = live.current.change
         drawFrom.current = null; setDraft(null)
-        if (from?.page !== n) return
+        if (from?.page !== n || !changeMemos) return
         const [rect] = roundRects([spanOf(from, pointIn(e, e.currentTarget))])
         if (rect[2] < 0.01 || rect[3] < 0.006) return
         const memo: PdfMemo = {id: newMemoId(), kind: 'area', page: n, rects: [rect], text: '', created: Date.now()}
-        change(list => [...list, memo], true)
+        changeMemos(list => [...list, memo], true)
         setTool('select'); setOpen(memo.id)
       },
       onPointerCancel: () => { drawFrom.current = null; setDraft(null) },
     }
     return {
-      onPointerDown: () => { closingMemo.current = open !== null },
+      onPointerDown: () => { closingMemo.current = live.current.open !== null },
       onClick: e => {
-        if ((e.target as Element).closest('.pdf-memo-editor, .pdf-pick, .pdf-memo-badge') || !document.getSelection()?.isCollapsed) return
-        const [x, y] = pointIn(e, e.currentTarget), pad = 0.003
-        const hit = [...byPage.get(n) || []].reverse().find(m => m.rects.some(r => x >= r[0] - pad && x <= r[0] + r[2] + pad && y >= r[1] - pad && y <= r[1] + r[3] + pad))
+        if ((e.target as Element).closest('.pdf-memo-editor, .pdf-pick, .pdf-memo-badge, .pdf-link') || !document.getSelection()?.isCollapsed) return
+        const n = pageOf(e), [x, y] = pointIn(e, e.currentTarget), pad = 0.003
+        const hit = [...live.current.byPage.get(n) || []].reverse().find(m => m.rects.some(r => x >= r[0] - pad && x <= r[0] + r[2] + pad && y >= r[1] - pad && y <= r[1] + r[3] + pad))
         if (hit) { setOpen(hit.id); return }
-        if (pickRef.current && !closingMemo.current && pages[n - 1]) pickRef.current(n, ...toPoints(pages[n - 1], x, y))
+        const page = pagesRef.current[n - 1]
+        if (pickRef.current && !closingMemo.current && page) pickRef.current(n, ...toPoints(page, x, y))
       },
     }
-  }
+  }, [memoOn, hasPick, tool])
 
   const reveal = (m: PdfMemo) => {
     const container = containerRef.current
@@ -438,13 +602,86 @@ export function PdfViewer({ url, path, viewState, onViewChange, onPick, show, on
   }
   const label = (m: PdfMemo) => numbers.has(m.id) ? `메모 ${numbers.get(m.id)}` : '새 메모'
 
+  // ── Find (Ctrl+F) ──
+  // Every page's text is searched (pdf.js reads it once per page); a hit is
+  // marked once its page's text is drawn, and measured there like a memo.
+  const [query, setQuery] = useState('')
+  const [hits, setHits] = useState<Hit[] | null>([])   // null: still reading the pages
+  const [hit, setHit] = useState(0)
+  const [hitRects, setHitRects] = useState<Map<number, Rect[]>>(() => new Map())
+  const hitsRef = useRef(hits); hitsRef.current = hits
+  const hitRectsRef = useRef(hitRects); hitRectsRef.current = hitRects
+  const findInput = useRef<HTMLInputElement>(null)
+  const [findFocus, setFindFocus] = useState(0)
+  useEffect(() => { if (findFocus) { findInput.current?.focus(); findInput.current?.select() } }, [findFocus])
+  const openFind = () => { setFinding(true); setFindFocus(n => n + 1) }
+  const closeFind = () => { setFinding(false); containerRef.current?.focus({preventScroll: true}) }
+  const showHit = useCallback((i: number) => {
+    const found = hitsRef.current?.[i], container = containerRef.current
+    const target = found && container?.querySelector<HTMLElement>(`[data-page="${found.page}"]`)
+    if (!found || !container || !target) return
+    const r = hitRectsRef.current.get(i)?.[0]
+    container.scrollTop = target.offsetTop + (r ? r[1] : found.y) * target.offsetHeight - container.clientHeight / 3
+    if (r) {
+      const left = target.offsetLeft + r[0] * target.offsetWidth
+      if (left < container.scrollLeft || left + r[2] * target.offsetWidth > container.scrollLeft + container.clientWidth) container.scrollLeft = left - container.clientWidth / 3
+    }
+  }, [])
+  const wanted = finding ? searchQuery(query) : ''
+  useEffect(() => {
+    setHitRects(new Map())
+    if (!wanted || !pages.length) { setHits([]); return }
+    let cancelled = false
+    setHits(null)
+    const timer = window.setTimeout(() => void (async () => {
+      const texts = pages.map(page => searchableOf(page))   // all asked at once, read in order
+      const found: Hit[] = []
+      for (let i = 0; i < pages.length && found.length < MAX_HITS; i++) {
+        const {content, text} = await texts[i]
+        if (cancelled) return
+        for (const [start, end] of findIn(text, wanted, MAX_HITS - found.length))
+          found.push({page: i + 1, start, end, y: heightOf(pages[i], content, start)})
+      }
+      // The first hit from the page being read on, as a browser's find does.
+      const from = Math.max(0, found.findIndex(h => h.page >= currentRef.current))
+      hitsRef.current = found
+      setHits(found); setHit(from); showHit(from)
+    })().catch(() => { if (!cancelled) setHits([]) }), 150)
+    return () => { cancelled = true; window.clearTimeout(timer) }
+  }, [wanted, pages, showHit])
+  useEffect(() => {
+    if (!hits?.length) return
+    let measured: Map<number, Rect[]> | null = null
+    hits.forEach((h, i) => {
+      if (hitRects.has(i)) return
+      const layer = layers.current.get(h.page)
+      const page = layer?.isConnected ? layer.closest('.pdf-page') : null
+      const rects = layer && page ? rangeRects(layer, h.start, h.end, page.getBoundingClientRect()) : []
+      if (rects.length) (measured ??= new Map(hitRects)).set(i, rects)
+    })
+    if (measured) setHitRects(measured)
+  }, [hits, hitRects, layerTick])
+  const step = (by: number) => {
+    const n = hits?.length
+    if (!n) return
+    const next = (Math.min(hit, n - 1) + by + n) % n
+    setHit(next); showHit(next)
+  }
+  const hitsOn = new Map<number, {i: number; rects: Rect[]}[]>()
+  hits?.forEach((h, i) => { const rects = hitRects.get(i); if (rects) hitsOn.set(h.page, [...hitsOn.get(h.page) || [], {i, rects}]) })
+  const findCount = !wanted ? '' : hits === null ? '…' : !hits.length ? '없음'
+    : `${Math.min(hit, hits.length - 1) + 1} / ${hits.length}${hits.length >= MAX_HITS ? '+' : ''}`
+
   // The same controls as every file's toolbar: in the toolbar of the page this
   // PDF is part of (a LaTeX source's), or in a toolbar of its own.
   const controls = pages.length > 0 && <>
     {tool === 'area' && <span className="doc-note">메모할 곳에 네모를 그리세요 · Esc 취소</span>}
-    <PageControl page={currentPage} count={pages.length} onGo={goToPage}/>
-    <ZoomControl zoom={zoom} onOut={() => setZoom(z => [...ZOOM_LEVELS].reverse().find(v => v < z) || z)} onIn={() => setZoom(z => ZOOM_LEVELS.find(v => v > z) || z)}
+    <PageControl page={currentPage} count={pages.length} onGo={goTo}/>
+    <ZoomControl zoom={zoom} onOut={() => setZoom(z => [...ZOOM_LEVELS].reverse().find(v => v < z - 0.001) || z)} onIn={() => setZoom(z => ZOOM_LEVELS.find(v => v > z + 0.001) || z)}
       onReset={() => setZoom(1)} resetTitle="폭에 맞추기"/>
+    {finding
+      ? <FindBar input={findInput} query={query} count={findCount} canStep={!!hits?.length} onQuery={setQuery} onStep={step} onClose={closeFind}/>
+      : <IconTool icon="search" label="찾기 (Ctrl+F)" onClick={openFind}/>}
     <IconTool icon="refresh" label="다시 불러오기 (페이지 유지)" onClick={() => setReloadKey(k => k + 1)}/>
     {memoOn && <>
       <IconTool icon="area" label="영역 메모: 그림이나 수식 위에 네모를 그려 메모합니다" aria-pressed={tool === 'area'}
@@ -453,36 +690,50 @@ export function PdfViewer({ url, path, viewState, onViewChange, onPick, show, on
     </>}
   </>
 
-  return <div className="pdf-container" data-pdf-url={url}>
+  // Ctrl+F (⌘F) while the PDF has the keyboard opens 찾기, or goes back to it.
+  const onKey = (e: React.KeyboardEvent) => {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.key.toLowerCase() === 'f' || e.code === 'KeyF')) { e.preventDefault(); e.stopPropagation(); openFind() }
+    else if (e.key === 'Escape' && finding && !e.defaultPrevented) closeFind()
+  }
+
+  return <div className="pdf-container" data-pdf-url={url} onKeyDown={onKey}>
     {status && <div className="fp-loading" style={{padding:30}}><div className="spinner" /><span>{status}</span></div>}
-    {error && <div className="fv-pdf-fallback"><p>{error}</p><button className="btn" onClick={()=>setReloadKey(k=>k+1)}>다시 불러오기</button><a href={url} target="_blank" rel="noopener" className="fv-download">다운로드</a></div>}
+    {error && <div className="fv-pdf-fallback"><p>{error}</p><div className="pdf-error-actions">
+      <button className="btn btn-primary" onClick={() => setReloadKey(k => k + 1)}>다시 불러오기</button>
+      {file && <button className="btn" onClick={() => downloadFile(file)}>내려받기</button>}
+    </div></div>}
     {toolbar ? controls && createPortal(controls, toolbar)
       : controls && <div className="doc-toolbar">{mark}{controls}</div>}
     <div className="pdf-reading-area">
-    <div ref={containerRef} className={`pdf-pages${tool === 'area' ? ' drawing' : ''}`} onScroll={onScroll}>
+    <div ref={containerRef} tabIndex={-1} className={`pdf-pages${tool === 'area' ? ' drawing' : ''}`} onScroll={onScroll}>
       {pages.map(page => {
-        const n = page.pageNumber, here = byPage.get(n) || []
+        const n = page.pageNumber, here = byPage.get(n) || [], found = hitsOn.get(n)
         const editing = here.find(m => m.id === open)
-        return <PdfPage key={`${reloadKey}:${url}:${n}`} page={page} width={width} zoom={zoom} root={containerRef} onText={onText} events={pageEvents(n)}
-          marks={here.length > 0 || draft?.page === n || flash?.page === n ? <div className="pdf-marks">
+        const marked = here.length > 0 || draft?.page === n || flash?.page === n || !!found
+        const own = here.some(m => numbers.has(m.id)) || picked?.page === n || !!editing
+        return <PdfPage key={`${url}:${n}`} page={page} width={width} zoom={zoom} root={containerRef} onText={onText} onLink={follow} events={events}
+          marks={marked ? <div className="pdf-marks">
             {here.map(m => m.rects.map((r, i) => <div key={`${m.id}:${i}`} className={`pdf-mark pdf-mark-${m.kind}${open === m.id ? ' active' : ''}`} style={box(r)} />))}
             {draft?.page === n && <div className="pdf-mark pdf-mark-area drawing" style={box(draft.rect)} />}
             {flash?.page === n && flash.rects.map((r, i) => <div key={`flash:${flash.seq}:${i}`} className="pdf-mark pdf-flash" style={box(r)} />)}
+            {found?.map(({i, rects}) => rects.map((r, j) => <div key={`hit:${i}:${j}`} className={`pdf-mark pdf-hit${i === hit ? ' current' : ''}`} style={box(r)} />))}
           </div> : null}>
-          {here.map(m => {
-            const number = numbers.get(m.id), r = m.rects[0]
-            return number && r ? <button key={m.id} className="pdf-memo-badge" data-text={m.text} aria-label={`메모 ${number}: ${m.text}`}
-              style={{left: percent(Math.min(r[0] + r[2], 0.985)), top: percent(r[1])}} onClick={e => { e.stopPropagation(); setOpen(m.id) }}>{number}</button> : null
-          })}
-          {picked?.page === n && (() => {
-            const r = picked.rects[picked.rects.length - 1]
-            return <div className="pdf-pick" style={{left: `max(0px, min(calc(${percent(r[0] + r[2])} - 64px), calc(100% - 132px)))`, top: `calc(${percent(r[1] + r[3])} + 4px)`}}
-              onPointerDown={e => { e.preventDefault(); e.stopPropagation(); pressingPick.current = true }} onClick={e => e.stopPropagation()}>
-              <button onClick={() => add(false)}>형광펜</button>
-              <button onClick={() => add(true)}>메모</button>
-            </div>
-          })()}
-          {editing && <MemoEditor memo={editing} label={label(editing)} onText={text => write(editing.id, text)} onDelete={() => remove(editing.id)} onClose={() => close(editing.id)} />}
+          {own ? <>
+            {here.map(m => {
+              const number = numbers.get(m.id), r = m.rects[0]
+              return number && r ? <button key={m.id} className="pdf-memo-badge" data-text={m.text} aria-label={`메모 ${number}: ${m.text}`}
+                style={{left: percent(Math.min(r[0] + r[2], 0.985)), top: percent(r[1])}} onClick={e => { e.stopPropagation(); setOpen(m.id) }}>{number}</button> : null
+            })}
+            {picked?.page === n && (() => {
+              const r = picked.rects[picked.rects.length - 1]
+              return <div className="pdf-pick" style={{left: `max(0px, min(calc(${percent(r[0] + r[2])} - 64px), calc(100% - 132px)))`, top: `calc(${percent(r[1] + r[3])} + 4px)`}}
+                onPointerDown={e => { e.preventDefault(); e.stopPropagation(); pressingPick.current = true }} onClick={e => e.stopPropagation()}>
+                <button onClick={() => add(false)}>형광펜</button>
+                <button onClick={() => add(true)}>메모</button>
+              </div>
+            })()}
+            {editing && <MemoEditor memo={editing} label={label(editing)} onText={text => write(editing.id, text)} onDelete={() => remove(editing.id)} onClose={() => close(editing.id)} />}
+          </> : undefined}
         </PdfPage>
       })}
     </div>

@@ -16,6 +16,59 @@ export const textContentOf = (page: PDFPageProxy) => {
 }
 export const pageText = (content: TextContent) => content.items.map(item => 'str' in item ? item.str : '').join('')
 
+// ── Search ──
+// A page is searched as it reads: lower-cased, a line end a space (none after a
+// space), runs of white space one space, and a hyphen that ends a line after a
+// letter dropped (TeX's hyphenation: "learn-|ing" is found as "learning").
+// `at[i]` is where character i of `text` is in the page's text, so a hit is a
+// range of the page's text, as a selection or a memo is.
+export interface Searchable { text: string; at: number[] }
+const lower = (ch: string) => { const low = ch.toLowerCase(); return low.length === 1 ? low : ch }
+export function searchable(content: TextContent): Searchable {
+  const chars: string[] = [], at: number[] = []
+  let offset = 0
+  for (const item of content.items) {
+    if (!('str' in item)) continue
+    for (let i = 0; i < item.str.length; i++, offset++) {
+      const ch = item.str[i]
+      if (/\s/.test(ch)) { if (chars.length && chars[chars.length - 1] !== ' ') { chars.push(' '); at.push(offset) } }
+      else { chars.push(lower(ch)); at.push(offset) }
+    }
+    if (!item.hasEOL || !chars.length) continue
+    const last = chars[chars.length - 1]
+    if (last === '-' && /\p{L}/u.test(chars[chars.length - 2] || '')) { chars.pop(); at.pop() }
+    else if (last !== ' ') { chars.push(' '); at.push(offset) }
+  }
+  return {text: chars.join(''), at}
+}
+const searchables = new WeakMap<PDFPageProxy, Promise<{content: TextContent; text: Searchable}>>()
+export function searchableOf(page: PDFPageProxy) {
+  let found = searchables.get(page)
+  if (!found) { found = textContentOf(page).then(content => ({content, text: searchable(content)})); searchables.set(page, found) }
+  return found
+}
+/** A query read the way a page is: lower-cased, white space one space, trimmed. */
+export const searchQuery = (query: string) => Array.from(query.trim().replace(/\s+/g, ' '), lower).join('')
+/** Where `query` (already `searchQuery`) occurs on a page, as [start, end) of the page's text. */
+export function findIn(page: Searchable, query: string, limit = Infinity): [number, number][] {
+  const hits: [number, number][] = []
+  if (!query) return hits
+  for (let i = page.text.indexOf(query); i >= 0 && hits.length < limit; i = page.text.indexOf(query, i + query.length))
+    hits.push([page.at[i], page.at[i + query.length - 1] + 1])
+  return hits
+}
+/** The text item that holds character `offset` of the page's text (where to look for a hit before its layer is drawn). */
+export function itemAt(content: TextContent, offset: number) {
+  let at = 0
+  for (let i = 0; i < content.items.length; i++) {
+    const item = content.items[i]
+    if (!('str' in item)) continue
+    at += item.str.length
+    if (offset < at) return i
+  }
+  return -1
+}
+
 // pdf.js's viewer keeps a drag that leaves the glyphs from selecting the rest of
 // the page: an empty block is moved right after the selection's moving end, so
 // the blank space under the pointer belongs to it. The same, for our layers.

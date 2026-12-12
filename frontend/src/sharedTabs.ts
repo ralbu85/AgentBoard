@@ -26,8 +26,8 @@ export const readsFile = (tab: Pick<ViewerTab, 'type' | 'path'>) =>
 export function sharedTab(tab: ViewerTab): SharedTab | null {
   if (!isShared(tab) || tab.id.length > 4096 || tab.path.length > 4096) return null
   const entry: SharedTab = { id: tab.id, type: tab.type, path: tab.path, name: tab.name.slice(0, 512), lang: tab.lang.slice(0, 64) }
-  // A PDF's or image's address, without the reload marker one device added.
-  if (tab.type === 'pdf' || tab.type === 'image') entry.content = tab.content.split('&_t=')[0].slice(0, 8192)
+  // A PDF's, image's or other file's address, without the reload marker one device added.
+  if (tab.type === 'pdf' || tab.type === 'image' || tab.type === 'file') entry.content = tab.content.split('&_t=')[0].slice(0, 8192)
   return entry
 }
 

@@ -4,7 +4,9 @@ writes beside the PDF. Every compile on this machine writes one
 (tools/synctex/install.sh), and keeps a copy of the .tex files it read. A map
 is used only when it comes from the compile that wrote the PDF. Its lines are
 those of that copy: they are followed into the source as it is now by a line
-diff, and a line written since (not in the PDF) gets no answer, never a guess."""
+diff, and a line written since (not in the PDF) gets no answer, never a guess.
+The compile's .log is read the same way: what it reported about a file is put
+on that file's lines as they are now (`/tex-log`)."""
 import asyncio
 import difflib
 import hashlib
@@ -16,7 +18,9 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import JSONResponse
 
+from . import texlog
 from .auth import verify
+from .models import LintRequest
 from .routes_file import _forbidden, _safe_path
 
 router = APIRouter(prefix="/api")
@@ -30,6 +34,10 @@ _SYNCTEX_TIMEOUT = 10
 _COPIES = Path.home() / '.cache' / 'agentboard' / 'synctex'   # where the wrapper copies the sources
 _CHECK = Path(__file__).resolve().parents[1] / 'tools' / 'synctex' / 'install.sh'
 _wrapper_seen: tuple[float, bool] | None = None
+_LOG_BYTES = 8_000_000
+_ISSUES = 200
+_logs: dict[str, tuple[tuple[float, int], list[texlog.Issue]]] = {}   # a log's issues, while it is unchanged
+_roots: dict[str, tuple[float, Path]] = {}   # a file's main file, known for a minute
 
 
 def _tex_text(p: Path) -> str:
@@ -76,6 +84,18 @@ def _tex_root(p: Path) -> Path:
             if main != p and _safe_path(str(main)) and _TEX_CLASS.search(_tex_text(main)) and p in _tex_files(main):
                 return main
     return p
+
+
+def _root_of(p: Path) -> Path:
+    """`_tex_root`, remembered for a minute: lint asks after every pause in typing."""
+    hit = _roots.get(str(p))
+    if hit and time.monotonic() - hit[0] < 60:
+        return hit[1]
+    root = _tex_root(p)
+    _roots[str(p)] = (time.monotonic(), root)
+    while len(_roots) > 200:
+        _roots.pop(next(iter(_roots)))
+    return root
 
 
 def _synctex_map(pdf: Path) -> Path | None:
@@ -150,6 +170,64 @@ def _compiled_line(old: list[str], new: list[str], line: int) -> tuple[int | Non
                 return i1 + line - j1, True
             return None, True
     return None, True
+
+
+def _log_issues(log: Path) -> list[texlog.Issue]:
+    st = log.stat()
+    stamp = (st.st_mtime, st.st_size)
+    hit = _logs.get(str(log))
+    if hit and hit[0] == stamp:
+        return hit[1]
+    with open(log, 'rb') as f:
+        issues = texlog.parse(f.read(_LOG_BYTES))
+    _logs[str(log)] = (stamp, issues)
+    while len(_logs) > 20:
+        _logs.pop(next(iter(_logs)))
+    return issues
+
+
+def _as_compiled(source: Path, root: Path, log: Path) -> list[str] | None:
+    """`source` as the compile that wrote `log` read it: the wrapper's copy from
+    that compile, or the file itself when it wasn't saved since."""
+    pdf = root.with_suffix('.pdf')
+    sync = _synctex_map(pdf)
+    if sync and abs(sync.stat().st_mtime - log.stat().st_mtime) <= _SAME_COMPILE:
+        copy = _compiled_copy(source, pdf)
+        if copy is not None:
+            return copy
+    return _lines(source) if source.stat().st_mtime <= log.stat().st_mtime else None
+
+
+def _names(name: str, source: Path, root: Path) -> bool:
+    """Whether a file the log names (from where TeX ran: the main file's folder, or one above) is `source`."""
+    for base in ([Path('/')] if name.startswith('/') else [root.parent, root.parent.parent]):
+        try:
+            if (base / name).resolve() == source:
+                return True
+        except (OSError, ValueError):
+            pass
+    return False
+
+
+def _report(source: Path, content: str) -> dict:
+    root = _root_of(source)
+    log = root.with_suffix('.log')
+    if not log.is_file():
+        return {"state": "missing", "issues": []}
+    found = [i for i in _log_issues(log) if _names(i.file, source, root)]
+    if not found:
+        return {"state": "ok", "issues": []}
+    compiled = _as_compiled(source, root, log)
+    if compiled is None:
+        return {"state": "edited", "issues": []}
+    now = content.split('\n')
+    issues = []
+    for issue in found:
+        line, changed = (issue.line, False) if compiled == now else _now_line(compiled, now, issue.line)
+        if line is None or changed:   # rewritten since: it may be what was fixed
+            continue
+        issues.append({"line": line, "severity": issue.severity, "message": issue.message, "token": issue.token})
+    return {"state": "ok", "issues": issues[:_ISSUES]}
 
 
 async def _synctex(*args: str) -> str:
@@ -286,3 +364,17 @@ async def synctex_view(pdf: str = Query(..., max_length=4096), file: str = Query
     if not boxes:
         return _refused('none')
     return {"boxes": boxes[:20], "changed": changed}
+
+
+@router.post("/tex-log")
+async def tex_log(req: LintRequest, _=Depends(verify)):
+    """What the last compile of a LaTeX file's document reported about this file
+    (the .log beside its main file), on the lines of `content`, the source as the
+    tab holds it. `edited` when the file was saved since and that compile's copy
+    is gone: its lines can't be placed."""
+    p = _safe_path(req.path)
+    if p is None:
+        return _forbidden()
+    if p.suffix.lower() != '.tex' or not p.is_file():
+        return {"state": "missing", "issues": []}
+    return await asyncio.to_thread(_report, p, req.content)

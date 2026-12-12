@@ -1,10 +1,11 @@
 import asyncio
+import gzip
 import mimetypes
 import re
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, Response
+from fastapi import FastAPI, Request, Response
 from fastapi.responses import FileResponse
 
 from . import config, streamer, tunnel, push
@@ -19,6 +20,7 @@ from .notebooks import manager as notebook_manager
 from .routes_file import router as file_router
 from .routes_preview import router as preview_router
 from .routes_tex import router as tex_router
+from .routes_lint import router as lint_router
 from .routes_transcribe import router as transcribe_router
 from .transcribe import transcriber
 from .ws import handle_ws, broadcast
@@ -77,6 +79,7 @@ app.include_router(notebook_router)
 app.include_router(file_router)
 app.include_router(preview_router)
 app.include_router(tex_router)
+app.include_router(lint_router)
 app.include_router(transcribe_router)
 app.add_api_websocket_route("/ws", handle_ws)
 app.add_api_websocket_route("/agent-ws", handle_agent_ws)
@@ -85,6 +88,19 @@ app.add_api_websocket_route("/agent-ws", handle_agent_ws)
 @app.get("/api/health")
 async def health():
     return {"ok": True, "sessions": len(store.sessions)}
+
+
+_compressed: dict[str, tuple[float, bytes]] = {}
+
+
+def _gzipped(path: Path) -> bytes:
+    """A large static file compressed once per version of it."""
+    stamp = path.stat().st_mtime
+    hit = _compressed.get(str(path))
+    if not hit or hit[0] != stamp:
+        hit = (stamp, gzip.compress(path.read_bytes(), compresslevel=6))
+        _compressed[str(path)] = hit
+    return hit[1]
 
 
 def _serve_index():
@@ -101,7 +117,7 @@ def _serve_index():
 
 if _frontend_dist.exists():
     @app.get("/{full_path:path}")
-    async def serve_spa(full_path: str):
+    async def serve_spa(full_path: str, request: Request):
         if full_path:
             # Contain the resolved path under dist — `..`/encoded-slash traversal
             # (e.g. /..%2f..%2fetc/passwd) would otherwise read arbitrary files
@@ -114,11 +130,17 @@ if _frontend_dist.exists():
                 # page needs dozens of its pieces: fetch them once, not every load.
                 parts = static.relative_to(dist_root).parts
                 versioned = len(parts) > 2 and parts[0] == "fonts" and re.fullmatch(r"[a-z]+-\d+(\.\d+)+", parts[1])
-                return Response(
-                    content=static.read_bytes(),
-                    media_type=mime,
-                    headers={"Cache-Control": "public, max-age=31536000, immutable" if versioned else "no-cache, must-revalidate"},
-                )
+                headers = {"Cache-Control": "public, max-age=31536000, immutable" if versioned else "no-cache, must-revalidate"}
+                # The Hangul renderer's 29 MB of WebAssembly goes compressed (11 MB):
+                # the gateway compresses text types only.
+                if static.suffix == ".wasm" and "gzip" in request.headers.get("accept-encoding", ""):
+                    headers["Content-Encoding"] = "gzip"
+                    return Response(content=await asyncio.to_thread(_gzipped, static), media_type="application/wasm", headers=headers)
+                return Response(content=static.read_bytes(), media_type=mime, headers=headers)
+            # The Hangul editor's page is its own app: missing (not built here), the
+            # iframe must fail, not load this app inside itself.
+            if full_path.startswith("rhwp-studio/"):
+                return Response(status_code=404)
         return _serve_index()
 
 

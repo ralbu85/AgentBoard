@@ -1,10 +1,11 @@
+import asyncio
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, ConfigDict
 
 from .auth import same_origin, verify
-from .notebooks import manager, MAX_KERNELS
+from .notebooks import manager, parse, MAX_KERNELS
 
 
 def authorize(request: Request):
@@ -50,7 +51,6 @@ async def list_notebooks():
 
 @router.get('/{key}/environments')
 async def environments(key: str):
-    import asyncio
     document = manager.get(key)
     return {'folder': str(document.path.parent), 'selected': document.environment, 'environments': await asyncio.to_thread(document.environments)}
 
@@ -69,12 +69,25 @@ async def state(key: str, since: int = Query(-1)):
     return document.snapshot()
 
 
+def _parse_change(document, content):
+    notebook = parse(content)
+    return notebook, notebook != document.notebook
+
+
 @router.put('/{key}')
 async def update(key: str, body: Update):
     document = manager.get(key)
     async with document.lock:
-        document.update(body.content, body.revision)
-        return document.snapshot()
+        # Parsing, comparing and writing a large notebook take a while: off the
+        # event loop, which also streams every terminal. Nothing else changes the
+        # notebook meanwhile (the lock, and no run: check_editable).
+        document.check_editable(body.revision)
+        notebook, changed = await asyncio.to_thread(_parse_change, document, body.content)
+        document.check_editable(body.revision)
+        if changed:
+            document.replace(notebook)
+            await asyncio.to_thread(document.checkpoint)
+        return await asyncio.to_thread(document.snapshot)
 
 
 @router.post('/{key}/action')
@@ -108,7 +121,7 @@ async def action(key: str, body: Action):
         elif body.action == 'select-environment':
             document.select_environment(body.environment)
         elif body.action == 'save':
-            document.save(body.revision)
+            await asyncio.to_thread(document.save, body.revision)
         elif body.action == 'reload':
             if document.busy:
                 raise HTTPException(409, '실행을 중단한 뒤 원본을 다시 여세요.')

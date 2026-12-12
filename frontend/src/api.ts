@@ -34,11 +34,12 @@ const post = (url: string, body: object = {}) => mutate('POST', url, body)
 export type SaveResult = { ok: true; version: string } | { ok: false; conflict: boolean; error: string }
 /** Autosave reports in the document's own toolbar, so no failure toast here.
  *  `conflict`: the file changed on disk since `expectedVersion`. */
-async function saveQuiet(path: string, content: string, expectedVersion?: string): Promise<SaveResult> {
+async function saveQuiet(path: string, content: string, expectedVersion?: string, encoding?: string): Promise<SaveResult> {
   try {
     const res = await fetch(BASE + '/api/file', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      credentials: 'include', body: JSON.stringify({ path, content, expectedVersion }),
+      // A file in UTF-16 or CP949 is saved back in it (backend/textfile.py).
+      credentials: 'include', body: JSON.stringify({ path, content, expectedVersion, ...(encoding && encoding !== 'utf-8' ? {encoding} : {}) }),
     })
     const data = await res.json().catch(() => null)
     if (res.ok && data?.ok === true && typeof data.version === 'string') return { ok: true, version: data.version }

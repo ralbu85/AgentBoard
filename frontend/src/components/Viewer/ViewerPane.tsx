@@ -8,9 +8,13 @@ import { useToasts } from '../../toasts'
 import { notifyActive } from '../../ws'
 import { api } from '../../api'
 import { FileContent, type Memo, type SelectionInfo } from './FileContent'
+import { diffKinds } from './diffLines'
 import { PdfViewer } from '../PdfViewer'
 import { WorkbenchIcon } from '../WorkbenchIcon'
 import { DocSurface } from './DocSurface'
+import { FileView } from './FileView'
+import { OFFICE, extOf } from './openFile'
+import { documentDirty } from '../../documentFlush'
 import { useFileChanges } from './docSync'
 import { TerminalPane } from '../Terminal/TerminalPane'
 import { InputCard } from '../Terminal/InputCard'
@@ -104,6 +108,10 @@ function RenderNode({node,...actions}: {node:TreeNode}&PaneActions) {
   </div>
 }
 
+const KEPT_EDITORS = 3
+/** A tab whose document lives in its own editor (Hangul, Word, Excel, PowerPoint). */
+const keepsEditor = (tab: ViewerTab) => tab.type === 'file' && tab.path.startsWith('/') && OFFICE.has(extOf(tab.name))
+
 function LeafPane({ node, tabs, activeTabId, split, onClose, onSelect, onMove, onMerge }: {node:PaneNode}&PaneActions) {
   const [dropZone, setDropZone] = useState<DropZone|null>(null)
   const contentRef = useRef<HTMLDivElement>(null)
@@ -114,6 +122,20 @@ function LeafPane({ node, tabs, activeTabId, split, onClose, onSelect, onMove, o
 
   const isTextTab = activeTab && (activeTab.type === 'code' || activeTab.type === 'markdown' || activeTab.type === 'latex' || activeTab.type === 'notebook')
   const isNb = activeTab?.type === 'notebook'
+  // A document's editor holds its unsaved work and undo, and takes seconds to open: the last
+  // few opened here stay mounted (hidden) while another tab shows. One with unsaved work isn't let go.
+  const [kept, setKept] = useState<string[]>([])
+  useEffect(() => {
+    setKept(list => {
+      const here = list.filter(id => node.tabIds.includes(id))
+      if (!activeTab || !keepsEditor(activeTab)) return here.length === list.length ? list : here
+      const next = [activeTab.id, ...here.filter(id => id !== activeTab.id)]
+      for (let i = next.length - 1; i > 0 && next.length > KEPT_EDITORS; i--) if (!documentDirty(next[i])) next.splice(i, 1)
+      return next
+    })
+  }, [activeTab?.id, node.tabIds.join('\n')])
+  // The tab in view goes in at once, so its editor mounts once, where it will stay.
+  const keepNow = (activeTab && keepsEditor(activeTab) && !kept.includes(activeTab.id) ? [activeTab.id, ...kept] : kept).filter(id => node.tabIds.includes(id))
   // Images aren't edited here; they reload when the file changes (a PDF follows its file itself).
   const fileChanges = useFileChanges(activeTab && activeTab.type === 'image' && activeTab.path.startsWith('/') ? activeTab.path : undefined)
 
@@ -188,17 +210,23 @@ function LeafPane({ node, tabs, activeTabId, split, onClose, onSelect, onMove, o
   }
 
   // Open files follow the disk by themselves; ↻ is for anything that doesn't.
-  const followsDisk = isEditableFile(activeTab) || isNb || ((activeTab?.type === 'pdf' || activeTab?.type === 'image') && !!activeTab?.path.startsWith('/'))
+  const followsDisk = isEditableFile(activeTab) || isNb || ((activeTab?.type === 'pdf' || activeTab?.type === 'image' || activeTab?.type === 'file') && !!activeTab?.path.startsWith('/'))
   const refreshTab = async () => {
     if (!activeTab) return
     if (activeTab.dirty && !window.confirm('저장하지 않은 변경을 버리고 파일을 다시 불러올까요?')) return
     if (activeTab.type === 'pdf' || activeTab.type === 'image') {
       updateTab(activeTab.id, activeTab.content.split('&_t=')[0] + '&_t=' + Date.now())
+    } else if (activeTab.type === 'diff') {
+      // A diff is git's answer for its folder, not a file: ask git again.
+      try {
+        const r = await api.gitDiff(activeTab.path)
+        const name = (activeTab.path.split('/').filter(Boolean).pop() || activeTab.path) + (r.truncated ? ' (일부)' : '')
+        useStore.getState().openDiffTab(activeTab.path, name, r.isRepo ? r.diff || '' : '')
+      } catch {}
     } else {
       try {
         const res = await api.readFile(activeTab.path)
-        let content = res.content || ''
-        if (activeTab.path.endsWith('.json')) try { content = JSON.stringify(JSON.parse(content), null, 2) } catch {}
+        const content = res.content || ''
         const current = useStore.getState()._viewerState[ownerKey]?.tabs.find(t => t.id === activeTab.id)
         if (!current || current.content !== activeTab.content) {
           useToasts.getState().push('다시 불러오는 동안 편집 내용이 변경되어 새로고침을 취소했습니다.')
@@ -217,7 +245,7 @@ function LeafPane({ node, tabs, activeTabId, split, onClose, onSelect, onMove, o
     const onDisk = activeTab.path.startsWith('/')
     if (activeTab.type === 'notebook') {
       downloadText(activeTab.name, useNotebooks.getState().records[activeTab.path]?.content || activeTab.content, 'application/x-ipynb+json')
-    } else if ((activeTab.type === 'pdf' || activeTab.type === 'image') && onDisk) {
+    } else if ((activeTab.type === 'pdf' || activeTab.type === 'image' || activeTab.type === 'file') && onDisk) {
       downloadFile(activeTab.path)
     } else if (isEditableFile(activeTab)) {
       const saved = activeTab.dirty ? await useStore.getState().saveTab(activeTab.id, ownerKey) : null
@@ -228,7 +256,7 @@ function LeafPane({ node, tabs, activeTabId, split, onClose, onSelect, onMove, o
 
   const [copied, setCopied] = useState(false)
   const copyContent = async () => {
-    if (!activeTab || activeTab.type === 'terminal' || activeTab.type === 'pdf' || activeTab.type === 'image') return
+    if (!activeTab || activeTab.type === 'terminal' || activeTab.type === 'pdf' || activeTab.type === 'image' || activeTab.type === 'file') return
     try { await navigator.clipboard.writeText(activeTab.content); setCopied(true); setTimeout(() => setCopied(false), 1500) } catch {}
   }
 
@@ -277,10 +305,13 @@ function LeafPane({ node, tabs, activeTabId, split, onClose, onSelect, onMove, o
           : activeTab.type === 'terminal' ? <TerminalTab key={activeTab.sessionId} sessionId={activeTab.sessionId!} />
           : activeTab.type === 'diff' ? <DiffView diff={activeTab.content} />
           : activeTab.type === 'pdf' ? <PdfViewer key={activeTab.id} url={activeTab.content} path={activeTab.path.startsWith('/') ? activeTab.path : undefined} viewState={activeTab.viewState} onViewChange={rememberView} mark={<KindMark kind={kindOfTab(activeTab)}/>} />
-          : activeTab.type === 'image' ? <FileContent content={fileChanges ? `${activeTab.content}&_v=${fileChanges}` : activeTab.content} type="image" lang="" mark={<KindMark kind={kindOfTab(activeTab)}/>} />
+          : activeTab.type === 'image' ? <FileContent key={activeTab.id} content={fileChanges ? `${activeTab.content}&_v=${fileChanges}` : activeTab.content} type="image" lang="" mark={<KindMark kind={kindOfTab(activeTab)}/>} />
+          : activeTab.type === 'file' && !keepNow.includes(activeTab.id) ? <FileView key={activeTab.id} tab={activeTab}/>
+          : activeTab.type === 'file' ? null
           : isNb ? <NotebookView key={activeTab.path} tab={activeTab} ownerKey={ownerKey} />
           : <DocSurface key={activeTab.id} tab={activeTab} ownerKey={ownerKey} memos={memos} onContextMenu={handleCtxMenu} onViewChange={rememberView} />
         }
+        {keepNow.map(id => { const t = tabs.find(x => x.id === id); return t && <div key={id} className="viewer-kept" hidden={id !== activeTab?.id || !!activeTab?.pending || !!activeTab?.missing}><FileView tab={t}/></div> })}
       </div>
       </div>
       {dropZone&&<div className={`pane-drop-overlay pane-drop-${dropZone}`}>{dropZone==='center'?'이 화면으로 탭 이동':'여기에 화면 분할'}</div>}
@@ -311,16 +342,10 @@ function LeafPane({ node, tabs, activeTabId, split, onClose, onSelect, onMove, o
 /** Unified-diff viewer (git changes) — colored, read-only. */
 function DiffView({ diff }: { diff: string }) {
   if (!diff.trim()) return <div className="viewer-empty">변경 사항이 없습니다 (git HEAD 대비)</div>
+  const lines = diff.split('\n'), kinds = diffKinds(lines)
   return (
     <pre className="diff-view">
-      {diff.split('\n').map((l, i) => {
-        let cls = 'dl'
-        if (l.startsWith('+') && !l.startsWith('+++')) cls = 'dl dl-add'
-        else if (l.startsWith('-') && !l.startsWith('---')) cls = 'dl dl-del'
-        else if (l.startsWith('@@')) cls = 'dl dl-hunk'
-        else if (l.startsWith('diff ') || l.startsWith('index ') || l.startsWith('+++') || l.startsWith('---')) cls = 'dl dl-meta'
-        return <div key={i} className={cls}>{l || ' '}</div>
-      })}
+      {lines.map((l, i) => <div key={i} className={`dl dl-${kinds[i]}`}>{l || ' '}</div>)}
     </pre>
   )
 }

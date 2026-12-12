@@ -7,6 +7,7 @@ import {handleCopyKey, isSidebarKey, writeClipboard} from './clipboard'
 import {reflowFrame, replaceFrameScreen, mobileHistoryTail, fitHistoryTables, type SourceFrame} from './reflow'
 import {NativeTerminalSelection} from './nativeSelection'
 import {MobileTerminalView} from './MobileTerminalView'
+import {XTERM_THEME} from './terminalTheme'
 import {useToasts} from '../../toasts'
 import { send } from '../../ws'
 import { useStore } from '../../store'
@@ -192,15 +193,7 @@ export function create(id: string): TermInstance {
     // (A crisp SF Mono for Latin + system Hangul mismatched their metrics and
     // left the wide-spacing look.) ui-monospace backs it up.
     fontFamily: '"D2Coding", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-    theme: {
-      background: '#1b1c20', foreground: '#d5d7dd', cursor: '#d5d7dd',
-      selectionBackground: 'rgba(124, 108, 240, 0.25)',
-      black: '#7c8495', red: '#ef6b6b', green: '#45d483', yellow: '#e5a63e',
-      blue: '#7c9df0', magenta: '#b89cf0', cyan: '#4dd4c0', white: '#ececf1',
-      brightBlack: '#9ca3af', brightRed: '#f09090', brightGreen: '#6ee6a0',
-      brightYellow: '#efc060', brightBlue: '#9db8f0', brightMagenta: '#d0b4f0',
-      brightCyan: '#60e8d0', brightWhite: '#f5f5fa',
-    },
+    theme: XTERM_THEME,
     allowProposedApi: true,
   })
 

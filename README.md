@@ -79,10 +79,12 @@ Modern coding agents are most useful when they run for **minutes or hours**, not
 | **Live state detection** | Per-session badges: `idle`, `working`, `waiting-for-input` |
 | **Push notifications** | Web Push fires an OS notification when a session goes `waiting` or `completed` — even on iOS (installed PWA) |
 | **Adaptive polling** | 80 ms on the active session, 2 s on background sessions |
-| **File browser & editor** | CodeMirror 6 with syntax highlighting for 13+ languages, plus a git-diff view |
+| **File browser & editor** | CodeMirror 6 for 40+ languages in the app's own colours: completion, multiple cursors, the file's own indentation and encoding (UTF-8, UTF-16, CP949), one-click formatting for Python and JSON, an outline for LaTeX and Markdown, plus a git-diff view |
+| **Office files, tables & media** | Open a Hangul, Word, Excel or PowerPoint file and edit it right in the tab, Google Docs style: Hangul (.hwp, .hwpx) in rhwp, the engine and editor IeumOffice uses; Word, Excel and PowerPoint in BetterOffice's editors. Edits save themselves, an agent's rewrite loads in, and the original is kept before the first save. Old formats (.doc, .ppt, .xls) open read-only; CSV is a table; audio and video play; anything else offers a download instead of opening as garbage |
+| **Lint as you type** | Python checked by ruff (your project's settings, or just the real mistakes); LaTeX checked for unclosed environments, braces and math, plus the errors and missing references from its last compile, right on the line |
 | **Markdown + KaTeX** | Notion-style rendered view, clickable task-list checkboxes, sanitized HTML, math rendered server-free |
-| **Jupyter notebooks** | Read-only `.ipynb` viewer — rendered cells, syntax-highlighted code, images/tables/errors |
-| **PDF & image viewer** | PDF zoom (50–300%), fit-to-width; images pan/zoom; all lazy-loaded for instant boot |
+| **Jupyter notebooks** | Run cells on your project's Python, edit code and Markdown in place, move/copy/retype cells with undo; every output type, coloured tracebacks, folded progress bars; R/Julia notebooks highlighted |
+| **PDF & image viewer** | PDF find across all pages, clickable contents/references/links, Ctrl+wheel zoom, memos; images pan, zoom and pinch; all lazy-loaded for instant boot |
 | **Cookie auth** | Single password, HMAC-SHA256 signed, per-IP login throttling |
 | **Optional Cloudflare tunnel** | Expose the dashboard publicly with one env var |
 | **Survives everything** | `tmux`-backed sessions persist across reloads, restarts, and disconnects |

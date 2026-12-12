@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 
@@ -37,6 +39,11 @@ class SessionIdRequest(BaseModel):
 
 class FileWriteRequest(BaseModel):
     expectedVersion: str | None = Field(default=None, max_length=64)
+    path: str = Field(min_length=1, max_length=_PATH_MAX)
+    content: str = Field(max_length=_CONTENT_MAX)
+    encoding: Literal['utf-8', 'utf-16', 'cp949'] = 'utf-8'   # the file's own (textfile.py)
+
+class LintRequest(BaseModel):
     path: str = Field(min_length=1, max_length=_PATH_MAX)
     content: str = Field(max_length=_CONTENT_MAX)
 

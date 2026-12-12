@@ -41,8 +41,9 @@ export async function getHljs() {
         import('highlight.js/lib/languages/cpp'),
         import('highlight.js/lib/languages/latex'),
         import('highlight.js/lib/languages/r'),
+        import('highlight.js/lib/languages/diff'),
       ])
-      const names = ['python','javascript','typescript','json','bash','css','xml','sql','yaml','go','rust','java','cpp','latex','r']
+      const names = ['python','javascript','typescript','json','bash','css','xml','sql','yaml','go','rust','java','cpp','latex','r','diff']
       langs.forEach((m, i) => hljs.registerLanguage(names[i], m.default))
       _hljs = hljs
     })()
@@ -209,34 +210,86 @@ export const FileContent = memo(function FileContent({ content, type, lang, memo
   )
 })
 
-// Zoomable / pannable image viewer (wheel to zoom, drag to pan), with the same
-// toolbar as every other file.
+// Zoomable / pannable image viewer, with the same toolbar as every other file.
+// At 100% the picture fits the pane. The wheel (and a trackpad's pinch) zooms
+// about the pointer; a mouse, a pen or a finger drags it; two fingers pinch.
+interface ImageSpot { zoom: number; x: number; y: number }
+const clampImageZoom = (z: number) => Math.min(8, Math.max(0.1, z))
+// Zoom to `zoom` keeping the point `p` (from the picture's resting centre) where it is.
+const zoomAbout = (view: ImageSpot, zoom: number, p: { x: number; y: number }): ImageSpot => {
+  const k = zoom / view.zoom
+  return { zoom, x: p.x - k * (p.x - view.x), y: p.y - k * (p.y - view.y) }
+}
 function ImageView({ src, mark }: { src: string; mark?: ReactNode }) {
-  const [zoom, setZoom] = useState(1)
-  const [off, setOff] = useState({ x: 0, y: 0 })
+  const [view, setView] = useState<ImageSpot>({ zoom: 1, x: 0, y: 0 })
+  const viewRef = useRef(view); viewRef.current = view
   const [bust, setBust] = useState(0)
-  const drag = useRef<{ x: number; y: number } | null>(null)
-  const onWheel = (e: React.WheelEvent) => {
-    setZoom((z) => Math.min(8, Math.max(0.1, z * (e.deltaY < 0 ? 1.1 : 0.9))))
+  const [failed, setFailed] = useState(false)
+  const [dragging, setDragging] = useState(false)
+  const area = useRef<HTMLDivElement>(null)
+  const img = useRef<HTMLImageElement>(null)
+  // The picture's resting centre on screen: where it is drawn, less the pan.
+  const centre = () => {
+    const r = img.current?.getBoundingClientRect(), v = viewRef.current
+    return r ? { x: r.left + r.width / 2 - v.x, y: r.top + r.height / 2 - v.y } : { x: 0, y: 0 }
   }
-  const onDown = (e: React.MouseEvent) => { drag.current = { x: e.clientX - off.x, y: e.clientY - off.y } }
-  const onMove = (e: React.MouseEvent) => { if (drag.current) setOff({ x: e.clientX - drag.current.x, y: e.clientY - drag.current.y }) }
-  const onUp = () => { drag.current = null }
-  const reset = () => { setZoom(1); setOff({ x: 0, y: 0 }) }
+  useEffect(() => {
+    const node = area.current
+    if (!node) return
+    // Not passive: a Ctrl+wheel (a pinch) would zoom the whole app.
+    const wheel = (e: WheelEvent) => {
+      e.preventDefault()
+      const dy = e.deltaMode === 1 ? e.deltaY * 40 : e.deltaMode === 2 ? e.deltaY * 800 : e.deltaY
+      const v = viewRef.current, c = centre()
+      setView(zoomAbout(v, clampImageZoom(v.zoom * Math.exp(-Math.max(-50, Math.min(50, dy)) / 200)), { x: e.clientX - c.x, y: e.clientY - c.y }))
+    }
+    node.addEventListener('wheel', wheel, { passive: false })
+    return () => node.removeEventListener('wheel', wheel)
+  }, [])
+  // Pointers down now, and the gesture's start: re-taken whenever one comes or goes.
+  const pointers = useRef(new Map<number, { x: number; y: number }>())
+  const start = useRef<{ view: ImageSpot; points: { x: number; y: number }[]; centre: { x: number; y: number } } | null>(null)
+  const begin = () => { start.current = { view: viewRef.current, points: [...pointers.current.values()], centre: centre() } }
+  const onDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return
+    e.currentTarget.setPointerCapture(e.pointerId)
+    pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    begin(); setDragging(true)
+  }
+  const onMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!pointers.current.has(e.pointerId) || !start.current) return
+    pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    const { view: from, points, centre: c } = start.current, now = [...pointers.current.values()]
+    if (points.length === 1) { setView({ ...from, x: from.x + now[0].x - points[0].x, y: from.y + now[0].y - points[0].y }); return }
+    const mid = (p: { x: number; y: number }[]) => ({ x: (p[0].x + p[1].x) / 2, y: (p[0].y + p[1].y) / 2 })
+    const dist = (p: { x: number; y: number }[]) => Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) || 1
+    const m0 = mid(points), m1 = mid(now)
+    const pinched = zoomAbout(from, clampImageZoom(from.zoom * dist(now) / dist(points)), { x: m0.x - c.x, y: m0.y - c.y })
+    setView({ ...pinched, x: pinched.x + m1.x - m0.x, y: pinched.y + m1.y - m0.y })
+  }
+  const onUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!pointers.current.delete(e.pointerId)) return
+    if (pointers.current.size) begin(); else { start.current = null; setDragging(false) }
+  }
+  const reset = () => setView({ zoom: 1, x: 0, y: 0 })
   // Re-fetch the image (agent may have regenerated it) without touching zoom/pan.
   const refresh = () => setBust((b) => b + 1)
   const imgSrc = bust > 0 ? src + (src.includes('?') ? '&' : '?') + '_r=' + bust : src
+  useEffect(() => setFailed(false), [imgSrc])
   return (
     <div className="fv-image-view">
       <div className="doc-toolbar">
         {mark}
-        <ZoomControl zoom={zoom} onOut={() => setZoom((z) => Math.max(0.1, z * 0.8))} onIn={() => setZoom((z) => Math.min(8, z * 1.25))}
-          onReset={reset} resetTitle="원래 크기, 가운데로" />
+        <ZoomControl zoom={view.zoom} onOut={() => setView((v) => zoomAbout(v, clampImageZoom(v.zoom * 0.8), { x: 0, y: 0 }))}
+          onIn={() => setView((v) => zoomAbout(v, clampImageZoom(v.zoom * 1.25), { x: 0, y: 0 }))}
+          onReset={reset} resetTitle="창에 맞추기, 가운데로" />
         <IconTool icon="refresh" label="다시 불러오기" onClick={refresh} />
       </div>
-      <div className="fv-image" onWheel={onWheel} onMouseDown={onDown} onMouseMove={onMove} onMouseUp={onUp} onMouseLeave={onUp}>
-        <img src={imgSrc} alt="" draggable={false}
-          style={{ transform: `translate(${off.x}px, ${off.y}px) scale(${zoom})`, cursor: drag.current ? 'grabbing' : 'grab' }} />
+      <div ref={area} className={`fv-image${dragging ? ' dragging' : ''}`} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}
+        onDoubleClick={reset}>
+        {failed ? <p className="fv-image-error">그림을 읽지 못했습니다. 지워졌거나 브라우저가 열 수 없는 형식일 수 있습니다.</p>
+          : <img ref={img} src={imgSrc} alt="" draggable={false} onError={() => setFailed(true)}
+            style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})` }} />}
       </div>
     </div>
   )

@@ -1,6 +1,7 @@
 import {create} from 'zustand'
 import {activeUploads} from './transfers'
 import {isEditableFile, useStore} from './store'
+import {flushAllDocuments} from './documentFlush'
 
 // A deploy swaps the served index.html, but an open page keeps running the JS
 // it loaded: nothing inside it (a view's 새로고침) can show the new app. When the
@@ -36,7 +37,7 @@ export async function reloadApp() {
   const {_viewerState, saveTab} = useStore.getState()
   const saves = Object.entries(_viewerState).flatMap(([key, vs]) =>
     vs.tabs.filter(t => t.dirty && isEditableFile(t)).map(t => saveTab(t.id, key)))
-  const results = await Promise.all(saves)
+  const results = [...await Promise.all(saves), ...await flushAllDocuments()]
   if (results.some(r => r && !r.ok) && !window.confirm('저장하지 못한 수정이 있습니다. 그래도 새로고침할까요?')) return
   location.reload()
 }

@@ -1,6 +1,7 @@
 import {memo,useEffect,useMemo,useRef,useState} from 'react'
 import {WorkbenchIcon} from '../WorkbenchIcon'
 import {renderMarkdown} from '../../markdown'
+import {colourCode} from '../Viewer/markdownEnhance'
 
 // An agent's conversation from its own transcript: paragraphs, tables and code
 // as written, laid out at this device's width (the terminal only has rows the
@@ -38,7 +39,9 @@ export function conversationHtml(text:string){
 
 const MessageBody=memo(function MessageBody({text}:{text:string}){
   const html=useMemo(()=>conversationHtml(text),[text])
-  return <div className="conversation-message-body" dangerouslySetInnerHTML={{__html:html}} />
+  const body=useRef<HTMLDivElement>(null)
+  useEffect(()=>{if(body.current)colourCode(body.current)},[html])
+  return <div ref={body} className="conversation-message-body" dangerouslySetInnerHTML={{__html:html}} />
 })
 
 /** Tool runs between two messages fold into one line; results mark how each ended. */

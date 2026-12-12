@@ -67,11 +67,9 @@ export function acquirePdf(url: string, reload = false) {
         pdfjs.GlobalWorkerOptions.workerSrc = worker.default
         task = pdfjs.getDocument({data})
         const document = await task.promise
-        const pages: PDFPageProxy[] = []
-        for (let n=1; n<=document.numPages; n++) {
-          if (disposed) throw new Error('PDF load cancelled')
-          pages.push(await document.getPage(n))
-        }
+        // All at once: one by one, a few hundred pages kept the first one waiting.
+        const pages: PDFPageProxy[] = await Promise.all(Array.from({length: document.numPages}, (_, i) => document.getPage(i + 1)))
+        if (disposed) throw new Error('PDF load cancelled')
         const value = {document, pages, bytes, signature}
         created.value = value
         trim()

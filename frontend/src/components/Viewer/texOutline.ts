@@ -50,6 +50,33 @@ export function plainTitle(tex: string) {
     .replace(/\s+/g, ' ').trim()
 }
 
+const HEADING_KIND: OutlineKind[] = ['part', 'chapter', 'section', 'subsection', 'subsubsection', 'paragraph']
+/** A Markdown or Quarto document's headings (# … and underlined ones), outside
+ *  front matter and code; the top level the document uses is depth 0. */
+export function markdownOutline(src: string): OutlineItem[] {
+  const items: (OutlineItem & {level: number})[] = []
+  const lines = src.split('\n')
+  let from = 0, fence = '', front = /^---\s*$/.test(lines[0] || '')
+  lines.forEach((text, k) => {
+    const at = from
+    from += text.length + 1
+    if (front) { if (k > 0 && /^(---|\.\.\.)\s*$/.test(text)) front = false; return }
+    const open = /^ {0,3}(`{3,}|~{3,})/.exec(text)?.[1]
+    if (fence) { if (open && open[0] === fence[0] && open.length >= fence.length && !/\S/.test(text.trim().slice(open.length))) fence = ''; return }
+    if (open) { fence = open; return }
+    const atx = /^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/.exec(text)
+    const under = !atx && k > 0 && /^ {0,3}(=+|-+)[ \t]*$/.exec(text) && /\S/.test(lines[k - 1]) && !/^ {0,3}([-*+>#]|\d+[.)])/.test(lines[k - 1]) && items[items.length - 1]?.line !== k
+      ? (text.trim()[0] === '=' ? 1 : 2) : 0
+    const level = atx ? atx[1].length : under
+    if (!level) return
+    const raw = atx ? atx[2] : lines[k - 1]
+    const title = raw.replace(/\s*\{[^}]*\}\s*$/, '').replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*_`]+/g, '').replace(/\$([^$]*)\$/g, '$1').trim()
+    items.push({kind: HEADING_KIND[Math.min(level, 6) - 1] , depth: 0, level, title: title || '(제목 없음)', from: atx ? at : at - lines[k - 1].length - 1, line: atx ? k + 1 : k})
+  })
+  const top = Math.min(...items.map(i => i.level))
+  return items.map(({level, ...item}) => ({...item, depth: level - top}))
+}
+
 export function texOutline(src: string): OutlineItem[] {
   const text = readable(src)
   const items: OutlineItem[] = []

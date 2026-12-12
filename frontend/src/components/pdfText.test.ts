@@ -1,6 +1,6 @@
 import { afterEach, expect, it } from 'vitest'
 import type { TextContent } from 'pdfjs-dist/types/src/display/api'
-import { mergeLines, offsetIn, pageText, rangeRects, readText } from './pdfText'
+import { findIn, itemAt, mergeLines, offsetIn, pageText, rangeRects, readText, searchable, searchQuery } from './pdfText'
 
 // Text items as pdf.js gives them, and the layer TextLayer builds from them:
 // a span per item with text, a <br> after an item that ends a line.
@@ -59,4 +59,22 @@ it('joins boxes on one line but keeps lines and columns apart', () => {
   expect(round(mergeLines([[0.1, 0.1, 0.1, 0.02], [0.21, 0.101, 0.1, 0.02], [0.1, 0.13, 0.2, 0.02]])))
     .toEqual([[0.1, 0.1, 0.21, 0.021], [0.1, 0.13, 0.2, 0.02]])
   expect(mergeLines([[0.1, 0.1, 0.3, 0.02], [0.55, 0.1, 0.3, 0.02]])).toHaveLength(2)
+})
+
+it('finds words as they read: any case, across a line end and a hyphenated break', () => {
+  const content = { items: items.map(({ str, hasEOL }) => ({ str, hasEOL, transform: [], width: 0, height: 0, dir: 'ltr', fontName: 'f' })), styles: {}, lang: null } as unknown as TextContent
+  const text = pageText(content), page = searchable(content)
+  expect(page.text).toBe('deep learning models are big')
+  const find = (q: string) => findIn(page, searchQuery(q)).map(([a, b]) => text.slice(a, b))
+  expect(find('  Learning   MODELS ')).toEqual(['learn-ing models'])   // the hit spans the hyphen and the line end
+  expect(find('models are')).toEqual(['modelsare'])                     // a line end reads as a space
+  expect(find('deep')).toEqual(['Deep'])
+  expect(find('learn-ing')).toEqual([])
+  expect(find('')).toEqual([])
+  expect(findIn(page, searchQuery('e'))).toHaveLength(5)
+  expect(findIn(page, searchQuery('e'), 2)).toHaveLength(2)
+  // Where to look for a hit before its page is drawn: the item that holds it.
+  expect(itemAt(content, text.indexOf('models'))).toBe(1)
+  expect(itemAt(content, text.indexOf('are'))).toBe(3)
+  expect(itemAt(content, text.length)).toBe(-1)
 })

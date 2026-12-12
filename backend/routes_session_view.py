@@ -34,7 +34,7 @@ def read_state():
 class SharedTab(BaseModel):
     """A tab as every device opens it: where it points, never what it holds."""
     id: str = Field(min_length=1, max_length=4096)
-    type: Literal['code', 'markdown', 'latex', 'pdf', 'image', 'notebook']
+    type: Literal['code', 'markdown', 'latex', 'pdf', 'image', 'notebook', 'file']
     path: str = Field(default='', max_length=4096)
     name: str = Field(default='', max_length=512)
     lang: str = Field(default='', max_length=64)

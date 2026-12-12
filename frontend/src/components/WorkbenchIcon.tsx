@@ -3,7 +3,7 @@ export type IconName = 'folder' | 'search' | 'plus' | 'minus' | 'close' | 'grip'
   | 'split-right' | 'split-down' | 'merge' | 'copy' | 'check' | 'download'
   | 'sidebar' | 'bell' | 'bell-off' | 'list' | 'mic' | 'stop' | 'keyboard' | 'send'
   | 'upload' | 'pencil' | 'trash' | 'diff' | 'file-plus' | 'folder-plus' | 'log' | 'play'
-  | 'arrow-up' | 'arrow-down'
+  | 'arrow-up' | 'arrow-down' | 'tidy'
 
 // Line icons, one stroke weight, for every control of the app: no emoji or
 // symbol characters, which each OS draws its own way. The containing controls
@@ -50,5 +50,6 @@ export function WorkbenchIcon({name}: {name: IconName}) {
     {name==='play'&&<path d="M6.5 4.5v11l9-5.5z" fill="currentColor"/>}
     {name==='arrow-up'&&<path d="M10 16V4m-5 5 5-5 5 5"/>}
     {name==='arrow-down'&&<path d="M10 4v12m-5-5 5 5 5-5"/>}
+    {name==='tidy'&&<path d="M3.5 5h13M6.5 8.5h10M6.5 12h10M3.5 15.5h13"/>}
   </svg>
 }

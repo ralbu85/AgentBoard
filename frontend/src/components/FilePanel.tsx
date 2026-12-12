@@ -1,20 +1,13 @@
 import { KindMark } from './KindMark'
 import { WorkbenchIcon } from './WorkbenchIcon'
 import { kindOfName } from '../fileKinds'
-import {HtmlPreview} from './Viewer/HtmlPreview'
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { api } from '../api'
 import { useStore, viewerKey } from '../store'
 import type { FileEntry } from '../types'
-import { renderMarkdown } from '../markdown'
-import { isQuarto, renderBlocks } from './Viewer/markdownBlocks'
-import { sanitize } from '../sanitize'
-import { PdfViewer } from './PdfViewer'
-import { NotebookPreview } from './Viewer/NotebookView'
-import { downloadFile, downloadText, upload, useTransfers } from '../transfers'
+import { downloadFile, upload, useTransfers } from '../transfers'
+import { openPath } from './Viewer/openFile'
 import { useToasts } from '../toasts'
-
-type PreviewType = 'code' | 'markdown' | 'latex' | 'pdf' | 'image' | 'notebook'
 
 // ── Tree Node component (VS Code style) ──
 function TreeDir({ dirPath, name, depth, onFileClick, refresh, bump, onUpload, dropDir }: {
@@ -114,94 +107,15 @@ function RowActions({ children }: { children: React.ReactNode }) {
   return <span className="tree-actions" onClick={(e) => e.stopPropagation()}>{children}</span>
 }
 
-// Lazy-loaded heavy modules
-let _hljs: typeof import('highlight.js/lib/core').default | null = null
-let _hljsLoading: Promise<void> | null = null
-
-async function getHljs() {
-  if (_hljs) return _hljs
-  if (!_hljsLoading) {
-    _hljsLoading = (async () => {
-      const [{ default: hljs }, ...langs] = await Promise.all([
-        import('highlight.js/lib/core'),
-        import('highlight.js/lib/languages/python'),
-        import('highlight.js/lib/languages/javascript'),
-        import('highlight.js/lib/languages/typescript'),
-        import('highlight.js/lib/languages/json'),
-        import('highlight.js/lib/languages/bash'),
-        import('highlight.js/lib/languages/css'),
-        import('highlight.js/lib/languages/xml'),
-        import('highlight.js/lib/languages/sql'),
-        import('highlight.js/lib/languages/yaml'),
-        import('highlight.js/lib/languages/go'),
-        import('highlight.js/lib/languages/rust'),
-        import('highlight.js/lib/languages/java'),
-        import('highlight.js/lib/languages/cpp'),
-        import('highlight.js/lib/languages/latex'),
-        import('highlight.js/lib/languages/r'),
-      ])
-      const names = ['python','javascript','typescript','json','bash','css','xml','sql','yaml','go','rust','java','cpp','latex','r']
-      langs.forEach((m, i) => hljs.registerLanguage(names[i], m.default))
-      _hljs = hljs
-    })()
-  }
-  await _hljsLoading
-  return _hljs!
-}
-
-function lazyHighlight(code: string, lang: string): Promise<string> {
-  return getHljs().then(hljs => {
-    try {
-      const html = (lang && hljs.getLanguage(lang))
-        ? hljs.highlight(code, { language: lang }).value
-        : hljs.highlightAuto(code).value
-      return sanitize(html)
-    } catch { return code.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;') }
-  })
-}
-
-// Extension → hljs language mapping
-const EXT_LANG: Record<string, string> = {
-  py: 'python', js: 'javascript', mjs: 'javascript', cjs: 'javascript',
-  ts: 'typescript', tsx: 'typescript', jsx: 'javascript',
-  json: 'json', sh: 'bash', bash: 'bash', zsh: 'bash',
-  css: 'css', html: 'xml', xml: 'xml', svg: 'xml',
-  sql: 'sql', yaml: 'yaml', yml: 'yaml',
-  go: 'go', rs: 'rust', java: 'java',
-  c: 'cpp', cpp: 'cpp', h: 'cpp', hpp: 'cpp',
-  rb: 'ruby', php: 'php', diff: 'diff', patch: 'diff',
-  ini: 'ini', cfg: 'ini', conf: 'ini', toml: 'ini', env: 'bash',
-  makefile: 'makefile', dockerfile: 'dockerfile',
-  md: 'markdown', mdx: 'markdown', qmd: 'markdown',
-  tex: 'latex', sty: 'latex', cls: 'latex', bib: 'latex',
-  r: 'r', rmd: 'markdown',
-}
-
 interface Props {
   initialPath: string
   onClose: () => void
 }
 
-const TEXT_EXTS = new Set([...Object.keys(EXT_LANG), 'txt', 'log', 'csv', 'gitignore', 'dockerignore', 'editorconfig', 'prettierrc'])
-const MD_EXTS = new Set(['md', 'markdown', 'mdx', 'qmd'])
-const TEX_EXTS = new Set(['tex'])
-const IMG_EXTS = new Set(['png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'bmp', 'ico'])
-const PDF_EXTS = new Set(['pdf'])
-
-function getExt(name: string) {
-  const lower = name.toLowerCase()
-  if (lower === 'makefile' || lower === 'dockerfile') return lower
-  const i = lower.lastIndexOf('.')
-  return i > 0 ? lower.slice(i + 1) : ''
-}
-
-// ── Markdown renderer (shared, with KaTeX math support) ──
-
 export function FilePanel({ initialPath, onClose }: Props) {
   const [path, setPath] = useState(initialPath)
   const [pathInput, setPathInput] = useState(initialPath)
   const [entries, setEntries] = useState<FileEntry[]>([])
-  const [preview, setPreview] = useState<{name: string; content: string; type: PreviewType; lang: string; path?: string} | null>(null)
   const [loading, setLoading] = useState(false)
   const listRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -227,7 +141,7 @@ export function FilePanel({ initialPath, onClose }: Props) {
   }, [initialPath])
   const fileInputRef = useRef<HTMLInputElement>(null)
 
-  useEffect(() => { setPath(initialPath); setPathInput(initialPath); setPreview(null) }, [initialPath])
+  useEffect(() => { setPath(initialPath); setPathInput(initialPath) }, [initialPath])
   useEffect(() => { loadDir(path) }, [path])
 
   async function loadDir(dir: string) {
@@ -248,13 +162,12 @@ export function FilePanel({ initialPath, onClose }: Props) {
     if (atRoot) return
     const parent = path.replace(/\/[^/]+\/?$/, '') || '/'
     setPath(parent.length >= initialPath.length ? parent : initialPath)
-    setPreview(null)
   }
 
   const ownerKey = useStore(viewerKey)
-  const openTab = (tab: import('../store').ViewerTab) => { useStore.getState().openTab(tab, ownerKey); if (window.innerWidth <= 768) onClose() }
+  // A phone shows one thing at a time: the panel closes once a file opens.
+  const open = (full: string, size?: number) => void openPath(full, ownerKey, size).then(opened => { if (opened && window.innerWidth <= 768) onClose() })
   const openDiffTab = useStore(s => s.openDiffTab)
-  const isDesktop = true // All file previews open in the workspace workbench.
 
   async function newFile() {
     const name = window.prompt('새 파일 이름')?.trim()
@@ -263,7 +176,7 @@ export function FilePanel({ initialPath, onClose }: Props) {
     const res = await api.writeFile(full, '', '')
     if (res?.ok === false) return
     bump()
-    openTab({ id: full, name, path: full, content: '', type: 'code', lang: '', version: res.version })
+    open(full)
   }
 
   async function showDiff() {
@@ -271,42 +184,6 @@ export function FilePanel({ initialPath, onClose }: Props) {
     if (!r?.isRepo) { alert('이 폴더는 git 저장소가 아닙니다.'); return }
     const fname = (initialPath.split('/').filter(Boolean).pop() || initialPath) + (r.truncated ? ' (일부)' : '')
     openDiffTab(initialPath, fname, r.diff || '')
-  }
-
-  async function handleClick(entry: FileEntry) {
-    const full = `${path}/${entry.name}`
-    if (entry.type === 'dir') { setPath(full); setPreview(null); return }
-    const e = getExt(entry.name)
-
-    const makeTab = (name: string, content: string, type: PreviewType, lang: string) => ({
-      id: full, name, path: full, content, type, lang,
-    })
-
-    if (e === 'ipynb' && entry.size <= 10 * 1024 * 1024) {
-      try {
-        const res = await api.readFile(full)
-        const content = res.content || ''
-        if (isDesktop) { openTab({ ...makeTab(entry.name, content, 'notebook', 'json'), version: res.version }); return }
-        setPreview({ name: entry.name, content, type: 'notebook', lang: 'json', path: full })
-      } catch { /* */ }
-    } else if (PDF_EXTS.has(e)) {
-      const url = `/api/file-raw?path=${encodeURIComponent(full)}`
-      if (isDesktop) { openTab(makeTab(entry.name, url, 'pdf', '')); return }
-      setPreview({ name: entry.name, content: url, type: 'pdf', lang: '' })
-    } else if (IMG_EXTS.has(e)) {
-      const url = `/api/file-raw?path=${encodeURIComponent(full)}`
-      if (isDesktop) { openTab(makeTab(entry.name, url, 'image', '')); return }
-      setPreview({ name: entry.name, content: url, type: 'image', lang: '' })
-    } else if (TEXT_EXTS.has(e) || MD_EXTS.has(e) || TEX_EXTS.has(e) || entry.size < 500_000) {
-      try {
-        const res = await api.readFile(full)
-        let content = res.content || ''
-        if (e === 'json') try { content = JSON.stringify(JSON.parse(content), null, 2) } catch {}
-        const type = TEX_EXTS.has(e) ? 'latex' as const : MD_EXTS.has(e) ? 'markdown' as const : 'code' as const
-        if (isDesktop) { openTab({ ...makeTab(entry.name, content, type, EXT_LANG[e] || ''), version: res.version }); return }
-        setPreview({ name: entry.name, content, type, lang: EXT_LANG[e] || '', path: full })
-      } catch { /* */ }
-    }
   }
 
   const [refresh, setRefresh] = useState(0)
@@ -349,71 +226,7 @@ export function FilePanel({ initialPath, onClose }: Props) {
     upload(dirAt(e), files)
   }
 
-  // Highlighted code (async lazy load)
-  const [highlightedCode, setHighlightedCode] = useState('')
-  const [mdHtml, setMdHtml] = useState('')
-  useEffect(() => {
-    if (!preview) { setHighlightedCode(''); setMdHtml(''); return }
-    if (preview.type === 'code') {
-      const escaped = preview.content.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
-      setHighlightedCode(escaped)
-      lazyHighlight(preview.content, preview.lang).then(setHighlightedCode)
-    } else if (preview.type === 'markdown') {
-      setMdHtml('')
-      // Quarto front matter, callouts and cells read as such even in a peek.
-      setMdHtml(isQuarto(preview.path || '') ? renderBlocks(preview.content, {filePath: preview.path, quarto: true, tasks: false}).html : renderMarkdown(preview.content, preview.path))
-    }
-  }, [preview?.content, preview?.lang, preview?.type])
-
   const folder = path.split('/').filter(Boolean).pop() || '/'
-
-  // ── Preview (fullscreen on mobile) ──
-  if (preview) {
-    return (
-      <div className="file-viewer">
-        <div className="file-viewer-header">
-          <button className="fv-btn fv-back" onClick={() => setPreview(null)} aria-label="목록으로"><WorkbenchIcon name="chevron-left" /></button>
-          <div className="fv-title">
-            <span className="fv-name">{preview.name}</span>
-            <span className="fv-lang">{preview.lang?.toUpperCase() || preview.type.toUpperCase()}</span>
-          </div>
-          <div className="fv-header-actions">
-            {preview.type !== 'pdf' && preview.type !== 'image' && (
-              <button className="fv-btn" title="내용 복사" aria-label="내용 복사" onClick={() => {
-                navigator.clipboard.writeText(preview.content).catch(() => {})
-              }}><WorkbenchIcon name="copy" /></button>
-            )}
-            <button className="fv-btn" title="내려받기" aria-label="내려받기" onClick={() => {
-              if (preview.type === 'pdf' || preview.type === 'image') {
-                downloadFile(new URL(preview.content, location.origin).searchParams.get('path') || '')
-              } else downloadText(preview.name, preview.content)
-            }}><WorkbenchIcon name="download" /></button>
-            <button className="fv-btn fv-close" onClick={onClose} aria-label="닫기"><WorkbenchIcon name="close" /></button>
-          </div>
-        </div>
-        <div className="fv-body">
-          {preview.type === 'code' && /\.html?$/i.test(preview.name) && <div className="html-peek"><HtmlPreview content={preview.content}/></div>}
-          {preview.type === 'code' && !/\.html?$/i.test(preview.name) && (
-            <pre className="fv-code"><code className="hljs" dangerouslySetInnerHTML={{ __html: highlightedCode }} /></pre>
-          )}
-          {preview.type === 'markdown' && (
-            <div className="fv-markdown" dangerouslySetInnerHTML={{ __html: mdHtml }} />
-          )}
-          {preview.type === 'pdf' && (
-            <PdfViewer url={preview.content} />
-          )}
-          {preview.type === 'image' && (
-            <div className="fv-image">
-              <img src={preview.content} alt={preview.name} />
-            </div>
-          )}
-          {preview.type === 'notebook' && (
-            <NotebookPreview content={preview.content} filePath={preview.path} />
-          )}
-        </div>
-      </div>
-    )
-  }
 
   // ── Tree view (panel, not fullscreen) ──
   return (
@@ -436,36 +249,7 @@ export function FilePanel({ initialPath, onClose }: Props) {
       </div>
       {dropDir && <div className="fp-drop-overlay">놓으면 「{dropDir.split('/').filter(Boolean).pop() || dropDir}」 폴더에 올립니다</div>}
       <div ref={listRef} className="file-list" data-dir={initialPath}>
-        <TreeDir dirPath={initialPath} name={folder} depth={0} refresh={refresh} bump={bump} onUpload={pick} dropDir={dropDir} onFileClick={(fullPath, entry) => {
-          // Reuse existing handleClick logic but with full path
-          const e = getExt(entry.name)
-          const makeTab = (name: string, content: string, type: PreviewType, lang: string) => ({
-            id: fullPath, name, path: fullPath, content, type, lang,
-          })
-          if (e === 'ipynb' && entry.size <= 10 * 1024 * 1024) {
-            api.readFile(fullPath).then(res => {
-              const content = res.content || ''
-              if (isDesktop) { openTab({ ...makeTab(entry.name, content, 'notebook', 'json'), version: res.version }); return }
-              setPreview({ name: entry.name, content, type: 'notebook', lang: 'json', path: fullPath })
-            }).catch(() => {})
-          } else if (PDF_EXTS.has(e)) {
-            const url = `/api/file-raw?path=${encodeURIComponent(fullPath)}`
-            if (isDesktop) { openTab(makeTab(entry.name, url, 'pdf', '')); return }
-            setPreview({ name: entry.name, content: url, type: 'pdf', lang: '' })
-          } else if (IMG_EXTS.has(e)) {
-            const url = `/api/file-raw?path=${encodeURIComponent(fullPath)}`
-            if (isDesktop) { openTab(makeTab(entry.name, url, 'image', '')); return }
-            setPreview({ name: entry.name, content: url, type: 'image', lang: '' })
-          } else if (TEXT_EXTS.has(e) || MD_EXTS.has(e) || TEX_EXTS.has(e) || entry.size < 500_000) {
-            api.readFile(fullPath).then(res => {
-              let content = res.content || ''
-              if (e === 'json') try { content = JSON.stringify(JSON.parse(content), null, 2) } catch {}
-              const type = TEX_EXTS.has(e) ? 'latex' as const : MD_EXTS.has(e) ? 'markdown' as const : 'code' as const
-              if (isDesktop) { openTab({ ...makeTab(entry.name, content, type, EXT_LANG[e] || ''), version: res.version }); return }
-              setPreview({ name: entry.name, content, type, lang: EXT_LANG[e] || '', path: fullPath })
-            }).catch(() => {})
-          }
-        }} />
+        <TreeDir dirPath={initialPath} name={folder} depth={0} refresh={refresh} bump={bump} onUpload={pick} dropDir={dropDir} onFileClick={(fullPath, entry) => open(fullPath, entry.size)} />
       </div>
     </div>
   )

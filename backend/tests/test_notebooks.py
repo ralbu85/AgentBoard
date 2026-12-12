@@ -282,6 +282,94 @@ def test_select_and_connect_requires_confirmation_before_replacing(setup, monkey
     asyncio.run(scenario())
 
 
+def test_older_minor_gets_cell_ids_and_saves_an_added_cell(setup, tmp_path):
+    manager, _ = setup
+    path = tmp_path / 'old.ipynb'
+    old = {'nbformat': 4, 'nbformat_minor': 2, 'metadata': {}, 'cells': [
+        {'cell_type': 'code', 'metadata': {}, 'source': ['x = 1\n', 'x'], 'execution_count': 1, 'outputs': []},
+        {'cell_type': 'markdown', 'metadata': {}, 'source': ''},
+        {'cell_type': 'markdown', 'metadata': {}, 'source': ''},
+    ]}
+    path.write_text(json.dumps(old, indent=1))
+    doc = manager.open(str(path))
+    ids = [cell['id'] for cell in doc.notebook['cells']]
+    assert doc.notebook['nbformat_minor'] == 5 and len(set(ids)) == 3 and not doc.dirty
+    assert [c['id'] for c in notebooks.Document(path).notebook['cells']] == ids   # the same file, the same ids
+    draft = json.loads(doc.snapshot()['content'])
+    draft['cells'].insert(0, {'id': '5f0c1e9a-1b2c-4d3e-8f90-123456789abc', 'cell_type': 'code', 'metadata': {}, 'source': '', 'execution_count': None, 'outputs': []})
+    doc.update(json.dumps(draft), doc.revision)
+    doc.save(doc.revision)
+    saved = json.loads(path.read_text())
+    nbformat.validate(saved)
+    assert saved['nbformat_minor'] == 5 and [c['id'] for c in saved['cells']][1:] == ids
+    # Inserting a cell leaves the others' ids alone.
+    old['cells'].insert(0, {'cell_type': 'markdown', 'metadata': {}, 'source': 'new'})
+    assert [c['id'] for c in notebooks.parse(json.dumps(old))['cells']][1:] == ids
+
+
+def test_extra_properties_are_kept_not_refused(setup, tmp_path):
+    manager, _ = setup
+    path = tmp_path / 'colab.ipynb'
+    nb = nbformat.v4.new_notebook(cells=[nbformat.v4.new_code_cell('1/0')])
+    nb.cells[0].outputs = [{'output_type': 'error', 'ename': 'ZeroDivisionError', 'evalue': 'division by zero', 'traceback': [], 'errorDetails': {'actions': []}}]
+    path.write_text(json.dumps(nb))
+    doc = manager.open(str(path))
+    assert doc.notebook['cells'][0]['outputs'][0]['errorDetails'] == {'actions': []}
+    draft = json.loads(doc.snapshot()['content'])
+    draft['cells'][0]['source'] = '2/0'
+    doc.update(json.dumps(draft), doc.revision)
+    doc.save(doc.revision)
+    assert '2/0' in path.read_text() and 'errorDetails' in path.read_text()
+
+
+def test_stream_folding():
+    fold = notebooks.fold_stream
+    assert fold('plain\ntext') == 'plain\ntext'
+    assert fold('10%\r20%\r30%\n') == '30%\n'
+    assert fold('long line\rab') == 'abng line'
+    assert fold('a\r\nb') == 'a\nb'
+    assert fold('abc\b\bX') == 'aX'
+    assert fold('[==   ]\r') == '[==   ]\r'   # the next chunk overwrites it
+    assert fold('[==   ]\r' + '[===  ]\r') == '[===  ]\r'
+    assert fold('done\b\b\b\b\b\b') == ''
+
+
+def test_progress_output_is_folded_and_counted_as_stored(setup, monkeypatch):
+    manager, create = setup
+    monkeypatch.setattr(notebooks, 'MAX_OUTPUT', 5000)
+    doc = create('import sys, time\nfor i in range(1500):\n    sys.stdout.write(f"\\r{i:05d}")\n    sys.stdout.flush()\n    if i % 300 == 0: time.sleep(.05)\nprint("\\nfinal")')
+    async def scenario():
+        try:
+            await manager.start(doc)
+            doc.schedule([0])
+            await asyncio.wait_for(doc.task, 20)
+            outputs = doc.notebook['cells'][0]['outputs']
+            assert [o['text'] for o in outputs] == ['01499\nfinal\n']
+        finally:
+            await manager.shutdown()
+    asyncio.run(scenario())
+
+
+def test_put_parses_off_the_event_loop_and_keeps_the_route_behaviour(setup):
+    manager, create = setup
+    doc = create('a = 1')
+    app = FastAPI()
+    app.include_router(routes_notebook.router)
+    with TestClient(app) as client:
+        client.cookies.set('token', config.AUTH_TOKEN)
+        base = '/api/notebooks/' + doc.id
+        draft = json.loads(notebooks.encoded(doc.notebook))
+        draft['cells'][0]['source'] = 'a = 2'
+        answer = client.put(base, json={'revision': doc.revision, 'content': json.dumps(draft)})
+        assert answer.status_code == 200 and answer.json()['dirty']
+        assert json.loads(answer.json()['content'])['cells'][0]['source'] == 'a = 2'
+        revision = answer.json()['revision']
+        same = client.put(base, json={'revision': revision, 'content': json.dumps(draft)})
+        assert same.json()['revision'] == revision   # nothing changed, nothing written
+        assert client.post(base+'/action', json={'action': 'save', 'revision': revision}).json()['dirty'] is False
+        assert 'a = 2' in doc.path.read_text()
+
+
 def test_kernel_list_does_not_serialize_notebook_contents(setup, monkeypatch):
     manager, create = setup
     doc = create('print("large document fixture")')

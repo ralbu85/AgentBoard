@@ -171,7 +171,7 @@ function placeLines(root: HTMLElement, column: HTMLElement, lines: number[]) {
   column.replaceChildren(...shown)
 }
 
-export function MarkdownPreview({content, filePath, attachments, doc, slot, delay = 0, zoomable = true, gutter = false, local = false, onOpenFile, onContextMenu}: {
+export function MarkdownPreview({content, filePath, attachments, doc, slot, delay = 0, zoomable = true, gutter = false, local = false, onOpenFile, onContextMenu, goTo, onTopLine}: {
   content: string; filePath?: string; doc?: DocEdit; slot?: HTMLElement | null
   local?: boolean                         // a file of this machine: Quarto includes and saved outputs load
   onOpenFile?: (path: string) => void     // a link to another document, an included file
@@ -180,6 +180,8 @@ export function MarkdownPreview({content, filePath, attachments, doc, slot, dela
   zoomable?: boolean                  // a notebook cell follows the notebook, not the document zoom
   gutter?: boolean                    // a file's document: its source line numbers can show in the margin
   onContextMenu?: (info: SelectionInfo) => void
+  goTo?: {at: number; seq: number}    // 목차: put the block at this offset of the source at the top
+  onTopLine?: (line: number) => void  // the source line of the block at the top, as the document scrolls
 }) {
   const writable = !!doc?.writable
   const editing = !!doc?.editing
@@ -217,6 +219,31 @@ export function MarkdownPreview({content, filePath, attachments, doc, slot, dela
   const sources = useQuartoSources(shown, filePath, quarto && local, fresh)
   const rendered = useMemo(() => renderBlocks(shown, {filePath, quarto, tasks: writable && editing, attachments, sources}), [shown, filePath, quarto, writable, editing, attachments, sources])
   useLayoutEffect(() => { if (bodyRef.current) enhance(bodyRef.current) }, [rendered.html])
+  useEffect(() => {
+    if (!goTo) return
+    let k = -1
+    rendered.blocks.forEach((b, i) => { if (b.start <= goTo.at) k = i })
+    bodyRef.current?.querySelector<HTMLElement>(`[data-mb="${k}"]`)?.scrollIntoView({block: 'start'})
+  }, [goTo?.seq])
+  const topLine = useRef(onTopLine); topLine.current = onTopLine
+  useEffect(() => {
+    const body = bodyRef.current, scroller = body?.closest('.doc-scroll')
+    if (!body || !scroller || !topLine.current) return
+    let frame = 0
+    const report = () => {
+      frame = 0
+      const top = scroller.getBoundingClientRect().top + 8
+      let start = 0
+      for (const el of body.querySelectorAll<HTMLElement>('[data-mb]')) {
+        if (el.getBoundingClientRect().top > top) break
+        start = rendered.blocks[Number(el.dataset.mb)]?.start ?? start
+      }
+      topLine.current?.(shown.slice(0, start).split('\n').length)
+    }
+    const scrolled = () => { if (!frame) frame = requestAnimationFrame(report) }
+    scroller.addEventListener('scroll', scrolled, {passive: true})
+    return () => { cancelAnimationFrame(frame); scroller.removeEventListener('scroll', scrolled) }
+  }, [rendered, !!onTopLine])
   useLayoutEffect(() => {
     if (!fresh || !bodyRef.current) return
     for (const img of bodyRef.current.querySelectorAll<HTMLImageElement>('img[src^="/api/file-raw?"]')) {

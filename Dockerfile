@@ -1,10 +1,14 @@
 # ── Stage 1: build the frontend ─────────────────────────────────────────────
 FROM node:22-slim AS frontend
+# git: the Hangul editor (rhwp-studio) is built from rhwp's source
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends git ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
 WORKDIR /build
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
 COPY frontend/ ./
-RUN npx vite build --logLevel error
+RUN node scripts/build-rhwp-studio.mjs && npx vite build --logLevel error
 
 # ── Stage 2: runtime ─────────────────────────────────────────────────────────
 FROM python:3.12-slim

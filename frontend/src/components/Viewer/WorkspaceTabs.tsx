@@ -9,7 +9,7 @@ import { SessionStatusBadge } from '../SessionStatusBadge'
 import { sessionStatus } from '../../sessionStatus'
 
 const isFile = (tab: ViewerTab) => tab.type !== 'terminal'
-const kinds: Record<ViewerTab['type'], string> = {terminal:'터미널',pdf:'PDF',notebook:'노트북',markdown:'문서',code:'코드',latex:'LaTeX',image:'이미지',diff:'변경사항'}
+const kinds: Record<ViewerTab['type'], string> = {terminal:'터미널',pdf:'PDF',notebook:'노트북',markdown:'문서',code:'코드',latex:'LaTeX',image:'이미지',diff:'변경사항',file:'파일'}
 
 interface Props {
   tabs: ViewerTab[]

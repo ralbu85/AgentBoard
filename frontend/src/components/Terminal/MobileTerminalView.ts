@@ -2,11 +2,11 @@ import {plainText,AnsiStyle,textWidth,textGraphemes} from './terminalText'
 import type {CopyRow} from './reflow'
 import {selectedSource,textLinks} from './mobileCopy'
 import {isMobileTableRow} from './mobileTables'
+import {TERMINAL_BACKGROUND,TERMINAL_COLORS,TERMINAL_FOREGROUND} from './terminalTheme'
 
 type Cursor={row:number;col:number;visible:boolean}
-const palette=['#7c8495','#ef6b6b','#45d483','#e5a63e','#7c9df0','#b89cf0','#4dd4c0','#ececf1','#9ca3af','#f09090','#6ee6a0','#efc060','#9db8f0','#d0b4f0','#60e8d0','#f5f5fa']
 function color(value:number){
-  if(value<16)return palette[value]
+  if(value<16)return TERMINAL_COLORS[value]
   if(value>=232)return `rgb(${Array(3).fill(8+(value-232)*10).join(',')})`
   const index=value-16,levels=[0,95,135,175,215,255]
   return `rgb(${[levels[Math.floor(index/36)],levels[Math.floor(index/6)%6],levels[index%6]].join(',')})`
@@ -35,7 +35,7 @@ function attributes(sgr:string){
     else if(n===39)delete style.color
     else if(n===49)delete style.backgroundColor
   }
-  if(inverse){const fg=style.color||'#d5d7dd';style.color=style.backgroundColor||'#1b1c20';style.backgroundColor=fg}
+  if(inverse){const fg=style.color||TERMINAL_FOREGROUND;style.color=style.backgroundColor||TERMINAL_BACKGROUND;style.backgroundColor=fg}
   return style
 }
 

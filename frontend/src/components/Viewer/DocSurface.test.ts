@@ -58,7 +58,7 @@ it('edits a paragraph where it is rendered, keeps its markup, saves at once and 
   press('Enter')
   await flush()
   expect(content()).toBe('# Week 1\n\nIntro **new** words.\n\n- one\n- [ ] two\n')
-  expect(saves).toHaveBeenCalledWith('/lec/w1.qmd', content(), 'v0')
+  expect(saves).toHaveBeenCalledWith('/lec/w1.qmd', content(), 'v0', undefined)
   expect(tab().dirty).toBe(false)
   expect(host.querySelector('.doc-save')?.textContent).toBe('저장됨')
   expect(region()).toBeNull()
@@ -66,7 +66,7 @@ it('edits a paragraph where it is rendered, keeps its markup, saves at once and 
   act(() => button('되돌리기').click())
   await flush()
   expect(content()).toBe(SRC)
-  expect(saves).toHaveBeenLastCalledWith('/lec/w1.qmd', SRC, 'v1')
+  expect(saves).toHaveBeenLastCalledWith('/lec/w1.qmd', SRC, 'v1', undefined)
 })
 
 it('edits a list item and its heading in place and adds a same-level item with Ctrl+Enter', async () => {
@@ -140,7 +140,7 @@ it('autosaves source typing a second after it stops', async () => {
   await wait(500)
   expect(saves).not.toHaveBeenCalled()
   await wait(700)
-  expect(saves).toHaveBeenCalledWith('/lec/a.py', 'x = 2\n', 'v0')
+  expect(saves).toHaveBeenCalledWith('/lec/a.py', 'x = 2\n', 'v0', undefined)
   expect(tab().dirty).toBe(false)
 })
 
@@ -316,7 +316,7 @@ it('saves a dirty file tab when it closes instead of asking', async () => {
   await act(async () => { useStore.getState().closeTab('f', KEY); await Promise.resolve(); await Promise.resolve() })
   await flush()
   expect(ask).not.toHaveBeenCalled()
-  expect(saves).toHaveBeenCalledWith('/lec/a.py', 'x = 3\n', 'v0')
+  expect(saves).toHaveBeenCalledWith('/lec/a.py', 'x = 3\n', 'v0', undefined)
   expect(useStore.getState()._viewerState[KEY].tabs).toEqual([])
 })
 

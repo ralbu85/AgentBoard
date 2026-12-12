@@ -29,9 +29,11 @@ function draw(source: string): Promise<string | null> {
   return svg
 }
 
-export function enhance(root: HTMLElement) {
-  const codes = Array.from(root.querySelectorAll<HTMLElement>('pre > code'))
-  const plain = codes.filter(code => !code.classList.contains('language-mermaid') && !code.classList.contains('hljs') && /language-[\w+-]+/.test(code.className))
+/** Colours in code blocks that name their language (```python), in the code
+ *  colours every editor uses (index.css --syn-*). The text stays as it was. */
+export function colourCode(root: HTMLElement) {
+  const plain = Array.from(root.querySelectorAll<HTMLElement>('pre > code'))
+    .filter(code => !code.classList.contains('language-mermaid') && !code.classList.contains('hljs') && /language-[\w+-]+/.test(code.className))
   if (plain.length) void getHljs().then(hljs => {
     for (const code of plain) {
       const lang = /language-([\w+-]+)/.exec(code.className)![1]
@@ -40,6 +42,11 @@ export function enhance(root: HTMLElement) {
       code.classList.add('hljs')
     }
   }).catch(() => {})
+}
+
+export function enhance(root: HTMLElement) {
+  colourCode(root)
+  const codes = Array.from(root.querySelectorAll<HTMLElement>('pre > code'))
   for (const code of codes) {
     if (!code.classList.contains('language-mermaid') || code.dataset.drawn) continue
     code.dataset.drawn = '1'
