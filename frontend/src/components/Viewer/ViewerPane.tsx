@@ -306,12 +306,12 @@ function LeafPane({ node, tabs, activeTabId, split, onClose, onSelect, onMove, o
           : activeTab.type === 'diff' ? <DiffView diff={activeTab.content} />
           : activeTab.type === 'pdf' ? <PdfViewer key={activeTab.id} url={activeTab.content} path={activeTab.path.startsWith('/') ? activeTab.path : undefined} viewState={activeTab.viewState} onViewChange={rememberView} mark={<KindMark kind={kindOfTab(activeTab)}/>} />
           : activeTab.type === 'image' ? <FileContent key={activeTab.id} content={fileChanges ? `${activeTab.content}&_v=${fileChanges}` : activeTab.content} type="image" lang="" mark={<KindMark kind={kindOfTab(activeTab)}/>} />
-          : activeTab.type === 'file' && !keepNow.includes(activeTab.id) ? <FileView key={activeTab.id} tab={activeTab}/>
+          : activeTab.type === 'file' && !keepNow.includes(activeTab.id) ? <FileView key={activeTab.id} tab={activeTab} ownerKey={ownerKey}/>
           : activeTab.type === 'file' ? null
           : isNb ? <NotebookView key={activeTab.path} tab={activeTab} ownerKey={ownerKey} />
           : <DocSurface key={activeTab.id} tab={activeTab} ownerKey={ownerKey} memos={memos} onContextMenu={handleCtxMenu} onViewChange={rememberView} />
         }
-        {keepNow.map(id => { const t = tabs.find(x => x.id === id); return t && <div key={id} className="viewer-kept" hidden={id !== activeTab?.id || !!activeTab?.pending || !!activeTab?.missing}><FileView tab={t}/></div> })}
+        {keepNow.map(id => { const t = tabs.find(x => x.id === id); return t && <div key={id} className="viewer-kept" hidden={id !== activeTab?.id || !!activeTab?.pending || !!activeTab?.missing}><FileView tab={t} ownerKey={ownerKey}/></div> })}
       </div>
       </div>
       {dropZone&&<div className={`pane-drop-overlay pane-drop-${dropZone}`}>{dropZone==='center'?'이 화면으로 탭 이동':'여기에 화면 분할'}</div>}

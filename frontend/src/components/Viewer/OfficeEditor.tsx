@@ -15,7 +15,8 @@ import {isLegacyOffice, type OfficeKind} from './officeKinds'
  *  .xls…) opens read-only through LibreOffice's OOXML copy; a file the editor
  *  can't open shows its text (`fallback`). Each format's engine loads with its
  *  first file. A new version from disk (an agent's write) opens a new editor
- *  where the reader was (`OfficePlace`). */
+ *  where the reader was (`OfficePlace`); Word marks what it changed
+ *  (`docxChanges`), with ↑ ↓ 확인 in this toolbar. */
 
 /** Where the reader is in a document: Word's page, a deck's slide, a workbook's sheet and selection. */
 export type OfficePlace = {page: number} | {slide: number}
@@ -35,6 +36,10 @@ export interface OfficePaneProps {
   onSaveKey: () => void
   /** The file couldn't be opened (later errors the pane reports itself). */
   onFail: (message: string) => void
+  /** The tab's key for what changed outside it (changeMarks). */
+  marksKey: string
+  /** The toolbar's place for the pane's own controls. */
+  toolbar: HTMLElement | null
 }
 
 const PANES: Record<OfficeKind, React.LazyExoticComponent<(props: OfficePaneProps) => ReactNode>> = {
@@ -48,7 +53,7 @@ const TITLES: Partial<Record<DocMode, string>> = {
   edit: '편집기의 도구로 고칩니다. 고친 내용은 잠시 뒤 저장되고, 처음 저장할 때 원본을 따로 보관합니다',
 }
 
-export default function OfficeEditor({tab, kind, fallback}: {tab: ViewerTab; kind: OfficeKind; fallback: (note: string) => ReactNode}) {
+export default function OfficeEditor({tab, ownerKey, kind, fallback}: {tab: ViewerTab; ownerKey: string; kind: OfficeKind; fallback: (note: string) => ReactNode}) {
   const legacy = isLegacyOffice(tab.name)
   const writable = !legacy && tab.path.startsWith('/')
   const [mode, setMode] = useDocMode(`office-${kind}`, ['view', 'edit'])
@@ -61,6 +66,7 @@ export default function OfficeEditor({tab, kind, fallback}: {tab: ViewerTab; kin
   }
   const doc = useDocumentFile(tab, {writable, source: legacy ? `/api/office-convert?path=${encodeURIComponent(tab.path)}` : undefined, beforeReplace: notePlace})
   const [failed, setFailed] = useState('')
+  const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null)
   const Pane = PANES[kind]
 
   const change = async (next: DocMode) => {
@@ -79,7 +85,7 @@ export default function OfficeEditor({tab, kind, fallback}: {tab: ViewerTab; kin
       <KindMark kind={kindOfTab(tab)}/>
       {writable && <ModeSwitch modes={['view', 'edit']} mode={editing ? 'edit' : 'view'} onChange={m => void change(m)} titles={TITLES}/>}
       {legacy && <span className="doc-note" title="LibreOffice로 새 형식으로 바꿔 보여 줍니다. 고치려면 새 형식(.docx, .xlsx, .pptx)으로 저장한 파일을 여세요">예전 형식이라 읽기만 합니다</span>}
-      <div className="doc-extras"/>
+      <div className="doc-extras" ref={setToolbar}/>
       {doc.backup && <span className="doc-note" title={`처음 저장하기 전의 파일을 여기 두었습니다: ${doc.backup}`}>원본 보관됨</span>}
       {writable ? <SaveBadge state={doc.state} error={doc.error}/> : <span className="doc-save">읽기 전용</span>}
     </div>
@@ -89,7 +95,7 @@ export default function OfficeEditor({tab, kind, fallback}: {tab: ViewerTab; kin
         : <Suspense fallback={<div className="viewer-empty">{NAMES[kind]} 편집기를 불러오는 중…</div>}>
           <Pane key={doc.file.key} bytes={doc.file.bytes} name={tab.name} readOnly={!editing}
             place={place.current} onPlace={onPlace} onEdit={doc.edited} onExport={doc.setExport} onSaveKey={() => void doc.save()}
-            onFail={setFailed}/>
+            onFail={setFailed} marksKey={`${ownerKey}\n${tab.id}`} toolbar={toolbar}/>
         </Suspense>}
     </div>
   </div>

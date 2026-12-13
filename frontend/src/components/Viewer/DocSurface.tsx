@@ -111,6 +111,21 @@ export function SaveBadge({state, error}: {state: SaveState; error?: string}) {
     title={error || '편집은 자동으로 저장되고, 에이전트가 파일을 바꾸면 1초 안에 반영됩니다.'}>{SAVE_TEXT[state]}</span>
 }
 export const DocBanner = ({children}: {children: ReactNode}) => <div className="doc-banner" role="status">{children}</div>
+/** ↑ 바뀐 곳 k/N ↓ 확인: where the file changed outside the tab since the reader looked (changeMarks), in every kind of document. */
+export function ChangeNav({count, at, onStep, onClear}: {count: number; at: number; onStep: (step: number) => void; onClear: () => void}) {
+  if (!count) return null
+  return <div className="doc-group doc-changes" role="group" aria-label="바깥에서 바뀐 곳">
+    <button className="doc-tool icon" onClick={() => onStep(-1)} title="이전 바뀐 곳" aria-label="이전 바뀐 곳"><WorkbenchIcon name="chevron-up"/></button>
+    <span className="doc-changes-count" title="에이전트처럼 이 탭 밖에서 파일을 바꾼 곳입니다. 본문에 표시되어 있고, 그 자리를 고치면 확인한 것으로 봅니다">
+      바뀐 곳 {at >= 0 && at < count ? `${at + 1}/${count}` : count}
+    </span>
+    <button className="doc-tool icon" onClick={() => onStep(1)} title="다음 바뀐 곳" aria-label="다음 바뀐 곳"><WorkbenchIcon name="chevron-down"/></button>
+    <button className="doc-tool with-icon" onClick={onClear} title="표시를 모두 지웁니다. 내용은 그대로입니다"><WorkbenchIcon name="check"/>확인</button>
+  </div>
+}
+/** The change ↑ ↓ moves to from `at`: the first or last when none is chosen. */
+export const stepChange = (at: number, count: number, step: number) =>
+  at < 0 || at >= count ? (step > 0 ? 0 : count - 1) : (at + step + count) % count
 /** A document edited in its own editor (Hangul, Word, Excel, PowerPoint) whose file changed on disk under unsaved work. */
 export function DocumentBanner({doc}: {doc: DocumentFile}) {
   if (!doc.outside) return null
@@ -243,7 +258,7 @@ export function DocSurface({tab, ownerKey, memos, onContextMenu, onViewChange}: 
   // ↑ ↓ 바뀐 곳: the previous or next change, where this mode shows it (a PDF, page or table: in the source beside it).
   const showChange = (step: number) => {
     if (!changes.length) return
-    const k = changeAt < 0 || changeAt >= changes.length ? (step > 0 ? 0 : changes.length - 1) : (changeAt + step + changes.length) % changes.length
+    const k = stepChange(changeAt, changes.length, step)
     setChangeAt(k)
     const at = changes[k].from
     if (kind === 'markdown' && mode !== 'source') setGoTo(g => ({at, seq: (g?.seq || 0) + 1, center: true}))
@@ -310,14 +325,7 @@ export function DocSurface({tab, ownerKey, memos, onContextMenu, onViewChange}: 
       <div className="doc-extras" ref={setSlot}/>
       {tab.encoding && <span className="doc-note" title={`이 파일은 ${tab.encoding.toUpperCase()}로 저장되어 있고, 같은 인코딩으로 저장합니다`}>{tab.encoding.toUpperCase()}</span>}
       <span className="doc-lint" ref={setProblemsSlot}/>
-      {changes.length > 0 && <div className="doc-group doc-changes" role="group" aria-label="바깥에서 바뀐 곳">
-        <button className="doc-tool icon" onClick={() => showChange(-1)} title="이전 바뀐 곳" aria-label="이전 바뀐 곳"><WorkbenchIcon name="chevron-up"/></button>
-        <span className="doc-changes-count" title="에이전트처럼 이 탭 밖에서 파일을 바꾼 곳입니다. 본문에 표시되어 있고, 그 자리를 고치면 확인한 것으로 봅니다">
-          바뀐 곳 {changeAt >= 0 && changeAt < changes.length ? `${changeAt + 1}/${changes.length}` : changes.length}
-        </span>
-        <button className="doc-tool icon" onClick={() => showChange(1)} title="다음 바뀐 곳" aria-label="다음 바뀐 곳"><WorkbenchIcon name="chevron-down"/></button>
-        <button className="doc-tool with-icon" onClick={() => clearChanges(changeKey)} title="표시를 모두 지웁니다. 내용은 그대로입니다"><WorkbenchIcon name="check"/>확인</button>
-      </div>}
+      <ChangeNav count={changes.length} at={changeAt} onStep={showChange} onClear={() => clearChanges(changeKey)}/>
       {writable ? <SaveBadge state={sync.state} error={sync.error}/> : <span className="doc-save" title="이 탭에서는 고칠 수 없는 파일입니다">읽기 전용</span>}
     </div>
     {sync.conflict && <DocBanner>

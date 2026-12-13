@@ -61,6 +61,8 @@
   /* What changed outside a tab since the reader looked (changeMarks): the diff view's green and red */
   --change: var(--green); --change-bg: rgba(92, 196, 140, 0.1); --change-word: rgba(92, 196, 140, 0.26);
   --change-gone: rgba(242, 114, 114, 0.55); --change-gone-bg: rgba(242, 114, 114, 0.06); --change-gone-text: #f4a6a6;
+  /* the same on a document's white page (a Word document's), multiplied into it so the text stays dark */
+  --change-paper: rgba(60, 180, 115, 0.16); --change-paper-word: rgba(60, 180, 115, 0.34); --change-paper-gone: rgba(220, 70, 70, 0.75);
   /* Code: one set for every editor, preview, notebook cell and code block, on the
      page's own grey. Blue keywords are the accent's family; text stays text. */
   --syn-text: var(--text-primary);
@@ -2495,6 +2497,18 @@ body.resizing-doc .leaf-pane iframe { pointer-events:none; }
 .md-rendered .md-changed .md-changed { background:none; box-shadow:none; }
 .md-rendered .md-removed-above { box-shadow:0 -5px 0 -3px var(--change-gone); }
 .doc-changes-count { padding:0 2px; color:var(--change); font-size:var(--fs-xs); font-variant-numeric:tabular-nums; white-space:nowrap; }
+/* A Word document (officeDocx): the same marks drawn over its pages in the editor's overlay layer, never into the document; what a chosen change replaced in a strip above. */
+.docx-pane { display:flex; flex-direction:column; min-height:0; }
+.docx-pane-editor { flex:1; min-height:0; display:flex; flex-direction:column; }
+.docx-pane-editor > * { flex:1; min-height:0; }
+.cm-change-was.docx-was { flex:none; max-height:40%; overflow:auto; margin:0; border-bottom:1px solid var(--line); }
+.docx-changed-line, .docx-changed-word, .docx-changed-bar, .docx-gone { position:absolute; pointer-events:none; }
+.docx-changed-line { background:var(--change-paper); mix-blend-mode:multiply; border-radius:2px; }
+.docx-changed-word { background:var(--change-paper-word); mix-blend-mode:multiply; border-radius:2px; }
+.docx-changed-bar { width:3px; border-radius:2px; background:var(--change); }
+.docx-changed-bar.current { width:5px; margin-left:-2px; }
+.docx-gone { height:2px; border-radius:1px; background:var(--change-paper-gone); }
+.docx-gone.current { height:3px; }
 /* A LaTeX file's PDF beside (or instead of) its source. */
 .tex-pdf { flex:1 1 0; min-width:0; min-height:0; display:flex; flex-direction:column; }
 .tex-pdf > .pdf-container { flex:1; height:auto; min-height:0; }

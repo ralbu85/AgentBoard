@@ -28,14 +28,14 @@ const TEXT_MAX = 10 * 1024 * 1024
 const size = (bytes: number) => bytes < 1024 ? `${bytes} B` : bytes < 1024 ** 2 ? `${(bytes / 1024).toFixed(1)} KB`
   : bytes < 1024 ** 3 ? `${(bytes / 1024 ** 2).toFixed(1)} MB` : `${(bytes / 1024 ** 3).toFixed(2)} GB`
 
-export function FileView({tab}: {tab: ViewerTab}) {
+export function FileView({tab, ownerKey}: {tab: ViewerTab; ownerKey: string}) {
   const ext = extOf(tab.name)
   if (HANGUL.has(ext)) return <Suspense fallback={<div className="viewer-empty">한글 엔진을 불러오는 중…</div>}>
     <HwpView tab={tab} fallback={ext === 'hwp' ? () => <PrintedView tab={tab}/> : undefined}/>
   </Suspense>
   const office = OFFICE_DOCS.has(ext) && officeKindOf(tab.name)
   if (office) return <Suspense fallback={<div className="viewer-empty">편집기를 불러오는 중…</div>}>
-    <OfficeEditor tab={tab} kind={office} fallback={note => <PlainFileView tab={tab} note={note}/>}/>
+    <OfficeEditor tab={tab} ownerKey={ownerKey} kind={office} fallback={note => <PlainFileView tab={tab} note={note}/>}/>
   </Suspense>
   return <PlainFileView tab={tab}/>
 }

@@ -23,6 +23,7 @@ const NONE: Change[] = []
 // Words compared inside a rewritten passage: a run of letters or digits, of spaces, or one other character.
 const WORD = /[\p{L}\p{N}_]+|\s+|[^\p{L}\p{N}_\s]/gu
 const WORD_LIMIT = 4000   // a passage longer than this (characters) is marked by its lines only
+export const WAS_FOLDED = 6   // what went shows folded past this many lines
 
 /** The text the reader had seen, as of `now`: their own edits since `entry.text` carried in
  *  (where they edited an outside change, their version, which takes it as checked). */
@@ -52,10 +53,10 @@ const changesIn = (entry: Seen | undefined, text: string) => {
   const seen = entry ? seenAt(entry, text) : text
   return seen === text ? NONE : changesBetween(seen, text) ?? NONE
 }
-/** The outside changes in `text`, the tab's text now. */
-export function useChanges(key: string, text: string): Change[] {
+/** The outside changes in `text`, the tab's text now (none while it isn't known). */
+export function useChanges(key: string, text: string | null): Change[] {
   const entry = useSeen(s => s[key])
-  return useMemo(() => changesIn(entry, text), [entry, text])
+  return useMemo(() => text === null ? NONE : changesIn(entry, text), [entry, text])
 }
 export const changesNow = (key: string, text: string) => changesIn(useSeen.getState()[key], text)
 

@@ -9,7 +9,7 @@ import {autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap} fr
 import {closeLintPanel, forEachDiagnostic, lintGutter, lintKeymap, openLintPanel, setDiagnosticsEffect} from '@codemirror/lint'
 import {tags as t} from '@lezer/highlight'
 import type { Memo, SelectionInfo } from './FileContent'
-import type {Change} from './changeMarks'
+import {WAS_FOLDED, type Change} from './changeMarks'
 import {lintFor, type LintKind} from './lint'
 import {useToasts} from '../../toasts'
 import {WorkbenchIcon} from '../WorkbenchIcon'
@@ -263,7 +263,6 @@ const linkedField = StateField.define<DecorationSet>({
 // words that are new stronger, and above them what they replaced, to put back.
 const changedLine = Decoration.line({class: 'cm-changed-line'})
 const changedWord = Decoration.mark({class: 'cm-changed-word'})
-const WAS_FOLDED = 6   // what went shows folded past this many lines
 class WasWidget extends WidgetType {
   constructor(readonly change: Change, readonly now: string) { super() }
   eq(other: WasWidget) { return other.change.was === this.change.was && other.now === this.now }
