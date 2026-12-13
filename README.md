@@ -7,7 +7,7 @@
 <h1 align="center">AgentBoard</h1>
 
 <p align="center">
-  <strong>Run a fleet of AI coding agents from anywhere — even your phone.</strong>
+  <strong>Lead your AI agents from the document: small steps, every change checked where you read it.</strong>
 </p>
 
 <p align="center">
@@ -23,9 +23,11 @@
 
 ---
 
-AgentBoard is a browser-based command center for running many AI coding agents in parallel — across as many machines as you like. Spawn Claude Code, Codex, Aider, or any shell-based agent in its own `tmux` session, switch between them with a tap, and pick up exactly where you left off — from your laptop, your tablet, or your phone. Sessions running on several PCs (even behind NAT) aggregate into one dashboard.
+Hand an agent the whole job and it looks fast — until you read what came back. That is where the quality and the time go. AgentBoard is built for the opposite habit: ask for a little at a time, check each change the moment it lands, and steer from the document itself — write the first lines yourself, leave a memo on a passage, then hand it on. Markdown, LaTeX beside its PDF, notebooks, Hangul, Word, Excel and PowerPoint open next to the agents that work on them, and an agent's edits to a text document show up marked right where you are reading.
 
-> Designed for the moment your agents outgrow a single terminal tab — and then a single machine.
+The agents run in their own `tmux` sessions — Claude Code, Codex, Aider, or any shell-based agent — on as many machines as you like. Switch between them with a tap and pick up exactly where you left off, from your laptop, your tablet, or your phone. Sessions running on several PCs (even behind NAT) aggregate into one dashboard.
+
+> Built on one conviction: narrow the scope, check the results as they arrive, and write or guide in the text yourself. It is faster, better, and more human than handing an agent everything at once.
 
 <p align="center">
   <img src="docs/screenshots/demo-desktop.gif" alt="Grid view: three agents working in parallel — one asks for confirmation, approved with a single ⏎, and it carries on to Done" width="100%">
@@ -80,6 +82,7 @@ Modern coding agents are most useful when they run for **minutes or hours**, not
 | **Push notifications** | Web Push fires an OS notification when a session goes `waiting` or `completed` — even on iOS (installed PWA) |
 | **Adaptive polling** | 80 ms on the active session, 2 s on background sessions |
 | **File browser & editor** | CodeMirror 6 for 40+ languages in the app's own colours: completion, multiple cursors, the file's own indentation and encoding (UTF-8, UTF-16, CP949), one-click formatting for Python and JSON, an outline for LaTeX and Markdown, plus a git-diff view |
+| **See what an agent changed** | When an agent rewrites a Markdown, LaTeX or code file you have open, its new lines and words are marked where you read, with what they replaced just above. Step through them, put one back, or mark them all as seen |
 | **Office files, tables & media** | Open a Hangul, Word, Excel or PowerPoint file and edit it right in the tab, Google Docs style: Hangul (.hwp, .hwpx) in rhwp, the engine and editor IeumOffice uses; Word, Excel and PowerPoint in BetterOffice's editors. Edits save themselves, an agent's rewrite loads in, and the original is kept before the first save. Old formats (.doc, .ppt, .xls) open read-only; CSV is a table; audio and video play; anything else offers a download instead of opening as garbage |
 | **Lint as you type** | Python checked by ruff (your project's settings, or just the real mistakes); LaTeX checked for unclosed environments, braces and math, plus the errors and missing references from its last compile, right on the line |
 | **Markdown + KaTeX** | Notion-style rendered view, clickable task-list checkboxes, sanitized HTML, math rendered server-free |

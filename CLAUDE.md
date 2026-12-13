@@ -1,6 +1,8 @@
 # AgentBoard
 
-Browser-based dashboard for managing multiple AI terminal sessions via tmux.
+**What it is for:** a document workbench where a person leads AI agents instead of handing them the whole job: keep each request small, check what an agent changed as soon as it lands, and write or guide in the document itself. The owner's conviction, from watching many agent-written documents: handing over the whole scope unchecked is where quality and time are lost, and this way is faster, better and more human. Weigh a feature against it; one that serves none of the three is a candidate to cut (in-app browsing was). All control goes through the agent's session.
+
+Under it: a browser dashboard for AI agents in tmux sessions, on one machine or several.
 
 ## Architecture
 
@@ -81,6 +83,7 @@ The hub is a pure relay for remote hosts: it never runs streamer/tmux for a remo
   - `documentFile.ts` — the save policy of a document in its own editor: its bytes as read, the editor's export written back a moment after an edit (`/api/file-bytes`, naming the version it replaces), a disk version loaded by itself only when nothing is unsaved; `ViewerPane` keeps the last three such editors mounted while another tab shows
   - `CodeEditor.tsx` — CodeMirror for every text file: full parsers for ~14 languages and CodeMirror's legacy modes for ~25 more (R, shell, TOML, Julia, MATLAB, Modelica, Fortran…, loaded when a file needs one), completion, closing brackets, multiple cursors, the file's own indentation, lint and 정렬; `DataTable.tsx` + `csv.ts` — a CSV/TSV file or an Excel sheet as a table
   - `lint.ts` — what the editor marks as a problem: Python through `/api/lint`, LaTeX through `texCheck.ts` (its pairs, as typed) and `/api/tex-log`, JSON by parsing it, JS/TS/CSS/YAML/HTML where their parser fails; the toolbar counts them and opens their list
+  - `changeMarks.ts` — where a file changed outside its tab since the reader looked (an agent's write): new lines and words marked in the source (`CodeEditor`) and the rendered Markdown, what went shown above with 되돌리기; ↑ ↓ and 확인 in the toolbar
   - `docSync.ts` — the one save policy: autosave (1 s after typing, at once on a committed edit), disk follow via `/api/file-stat`, conflict handling; `useFileChanges` reloads PDFs/images
   - `HtmlPreview.tsx` — HTML rendered view (sandboxed iframe, click-to-edit text); `htmlSource.ts` — parse5 source mapping for preview edits (lazy chunk); `htmlPreviewRuntime.ts` — the script injected into the iframe
   - `TexPdf.tsx` — a LaTeX file's rendered view: the PDF made from its document (`/api/tex-project`), a click on either side showing the other through SyncTeX (`/api/synctex/*`); `TexOutline.tsx` + `texOutline.ts` — the source's outline beside it (sections, abstract, appendix, references, `\input`s, and figures/tables by caption); a Markdown/Quarto document's `#` headings get the same 목차, which moves its rendered view (`MarkdownPreview goTo`) as well as its source
@@ -228,6 +231,7 @@ cd frontend && npm run dev
 - **Editing is a mode, not a switch on top of the preview.** 보기 never edits on a click, 편집 edits where it is rendered, 나란히 adds the source, 원본 is the source; notebooks have 보기 / 편집 / 원본 ("모드를 구분하던지 해"). `useDocMode` remembers each kind's mode.
 - **Every save goes through `store.saveTab`.** It chains writes per tab, so no two carry the same `expectedVersion`; a closing dirty tab saves instead of asking.
 - **When the tab and an agent both changed a file, merge; ask only when they changed the same lines.** A reader's save once put back a TOC line an agent had just fixed. `docSync.rebase` merges by lines (`merge3`) against the tab's `disk`; autosave writes the result and drops undo steps that predate the agent's write.
+- **Mark what changed outside a tab against what the reader had seen, not against the last version.** An agent writes a file in several steps and the reader edits between them. `changeMarks` keeps the text the reader saw and carries their own edits into it (`mergeOver`), so marks add up across writes, never mark the reader's typing, and a change the reader edits counts as checked. Marks clear only on 확인 or when the tab closes. Text files only so far: notebooks, an HTML page's view, PDFs and Office/Hangul documents don't mark yet.
 - **A conflict stops autosave until the reader picks a version.** Same lines, an insert next to the other's change, or a diff over 2000 edits. Retrying would 409 every second; saving unchecked would erase the agent's write.
 - **Poll `/api/file-stat`, not `/api/file`.** Every open file checks once a second. PDFs and images reload once the signature holds still for a tick, or a PDF being written loads half-finished.
 - **A document's 새로고침 reads the file from disk first (`DocEdit.reread`).** Polls time out after 10 s (`quietJson`). For Markdown/Quarto it also reads includes and saved outputs again and gives pictures a new address (`_r`).

@@ -55,6 +55,54 @@ function hunks(base: number[], other: number[], lines: string[]): Hunk[] | null 
   return out
 }
 
+export const splitLines = split
+
+/** Where `b` differs from `a`, item by item (lines, words): a[a0, a1) became b[b0, b1), in order; null when too far apart. */
+export function diffItems(a: string[], b: string[]): {a0: number; a1: number; b0: number; b1: number}[] | null {
+  const ids = new Map<string, number>()
+  const encode = (items: string[]) => items.map(item => { let id = ids.get(item); if (id === undefined) ids.set(item, id = ids.size); return id })
+  const found = hunks(encode(a), encode(b), b)
+  if (!found) return null
+  let shift = 0
+  return found.map(h => {
+    const b0 = h.start + shift
+    shift += h.lines.length - (h.end - h.start)
+    return {a0: h.start, a1: h.end, b0, b1: b0 + h.lines.length}
+  })
+}
+
+/** `mine` and `theirs` both started from `base`: theirs with mine's changes in it, and where both
+ *  changed the same lines, mine's version of them. Null when too far apart to compare. */
+export function mergeOver(base: string, mine: string, theirs: string): string | null {
+  if (mine === base) return theirs
+  if (theirs === base || mine === theirs) return mine
+  const b = split(base), m = split(mine), t = split(theirs)
+  const ours = diffItems(b, m), other = diffItems(b, t)
+  if (!ours || !other) return null
+  const all = [...ours.map(h => ({...h, mine: true})), ...other.map(h => ({...h, mine: false}))]
+    .sort((x, y) => x.a0 - y.a0 || x.a1 - y.a1)
+  // Ranges overlap, or one inserts strictly inside the other, or both insert at one place.
+  const meets = (s: number, e: number, h: {a0: number; a1: number}) => s === e && h.a0 === h.a1 ? s === h.a0 : s < h.a1 && h.a0 < e
+  let out = '', pos = 0
+  for (let i = 0; i < all.length;) {
+    const group = [all[i]]
+    let start = all[i].a0, end = all[i].a1
+    for (i++; i < all.length && meets(start, end, all[i]); i++) { group.push(all[i]); end = Math.max(end, all[i].a1) }
+    out += b.slice(pos, start).join('')
+    if (group.length === 1) {
+      const h = group[0]
+      out += (h.mine ? m : t).slice(h.b0, h.b1).join('')
+    } else {
+      // Both sides changed these lines: mine's version of them.
+      let at = start
+      for (const h of group) if (h.mine) { out += b.slice(at, h.a0).join('') + m.slice(h.b0, h.b1).join(''); at = h.a1 }
+      out += b.slice(at, end).join('')
+    }
+    pos = end
+  }
+  return out + b.slice(pos).join('')
+}
+
 // Two changes collide when their base ranges overlap, or one inserts inside or at an edge of the other.
 const clash = (x: Hunk, y: Hunk) => x.start <= y.end && y.start <= x.end
   && !(x.start < x.end && y.start < y.end && (x.end === y.start || y.end === x.start))

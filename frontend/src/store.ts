@@ -4,6 +4,7 @@ import type { Session, WsMessage, SpawnProfile, SessionStateSnapshot } from './t
 import { useToasts } from './toasts'
 import { api, type SaveResult } from './api'
 import { flushDocument } from './documentFlush'
+import { clearChanges } from './components/Viewer/changeMarks'
 import { mergeShared, readsFile, sharedTab, tabFromShared, isShared, type SharedTab, type SharedSelection, type SharedView } from './sharedTabs'
 
 export interface ViewerTab {
@@ -578,6 +579,7 @@ export const useStore = create<AppState>((set, get) => ({
       const nextVs = { tabs: next, activeTabId: nextActive }
       set({ _viewerState: { ..._viewerState, [activeId]: nextVs } })
       persistViewer(activeId, nextVs)
+      clearChanges(`${activeId}\n${id}`)
       if (tab && isShared(tab)) publishSessionView({action: 'tab-close', key: activeId, id}, activeId)
     }
     const tab = get()._viewerState[activeId]?.tabs.find(t => t.id === id)

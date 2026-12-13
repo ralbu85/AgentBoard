@@ -224,6 +224,36 @@ it('saves an edit made in an older copy into the agent\'s newer version', async 
   expect(button('되돌리기').disabled).toBe(true)   // undo would take the agent's line back out
 })
 
+it('marks what an agent changed, in the source and the rendered page, until 확인', async () => {
+  localStorage.setItem('agentboard.doc.view.markdown', 'split')
+  const {agentWrites} = sharedFile(SRC)
+  mount()
+  agentWrites(SRC.replace('Intro **text** here.', 'Intro **better text** here.'))
+  await vi.waitFor(() => expect(content()).toContain('better'), {timeout: 4000})
+  await wait(200)   // 나란히 draws the page once the text holds still
+  expect(block('better').classList.contains('md-changed')).toBe(true)
+  expect(block('Week').classList.contains('md-changed')).toBe(false)
+  expect(host.querySelector('.cm-changed-line')?.textContent).toContain('better')
+  expect([...host.querySelectorAll('.cm-changed-word')].map(w => w.textContent).join('')).toBe('better ')
+  expect(host.querySelector('.cm-change-was')?.textContent).toContain('Intro **text** here.')
+  expect(host.querySelector('.doc-changes-count')?.textContent).toContain('바뀐 곳 1')
+  act(() => button('확인').click())
+  expect(host.querySelector('.md-changed, .cm-changed-line, .cm-change-was, .doc-changes')).toBeNull()
+})
+
+it('되돌리기 puts back what the agent replaced, as an edit that saves', async () => {
+  localStorage.setItem('agentboard.doc.view.markdown', 'source')
+  const {disk, agentWrites} = sharedFile(SRC)
+  mount()
+  agentWrites(SRC.replace('- one', '- one (agent)'))
+  await vi.waitFor(() => expect(content()).toContain('(agent)'), {timeout: 4000})
+  await flush()
+  act(() => [...host.querySelectorAll<HTMLButtonElement>('.cm-change-was button')].find(b => b.textContent === '되돌리기')!.click())
+  expect(content()).toBe(SRC)
+  expect(host.querySelector('.cm-change-was, .doc-changes')).toBeNull()
+  await vi.waitFor(() => expect(disk.content).toBe(SRC), {timeout: 3000})
+})
+
 it('새로고침 reads an HTML file from disk at once, not the copy the tab holds', async () => {
   localStorage.removeItem('agentboard.doc.mode.html')
   mount('<p>old</p>', 'deck.html', 'code')

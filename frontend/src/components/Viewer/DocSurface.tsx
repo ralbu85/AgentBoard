@@ -16,6 +16,7 @@ import {DataTable} from './DataTable'
 import {delimiterOf, parseCsv} from './csv'
 import {langOf} from './openFile'
 import type {DocumentFile} from './documentFile'
+import {clearChanges, noteOutside, useChanges} from './changeMarks'
 
 /** Every text file tab is a DocSurface: one toolbar (the file's kind, 보기 /
  *  편집 / 나란히 / 원본, its view's tools, save state), one disk banner and one
@@ -179,7 +180,7 @@ export function DocSurface({tab, ownerKey, memos, onContextMenu, onViewChange}: 
   const [outlineOn, setOutlineOn] = useState(() => !!outlinePref && (outlinePref[1] ? readPref(outlinePref[0]) !== '0' : readPref(outlinePref[0]) === '1'))
   const outlined = outlineOn && (kind === 'markdown' || kind === 'tex' && mode !== 'view')
   // A heading picked in a Markdown document's outline, put at the top of its rendered view.
-  const [goTo, setGoTo] = useState<{at: number; seq: number}>()
+  const [goTo, setGoTo] = useState<{at: number; seq: number; center?: boolean}>()
   const [topLine, setTopLine] = useState(1)
   // A line of the source to show in its PDF (a click in it, or an outline entry).
   const [pdfTarget, setPdfTarget] = useState<{line: number; seq: number}>()
@@ -195,10 +196,18 @@ export function DocSurface({tab, ownerKey, memos, onContextMenu, onViewChange}: 
   const lastProp = useRef(tab.content)
   if (lastProp.current !== tab.content) { lastProp.current = tab.content; contentRef.current = tab.content }
   const paused = useRef<(() => boolean) | null>(null)
+  // Where the file changed outside the tab since the reader looked, marked until 확인.
+  const changeKey = `${ownerKey}\n${tab.id}`
   const sync = useDocSync(tab, ownerKey, {
     paused: () => !!paused.current?.(),
-    onLoad: value => { undoStack.current = []; setUndoCount(0); contentRef.current = value },   // undo must not revert the agent's write
+    onLoad: value => {
+      if (tab.version && !tab.pending) noteOutside(changeKey, contentRef.current, value)
+      undoStack.current = []; setUndoCount(0); contentRef.current = value   // undo must not revert the agent's write
+    },
   })
+  const changes = useChanges(changeKey, tab.content)
+  const [changeAt, setChangeAt] = useState(-1)
+  useEffect(() => { if (!changes.length) setChangeAt(-1) }, [changes])
   const [slot, setSlot] = useState<HTMLDivElement | null>(null)
   const [problemsSlot, setProblemsSlot] = useState<HTMLSpanElement | null>(null)
   const lintAs = lintKind(tab.name)
@@ -230,6 +239,16 @@ export function DocSurface({tab, ownerKey, memos, onContextMenu, onViewChange}: 
       if (mode === 'view' || mode === 'edit') setMode(writable ? 'split' : 'source')
       if (range) setReveal(r => ({...range, seq: (r?.seq || 0) + 1}))
     },
+  }
+  // ↑ ↓ 바뀐 곳: the previous or next change, where this mode shows it (a PDF, page or table: in the source beside it).
+  const showChange = (step: number) => {
+    if (!changes.length) return
+    const k = changeAt < 0 || changeAt >= changes.length ? (step > 0 ? 0 : changes.length - 1) : (changeAt + step + changes.length) % changes.length
+    setChangeAt(k)
+    const at = changes[k].from
+    if (kind === 'markdown' && mode !== 'source') setGoTo(g => ({at, seq: (g?.seq || 0) + 1, center: true}))
+    if (kind !== 'markdown' && (mode === 'view' || mode === 'edit')) setMode(writable && modes.includes('split') ? 'split' : 'source')
+    if (kind !== 'markdown' || mode === 'split' || mode === 'source') setReveal(r => ({from: at, to: at, seq: (r?.seq || 0) + 1}))
   }
   // A click on the PDF: its line, selected in the source (beside the PDF), or in the file it came from.
   const showLine = (line: number) => {
@@ -291,6 +310,14 @@ export function DocSurface({tab, ownerKey, memos, onContextMenu, onViewChange}: 
       <div className="doc-extras" ref={setSlot}/>
       {tab.encoding && <span className="doc-note" title={`이 파일은 ${tab.encoding.toUpperCase()}로 저장되어 있고, 같은 인코딩으로 저장합니다`}>{tab.encoding.toUpperCase()}</span>}
       <span className="doc-lint" ref={setProblemsSlot}/>
+      {changes.length > 0 && <div className="doc-group doc-changes" role="group" aria-label="바깥에서 바뀐 곳">
+        <button className="doc-tool icon" onClick={() => showChange(-1)} title="이전 바뀐 곳" aria-label="이전 바뀐 곳"><WorkbenchIcon name="chevron-up"/></button>
+        <span className="doc-changes-count" title="에이전트처럼 이 탭 밖에서 파일을 바꾼 곳입니다. 본문에 표시되어 있고, 그 자리를 고치면 확인한 것으로 봅니다">
+          바뀐 곳 {changeAt >= 0 && changeAt < changes.length ? `${changeAt + 1}/${changes.length}` : changes.length}
+        </span>
+        <button className="doc-tool icon" onClick={() => showChange(1)} title="다음 바뀐 곳" aria-label="다음 바뀐 곳"><WorkbenchIcon name="chevron-down"/></button>
+        <button className="doc-tool with-icon" onClick={() => clearChanges(changeKey)} title="표시를 모두 지웁니다. 내용은 그대로입니다"><WorkbenchIcon name="check"/>확인</button>
+      </div>}
       {writable ? <SaveBadge state={sync.state} error={sync.error}/> : <span className="doc-save" title="이 탭에서는 고칠 수 없는 파일입니다">읽기 전용</span>}
     </div>
     {sync.conflict && <DocBanner>
@@ -308,7 +335,7 @@ export function DocSurface({tab, ownerKey, memos, onContextMenu, onViewChange}: 
       {(mode === 'split' || mode === 'source') && <CodeEditor content={tab.content} lang={kind === 'code' || kind === 'table' ? langOf(tab.name) || tab.lang : kind} memos={memos} readOnly={!writable} prose={prose} font={prose ? font.family : undefined}
         onChange={change} onSave={sync.flush} onContextMenu={onContextMenu} viewState={tab.viewState} onViewChange={onViewChange} reveal={reveal}
         onTop={outlined ? setTopLine : undefined} onCaretClick={kind === 'tex' && mode === 'split' ? showInPdf : undefined}
-        linked={kind === 'tex' ? linked : undefined} lint={lintAs && writable ? {kind: lintAs, path: tab.path, local} : undefined} problemsSlot={problemsSlot}/>}
+        linked={kind === 'tex' ? linked : undefined} lint={lintAs && writable ? {kind: lintAs, path: tab.path, local} : undefined} problemsSlot={problemsSlot} changes={changes}/>}
       {mode === 'split' && <SplitDivider ratio={ratio} onRatio={resize}/>}
       {showsPreview && (kind === 'html'
         ? <HtmlPreview content={tab.content} path={tab.path} local={local} doc={doc} slot={slot} onOpenFile={file => void openFileTab(file, ownerKey)}/>
@@ -316,7 +343,7 @@ export function DocSurface({tab, ownerKey, memos, onContextMenu, onViewChange}: 
         : kind === 'tex' ? <TexPdf tab={tab} target={pdfTarget} viewState={tab.viewState} onViewChange={onViewChange} onSource={onSource} toolbar={slot}/>
         : <div ref={scroller} className="doc-scroll">
           <MarkdownPreview content={tab.content} filePath={tab.path} local={local} doc={doc} slot={slot} delay={mode === 'split' ? 150 : 0} gutter onContextMenu={onContextMenu}
-            onOpenFile={file => void openFileTab(file, ownerKey)} goTo={goTo} onTopLine={outlined ? setTopLine : undefined}/>
+            onOpenFile={file => void openFileTab(file, ownerKey)} goTo={goTo} onTopLine={outlined ? setTopLine : undefined} changes={changes}/>
         </div>)}
     </div>
   </div>

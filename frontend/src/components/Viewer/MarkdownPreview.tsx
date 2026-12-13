@@ -2,6 +2,7 @@ import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from
 import {createPortal} from 'react-dom'
 import type {SelectionInfo} from './FileContent'
 import type {DocEdit} from './DocSurface'
+import type {Change} from './changeMarks'
 import {useToasts} from '../../toasts'
 import {writeClipboard} from '../Terminal/clipboard'
 import {MOD, readPref, writePref} from './docSync'
@@ -171,7 +172,7 @@ function placeLines(root: HTMLElement, column: HTMLElement, lines: number[]) {
   column.replaceChildren(...shown)
 }
 
-export function MarkdownPreview({content, filePath, attachments, doc, slot, delay = 0, zoomable = true, gutter = false, local = false, onOpenFile, onContextMenu, goTo, onTopLine}: {
+export function MarkdownPreview({content, filePath, attachments, doc, slot, delay = 0, zoomable = true, gutter = false, local = false, onOpenFile, onContextMenu, goTo, onTopLine, changes}: {
   content: string; filePath?: string; doc?: DocEdit; slot?: HTMLElement | null
   local?: boolean                         // a file of this machine: Quarto includes and saved outputs load
   onOpenFile?: (path: string) => void     // a link to another document, an included file
@@ -180,8 +181,9 @@ export function MarkdownPreview({content, filePath, attachments, doc, slot, dela
   zoomable?: boolean                  // a notebook cell follows the notebook, not the document zoom
   gutter?: boolean                    // a file's document: its source line numbers can show in the margin
   onContextMenu?: (info: SelectionInfo) => void
-  goTo?: {at: number; seq: number}    // 목차: put the block at this offset of the source at the top
+  goTo?: {at: number; seq: number; center?: boolean}   // 목차: put the block at this offset of the source at the top (or the middle)
   onTopLine?: (line: number) => void  // the source line of the block at the top, as the document scrolls
+  changes?: Change[]                  // where the file changed outside the tab since the reader looked (ranges of `content`)
 }) {
   const writable = !!doc?.writable
   const editing = !!doc?.editing
@@ -223,8 +225,33 @@ export function MarkdownPreview({content, filePath, attachments, doc, slot, dela
     if (!goTo) return
     let k = -1
     rendered.blocks.forEach((b, i) => { if (b.start <= goTo.at) k = i })
-    bodyRef.current?.querySelector<HTMLElement>(`[data-mb="${k}"]`)?.scrollIntoView({block: 'start'})
+    bodyRef.current?.querySelector<HTMLElement>(`[data-mb="${k}"]`)?.scrollIntoView({block: goTo.center ? 'center' : 'start'})
   }, [goTo?.seq])
+  // The blocks an outside change rewrote, and where lines went: marked once the page shows the text they name.
+  const upToDate = shown === content
+  useLayoutEffect(() => {
+    const body = bodyRef.current
+    if (!body || !upToDate) return
+    for (const el of body.querySelectorAll('.md-changed, .md-removed-above')) el.classList.remove('md-changed', 'md-removed-above')
+    if (!changes?.length) return
+    const els = [...body.querySelectorAll<HTMLElement>('[data-mb]')]
+    for (const c of changes) {
+      if (c.to > c.from) {
+        for (const el of els) {
+          const b = rendered.blocks[Number(el.dataset.mb)]
+          if (b && c.from < b.end && b.start < c.to) el.classList.add('md-changed')
+        }
+        continue
+      }
+      // Lines removed: the first block after them.
+      let next: HTMLElement | undefined, start = Infinity
+      for (const el of els) {
+        const b = rendered.blocks[Number(el.dataset.mb)]
+        if (b && b.start >= c.from && b.start < start) { next = el; start = b.start }
+      }
+      next?.classList.add('md-removed-above')
+    }
+  }, [rendered.html, changes, upToDate])
   const topLine = useRef(onTopLine); topLine.current = onTopLine
   useEffect(() => {
     const body = bodyRef.current, scroller = body?.closest('.doc-scroll')

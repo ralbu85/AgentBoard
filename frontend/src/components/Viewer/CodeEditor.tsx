@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
-import { EditorView, keymap, lineNumbers, highlightActiveLine, highlightSpecialChars, drawSelection, dropCursor, rectangularSelection, crosshairCursor, Decoration, ViewPlugin, type DecorationSet, type ViewUpdate } from '@codemirror/view'
+import { EditorView, keymap, lineNumbers, highlightActiveLine, highlightSpecialChars, drawSelection, dropCursor, rectangularSelection, crosshairCursor, Decoration, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from '@codemirror/view'
 import { EditorState, type Extension, StateField, StateEffect, Compartment, Prec, Transaction, type Range } from '@codemirror/state'
 import { defaultKeymap, history, historyKeymap, indentWithTab, insertNewline } from '@codemirror/commands'
 import { search, searchKeymap, highlightSelectionMatches } from '@codemirror/search'
@@ -9,6 +9,7 @@ import {autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap} fr
 import {closeLintPanel, forEachDiagnostic, lintGutter, lintKeymap, openLintPanel, setDiagnosticsEffect} from '@codemirror/lint'
 import {tags as t} from '@lezer/highlight'
 import type { Memo, SelectionInfo } from './FileContent'
+import type {Change} from './changeMarks'
 import {lintFor, type LintKind} from './lint'
 import {useToasts} from '../../toasts'
 import {WorkbenchIcon} from '../WorkbenchIcon'
@@ -258,6 +259,82 @@ const linkedField = StateField.define<DecorationSet>({
   provide: f => EditorView.decorations.from(f),
 })
 
+// Where the file changed outside the tab (changeMarks): its lines marked, the
+// words that are new stronger, and above them what they replaced, to put back.
+const changedLine = Decoration.line({class: 'cm-changed-line'})
+const changedWord = Decoration.mark({class: 'cm-changed-word'})
+const WAS_FOLDED = 6   // what went shows folded past this many lines
+class WasWidget extends WidgetType {
+  constructor(readonly change: Change, readonly now: string) { super() }
+  eq(other: WasWidget) { return other.change.was === this.change.was && other.now === this.now }
+  toDOM(view: EditorView) {
+    const {was, removed} = this.change
+    const box = document.createElement('div')
+    box.className = 'cm-change-was'
+    const head = box.appendChild(document.createElement('div'))
+    head.className = 'cm-change-was-head'
+    const lines = was.replace(/\n$/, '').split('\n').length
+    head.appendChild(document.createElement('span')).textContent = this.now ? '바뀌기 전' : `지운 줄 ${lines}개`
+    const text = document.createElement('div')
+    text.className = 'cm-change-was-text'
+    let at = 0
+    for (const r of removed) {
+      text.append(was.slice(at, r.from))
+      text.appendChild(document.createElement('del')).textContent = was.slice(r.from, r.to)
+      at = r.to
+    }
+    text.append(was.slice(at).replace(/\n$/, ''))
+    const button = (label: string, title: string, run: () => void) => {
+      const b = head.appendChild(document.createElement('button'))
+      b.type = 'button'; b.textContent = label; b.title = title
+      b.addEventListener('mousedown', e => e.preventDefault())
+      b.addEventListener('click', run)
+      return b
+    }
+    if (lines > WAS_FOLDED) {
+      text.hidden = true
+      const fold = button('펼치기', '바뀌기 전 내용을 펼치거나 접습니다', () => {
+        text.hidden = !text.hidden
+        fold.textContent = text.hidden ? '펼치기' : '접기'
+        view.requestMeasure()
+      })
+    }
+    if (!view.state.readOnly) button('되돌리기', '이 자리를 바뀌기 전 내용으로 되돌립니다. 되돌리기도 실행 취소할 수 있습니다', () => {
+      const from = view.posAtDOM(box), to = from + this.now.length
+      if (view.state.sliceDoc(from, to) !== this.now) return   // changed since it was marked
+      view.dispatch({changes: {from, to, insert: was}, userEvent: 'input.revert'})
+    })
+    box.appendChild(text)
+    return box
+  }
+  ignoreEvent() { return true }
+}
+const setChanges = StateEffect.define<Change[]>()
+const changesField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(deco, tr) {
+    for (const e of tr.effects) if (e.is(setChanges)) {
+      const doc = tr.state.doc, marks: Range<Decoration>[] = []
+      for (const c of e.value) {
+        const from = Math.min(c.from, doc.length), to = Math.min(c.to, doc.length)
+        if (c.was) {
+          const line = doc.lineAt(from)
+          marks.push(Decoration.widget({widget: new WasWidget(c, doc.sliceString(from, to)), block: true, side: -1}).range(line.from))
+        }
+        for (let pos = from; pos < to;) {
+          const line = doc.lineAt(pos)
+          marks.push(changedLine.range(line.from))
+          pos = line.to + 1
+        }
+        for (const w of c.words) if (w.to > w.from && w.to <= doc.length) marks.push(changedWord.range(w.from, w.to))
+      }
+      return Decoration.set(marks, true)
+    }
+    return deco.map(tr.changes)
+  },
+  provide: f => EditorView.decorations.from(f),
+})
+
 // Memo line highlight decoration
 const memoLineDeco = Decoration.line({ class: 'cm-memo-line' })
 const setMemosEffect = StateEffect.define<{ startLine: number; endLine: number }[]>()
@@ -304,9 +381,10 @@ interface Props {
   ariaLabel?: string
   lint?: { kind: LintKind; path: string; local: boolean }   // mark problems as the file is edited (lint.ts)
   problemsSlot?: HTMLElement | null   // where the count of problems goes, in the file's toolbar
+  changes?: Change[]   // where the file changed outside the tab since the reader looked (ranges of `content`)
 }
 
-export function CodeEditor({ content, lang, memos, onChange, onSave, onContextMenu, viewState, onViewChange, readOnly=false, onRun, compact=false, prose=false, font, onTop, onCaretClick, linked, ariaLabel, reveal, lint, problemsSlot }: Props) {
+export function CodeEditor({ content, lang, memos, onChange, onSave, onContextMenu, viewState, onViewChange, readOnly=false, onRun, compact=false, prose=false, font, onTop, onCaretClick, linked, ariaLabel, reveal, lint, problemsSlot, changes }: Props) {
   const containerRef = useRef<HTMLDivElement>(null)
   const viewRef = useRef<EditorView | null>(null)
   const readonlyComp=useRef(new Compartment())
@@ -392,6 +470,7 @@ export function CodeEditor({ content, lang, memos, onChange, onSave, onContextMe
       languageComp.of(getLangExt(lang)),
       memoField,
       linkedField,
+      changesField,
     ]
 
     const view = new EditorView({
@@ -479,6 +558,11 @@ export function CodeEditor({ content, lang, memos, onChange, onSave, onContextMe
     if (first.startsWith('"')) void document.fonts?.load(`15px ${first}`).then(() => viewRef.current?.requestMeasure(), () => {})
   }, [font])
   useEffect(() => { viewRef.current?.dispatch({ effects: setLinked.of(linked?.line ?? null) }) }, [linked?.seq])
+  // After the text above has caught up: the ranges name `content`. A new editor (another language) gets them too.
+  useEffect(() => {
+    const view = viewRef.current
+    if (view && (changes?.length || view.state.field(changesField).size) && view.state.doc.toString() === content) view.dispatch({ effects: setChanges.of(changes || []) })
+  }, [changes, lang, prose, lint?.kind, lint?.path, lint?.local])
   useEffect(() => {
     const view = viewRef.current
     if (!view || !reveal) return
