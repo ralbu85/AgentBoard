@@ -16,7 +16,9 @@ configureDefaultFonts({load: () => import('@betteroffice/fonts')})
 // What changed outside the tab (an agent's write) is marked against the text the
 // tab showed before the new version replaced it, kept here per tab for the page's life.
 const shown = new Map<string, string>()
-const READ_QUIET = 300   // ms after the last edit before the text is read again
+// ms after the last edit before the text is read again: each read waits for typing to be
+// committed and runs in the editor's worker, so not at every pause between words.
+const READ_QUIET = 1000
 
 // While a Word document is open, a warm engine (its worker started, its code loaded and
 // run once) waits for the next editor: each version an agent writes opens a new one, which
@@ -100,6 +102,12 @@ function ChangeWas({change, n, onRevert, onClose}: {change: Change; n: number; o
 }
 
 const toast = (message: string) => useToasts.getState().push(message)
+/** READ_QUIET, cut short when the next edit supersedes the wait. */
+const quiet = (signal: AbortSignal) => new Promise<void>(done => {
+  if (signal.aborted) return done()
+  const later = window.setTimeout(done, READ_QUIET)
+  signal.addEventListener('abort', () => { window.clearTimeout(later); done() }, {once: true})
+})
 
 /** A Word document in BetterOffice's DOCX editor: pages laid out as Word does. */
 export default function DocxPane(props: OfficePaneProps) {
@@ -150,7 +158,7 @@ export default function DocxPane(props: OfficePaneProps) {
       initialize: context => { plugged.current = context },
       onEvent: async (context, event) => {
         plugged.current = context
-        if (event.type === 'document-change') await new Promise(r => window.setTimeout(r, READ_QUIET))
+        if (event.type === 'document-change') await quiet(context.signal)
         else if (event.type !== 'load') return
         if (!context.signal.aborted) await read(context)
       },

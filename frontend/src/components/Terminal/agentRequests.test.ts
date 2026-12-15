@@ -1,5 +1,6 @@
-import {beforeEach, expect, it} from 'vitest'
+import {beforeEach, expect, it, vi} from 'vitest'
 import {useStore} from '../../store'
+import {registerDocument} from '../../documentFlush'
 import type {Session} from '../../types'
 import {requestsIn} from '../Viewer/changeMarks'
 import {noteKeys, noteMessage} from './agentRequests'
@@ -18,6 +19,14 @@ it('counts a message, and Enter after typed text, as a request in the session\'s
   expect(requestsIn(W)).toBe(start + 3)
   noteMessage('gone')
   expect(requestsIn(W)).toBe(start + 3)
+})
+
+it('saves a document waiting to be saved, for the agent to read', () => {
+  const flush = vi.fn(async () => ({ok: true}))
+  const drop = registerDocument('doc', {dirty: () => true, flush})
+  for (const key of ['읽어줘', '\r']) noteKeys('s1', key)
+  expect(flush).toHaveBeenCalledOnce()
+  drop()
 })
 
 it('leaves out a lone Enter, a menu\'s digit, a one-key answer, Alt+Enter and keys erased', () => {

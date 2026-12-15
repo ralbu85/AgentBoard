@@ -1,16 +1,19 @@
 import {useStore, viewerKey} from '../../store'
+import {flushAllDocuments} from '../../documentFlush'
 import {noteRequest} from '../Viewer/changeMarks'
 
 /** When the reader asks an agent for something: a message from the input card,
  *  or Enter after text typed into its terminal or conversation (a lone Enter, a
- *  menu's digit or a one-key answer is not one). The marks of what changed
- *  outside the workspace's tabs start again with the next write (changeMarks). */
+ *  menu's digit or a one-key answer is not one). Documents waiting to be saved
+ *  are saved now, for the agent to read, and the marks of what changed outside
+ *  the workspace's tabs start again with the next write (changeMarks). */
 
 const typed = new Map<string, number>()   // characters typed into a session since its last Enter
 // Arrows and other keys, OSC strings, Alt+key (Claude Code's Shift+Enter is ESC CR).
 const ESCAPE = /\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[\s\S])/g
 
 export function noteMessage(id: string) {
+  void flushAllDocuments()
   const {sessions} = useStore.getState()
   if (sessions[id]) noteRequest(viewerKey({workspaceCwd: null, workspaceHost: '', activeId: id, sessions}))
 }

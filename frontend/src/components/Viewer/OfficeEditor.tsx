@@ -54,6 +54,10 @@ const PANES: Record<OfficeKind, React.LazyExoticComponent<(props: OfficePaneProp
   pptx: lazy(LOAD.pptx),
 }
 const NAMES: Record<OfficeKind, string> = {docx: '워드', xlsx: '엑셀', pptx: '파워포인트'}
+// An export holds the editor's worker in one piece (0.1–0.5 s for a letter) and keys typed
+// meanwhile wait for it, so it waits for a longer pause than typing's; a request sent to an
+// agent saves at once (agentRequests), so the agent reads what the reader sees.
+const SAVE_IDLE = 4000
 const TITLES: Partial<Record<DocMode, string>> = {
   view: '읽기만 합니다',
   edit: '편집기의 도구로 고칩니다. 고친 내용은 잠시 뒤 저장되고, 처음 저장할 때 원본을 따로 보관합니다',
@@ -70,7 +74,7 @@ export default function OfficeEditor({tab, ownerKey, kind, fallback}: {tab: View
   const notePlace = () => {
     try { place.current = readPlace.current?.() ?? place.current } catch { /* the editor is going away */ }
   }
-  const doc = useDocumentFile(tab, {writable, source: legacy ? `/api/office-convert?path=${encodeURIComponent(tab.path)}` : undefined, beforeReplace: notePlace})
+  const doc = useDocumentFile(tab, {writable, idle: SAVE_IDLE, source: legacy ? `/api/office-convert?path=${encodeURIComponent(tab.path)}` : undefined, beforeReplace: notePlace})
   const [failed, setFailed] = useState('')
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null)
   const Pane = PANES[kind]
