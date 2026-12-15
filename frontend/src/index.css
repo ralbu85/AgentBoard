@@ -2413,6 +2413,8 @@ body.resizing-doc .leaf-pane iframe { pointer-events:none; }
 .conversation-message-body th { background:var(--bg-secondary); }
 .conversation-message-body blockquote { padding-left:12px; border-left:3px solid var(--border-strong); color:var(--text-secondary); }
 .conversation-message-body a { color:var(--accent-text); }
+/* A display sits in the text's measure and a wide one scrolls inside itself, as code does. */
+.conversation-message-body .katex-display { max-width:var(--measure); margin:.6em 0; padding:.2em 0; overflow-x:auto; overflow-y:hidden; }
 .conversation-tools, .conversation-tool-group { list-style:none; max-width:var(--measure); margin-top:0; margin-bottom:12px; padding:0; }
 .conversation-tools .conversation-tools { margin:2px 0 0 18px; }
 /* Tool runs outnumber messages and stay quiet: colour marks only one still running or failed. */

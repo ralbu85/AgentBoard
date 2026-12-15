@@ -1,7 +1,7 @@
 import {memo,useEffect,useMemo,useRef,useState} from 'react'
 import {WorkbenchIcon} from '../WorkbenchIcon'
-import {renderMarkdown} from '../../markdown'
 import {colourCode} from '../Viewer/markdownEnhance'
+import {conversationMarkdown,putMath} from './conversationMarkdown'
 
 // An agent's conversation from its own transcript: paragraphs, tables and code
 // as written, laid out at this device's width (the terminal only has rows the
@@ -17,7 +17,8 @@ const PROVIDERS: Record<string, string> = {claude: 'Claude', codex: 'Codex', ant
 const order=(id:string)=>{const [offset,index]=id.split(':').map(Number);return offset*1000+(index||0)}
 
 export function conversationHtml(text:string){
-  const template=document.createElement('template');template.innerHTML=renderMarkdown(text)
+  const {html,math}=conversationMarkdown(text)
+  const template=document.createElement('template');template.innerHTML=html
   // Conversation logs may contain arbitrary remote Markdown. Reading a log
   // must not make tracking requests or open local/file/javascript resources.
   template.content.querySelectorAll('img,video,audio,iframe,source,svg,style,link,meta,object,embed').forEach(node=>node.replaceWith(document.createTextNode(node.getAttribute('alt')||'')))
@@ -34,6 +35,8 @@ export function conversationHtml(text:string){
   })
   // A wide table scrolls inside itself instead of squeezing every column.
   template.content.querySelectorAll('table').forEach(table=>{const wrap=document.createElement('div');wrap.className='conversation-table';table.replaceWith(wrap);wrap.append(table)})
+  // Math last: KaTeX's own styles and SVG are what lays it out.
+  putMath(template.content,math)
   return template.innerHTML
 }
 

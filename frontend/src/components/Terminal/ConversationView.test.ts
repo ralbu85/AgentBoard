@@ -17,6 +17,28 @@ it('renders safe Markdown without automatic remote image requests or unsafe link
   const link=el.querySelector('a[href]') as HTMLAnchorElement
   expect(link.href).toBe('https://example.org/');expect(link.rel).toBe('noopener noreferrer')
 })
+it('lays math out with KaTeX\'s own styles and SVG, which the rest of a log loses',()=>{
+  const el=document.createElement('div')
+  el.innerHTML=conversationHtml('$\\frac{a}{b}$ 와 $\\sqrt{2}$ <span style="background:url(https://tracker.example)">t</span>')
+  expect(el.querySelectorAll('.katex')).toHaveLength(2)
+  expect(el.querySelector('.katex [style]')).not.toBeNull()
+  expect(el.querySelector('.katex svg')).not.toBeNull()
+  expect(el.querySelector(':not(.katex *)[style]')).toBeNull()
+})
+it('reads math as agents write it, and not dollar amounts, ranges or a table\'s cells',()=>{
+  const tex=(text:string)=>{
+    const el=document.createElement('div');el.innerHTML=conversationHtml(text)
+    return [...el.querySelectorAll('.katex')].map(k=>`${k.parentElement?.classList.contains('katex-display')?'D:':''}${k.querySelector('annotation')?.textContent}`)
+  }
+  expect(tex('식은 $x_t$이고\n$$\nx_t = \\rho\n$$\n끝')).toEqual(['x_t','D:x_t = \\rho'])
+  expect(tex('$$a$$ 와 \\(b\\) 그리고\n\\[\nc\n\\]')).toEqual(['D:a','b','D:c'])
+  expect(tex('1. 출력:\n   $$\n   O = 1\n   $$\n2. 다음')).toEqual(['D:O = 1'])
+  expect(tex('가격은 $5 그리고 $10, $1,000–$2,000, `$HOME`')).toEqual([])
+  expect(tex('선속편향($\\pm$0.5 kn)')).toEqual(['\\pm'])
+  expect(tex('| a | b |\n|---|---|\n| $|x|$ | $y$ |')).toEqual(['\\vert{}x\\vert{}','y'])
+  const el=document.createElement('div');el.innerHTML=conversationHtml('1~3장, 2~3초, ~~지움~~')
+  expect(el.innerHTML.trim()).toBe('<p>1~3장, 2~3초, <del>지움</del></p>')
+})
 it('does not silently select the latest conversation when ownership is unknown',async()=>{
   const fetcher=vi.fn(async()=>({ok:true,json:async()=>({available:false,entries:[],before:null,choices:[{key:'codex:id',provider:'codex',timestamp:'2026-10-04',id:'id'}]})}))
   vi.stubGlobal('fetch',fetcher)
