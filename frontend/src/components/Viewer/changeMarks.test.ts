@@ -1,5 +1,5 @@
 import {beforeEach, expect, it} from 'vitest'
-import {changesBetween, changesNow, clearChanges, noteOutside} from './changeMarks'
+import {changesBetween, changesNow, clearChanges, marksKey, noteOutside, noteRequest} from './changeMarks'
 import {mergeOver} from './merge3'
 
 const K = 'tab'
@@ -31,6 +31,23 @@ it('keeps the marks of several writes until 확인, and forgets them after', () 
   expect(marks('a\nb\nc\nd\n')).toEqual([['d\n', '']])
   clearChanges(K)
   expect(marks('a\nb\nc\nd\n')).toEqual([])
+})
+
+it('starts again with the first write after a request to an agent in the tab\'s workspace', () => {
+  const here = '["local","/w"]', tab = marksKey(here, 'doc')
+  const now = (text: string) => changesNow(tab, text).map(c => [text.slice(c.from, c.to), c.was])
+  noteOutside(tab, 'a\nb\nc\n', 'a\nB\nc\n')
+  noteRequest(here)
+  // Marks stay until the agent writes again; then only what that answer changed.
+  expect(now('a\nB\nc\n')).toEqual([['B\n', 'b\n']])
+  noteOutside(tab, 'a\nB\nc\n', 'a\nB\nC\n')
+  noteOutside(tab, 'a\nB\nC\n', 'a\nB\nC\nd\n')
+  expect(now('a\nB\nC\nd\n')).toEqual([['C\nd\n', 'c\n']])
+  // A request elsewhere doesn't.
+  noteRequest('["local","/other"]')
+  noteOutside(tab, 'a\nB\nC\nd\n', 'A\nB\nC\nd\n')
+  expect(now('A\nB\nC\nd\n')).toEqual([['A\n', 'a\n'], ['C\nd\n', 'c\n']])
+  clearChanges(tab)
 })
 
 it('leaves the reader\'s own edits unmarked, and takes a change they edited as checked', () => {

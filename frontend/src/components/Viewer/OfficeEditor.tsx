@@ -1,10 +1,11 @@
-import {lazy, Suspense, useCallback, useRef, useState, type ReactNode} from 'react'
+import {lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode} from 'react'
 import type {XlsxPluginSelection} from '@betteroffice/xlsx-react'
 import type {ViewerTab} from '../../store'
 import {kindOfTab} from '../../fileKinds'
 import {KindMark} from '../KindMark'
 import {DocumentBanner, ModeSwitch, SaveBadge, useDocMode, type DocMode} from './DocSurface'
 import {useDocumentFile, type DocumentExport} from './documentFile'
+import {marksKey} from './changeMarks'
 import {isLegacyOffice, type OfficeKind} from './officeKinds'
 
 /** A Word, Excel or PowerPoint file in BetterOffice's editor (Apache-2.0,
@@ -42,10 +43,15 @@ export interface OfficePaneProps {
   toolbar: HTMLElement | null
 }
 
+const LOAD = {
+  docx: () => import('./officeDocx'),
+  xlsx: () => import('./officeXlsx'),
+  pptx: () => import('./officePptx'),
+}
 const PANES: Record<OfficeKind, React.LazyExoticComponent<(props: OfficePaneProps) => ReactNode>> = {
-  docx: lazy(() => import('./officeDocx')),
-  xlsx: lazy(() => import('./officeXlsx')),
-  pptx: lazy(() => import('./officePptx')),
+  docx: lazy(LOAD.docx),
+  xlsx: lazy(LOAD.xlsx),
+  pptx: lazy(LOAD.pptx),
 }
 const NAMES: Record<OfficeKind, string> = {docx: '워드', xlsx: '엑셀', pptx: '파워포인트'}
 const TITLES: Partial<Record<DocMode, string>> = {
@@ -68,6 +74,8 @@ export default function OfficeEditor({tab, ownerKey, kind, fallback}: {tab: View
   const [failed, setFailed] = useState('')
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null)
   const Pane = PANES[kind]
+  // The editor's code (megabytes) loads while the file is read, not after it.
+  useEffect(() => { void LOAD[kind]().catch(() => {}) }, [kind])
 
   const change = async (next: DocMode) => {
     if (next === mode) return
@@ -95,7 +103,7 @@ export default function OfficeEditor({tab, ownerKey, kind, fallback}: {tab: View
         : <Suspense fallback={<div className="viewer-empty">{NAMES[kind]} 편집기를 불러오는 중…</div>}>
           <Pane key={doc.file.key} bytes={doc.file.bytes} name={tab.name} readOnly={!editing}
             place={place.current} onPlace={onPlace} onEdit={doc.edited} onExport={doc.setExport} onSaveKey={() => void doc.save()}
-            onFail={setFailed} marksKey={`${ownerKey}\n${tab.id}`} toolbar={toolbar}/>
+            onFail={setFailed} marksKey={marksKey(ownerKey, tab.id)} toolbar={toolbar}/>
         </Suspense>}
     </div>
   </div>

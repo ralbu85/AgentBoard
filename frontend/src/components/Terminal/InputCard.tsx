@@ -7,6 +7,7 @@ import * as TM from './TerminalManager'
 import { isMobileInputDevice } from './inputDevice'
 import { inserters, startVoice, stopVoice, useVoice, voiceAvailable } from './voiceInput'
 import { WorkbenchIcon } from '../WorkbenchIcon'
+import { noteMessage } from './agentRequests'
 
 interface Props {
   sessionId: string
@@ -103,6 +104,7 @@ export function InputCard({ sessionId }: Props) {
     try {
       const result = await api.input(sessionId, sent)
       if (result?.ok !== false) {
+        noteMessage(sessionId)
         if (result?.sessionState) useStore.getState().applySessionState(result.sessionState)
         setText(current => current === sent ? '' : current)
       }

@@ -11,6 +11,7 @@ import {XTERM_THEME} from './terminalTheme'
 import {useToasts} from '../../toasts'
 import { send } from '../../ws'
 import { useStore } from '../../store'
+import { noteKeys } from './agentRequests'
 
 // The terminal's whole buffer (scrollback + visible) as plain text.
 export function getBufferText(id: string): string {
@@ -215,6 +216,7 @@ export function create(id: string): TermInstance {
     // Claude Code took it as "move this conversation to the background".
     term.attachCustomKeyEventHandler?.(event=>!isSidebarKey(event)&&handleCopyKey(event,()=>void copySelection(id)))
     term.onData((data: string) => {
+      noteKeys(id, data)
       send({ type: 'terminal-input', id, data })
     })
   }

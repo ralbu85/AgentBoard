@@ -1,6 +1,7 @@
 import {createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode} from 'react'
 import {createPortal} from 'react-dom'
-import {configureDefaultFonts, defineDocxPlugin, DocxEditor, type DocxEditorRef, type DocxPluginContext, type DocxPluginGeometry} from '@betteroffice/docx-react'
+import {configureDefaultFonts, defineDocxPlugin, DocxEditor, preloadDocxEngine, type DocxEditorRef, type DocxPluginContext, type DocxPluginGeometry} from '@betteroffice/docx-react'
+import {retainPreloadedResidentEngineWorker} from '@betteroffice/docx/yrs'
 import '@betteroffice/docx-react/styles.css'
 import ko from '@betteroffice/docx-i18n/ko'
 import {useToasts} from '../../toasts'
@@ -16,6 +17,30 @@ configureDefaultFonts({load: () => import('@betteroffice/fonts')})
 // tab showed before the new version replaced it, kept here per tab for the page's life.
 const shown = new Map<string, string>()
 const READ_QUIET = 300   // ms after the last edit before the text is read again
+
+// While a Word document is open, a warm engine (its worker started, its code loaded and
+// run once) waits for the next editor: each version an agent writes opens a new one, which
+// would otherwise start cold and type and save slowly for a while. Not on phones, for memory.
+const SPARE_AFTER = 2000   // ms after an editor is ready, so its own pages come first
+const SPARE_KEPT = 30_000  // ms after the last Word editor closes
+let editors = 0, letGo = 0
+let spare: (() => void) | null = null
+function holdSpare() {
+  if (!editors || window.innerWidth <= 768) return
+  void preloadDocxEngine().catch(() => {})
+  const held = retainPreloadedResidentEngineWorker()
+  spare?.()
+  spare = held
+}
+function useSpareEngine() {
+  useEffect(() => {
+    editors++
+    window.clearTimeout(letGo)
+    return () => {
+      if (--editors === 0) letGo = window.setTimeout(() => { spare?.(); spare = null }, SPARE_KEPT)
+    }
+  }, [])
+}
 
 interface Marks { doc: DocxText | null; marks: DocxMark[][]; at: number }
 const MarksContext = createContext<Marks>({doc: null, marks: [], at: -1})
@@ -85,6 +110,15 @@ export default function DocxPane(props: OfficePaneProps) {
   const api = useRef<DocxEditorRef | null>(null)
   const plugged = useRef<DocxPluginContext<null> | null>(null)
   useEffect(() => () => latest.current.onPlace(null), [])
+  useSpareEngine()
+  // Switching to 편집 may start an engine from the spare; another then waits for the next editor.
+  const mode = useRef(readOnly)
+  useEffect(() => {
+    if (mode.current === readOnly) return
+    mode.current = readOnly
+    const later = window.setTimeout(holdSpare, SPARE_AFTER)
+    return () => window.clearTimeout(later)
+  }, [readOnly])
 
   // The document's text as the editor has it, read after it opens and after edits;
   // the first read of a new version notes what changed since the last one shown.
@@ -174,6 +208,7 @@ export default function DocxPane(props: OfficePaneProps) {
         if (!out) throw new Error('편집기가 문서를 내보내지 못했습니다.')
         return new Uint8Array(out)
       }})
+      window.setTimeout(holdSpare, SPARE_AFTER)
     }}
     onError={(error, info) => {
       if (!ready.current && !info?.recoverable) latest.current.onFail(error.message)

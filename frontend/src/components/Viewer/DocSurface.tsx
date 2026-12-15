@@ -16,7 +16,7 @@ import {DataTable} from './DataTable'
 import {delimiterOf, parseCsv} from './csv'
 import {langOf} from './openFile'
 import type {DocumentFile} from './documentFile'
-import {clearChanges, noteOutside, useChanges} from './changeMarks'
+import {clearChanges, marksKey, noteOutside, useChanges} from './changeMarks'
 
 /** Every text file tab is a DocSurface: one toolbar (the file's kind, 보기 /
  *  편집 / 나란히 / 원본, its view's tools, save state), one disk banner and one
@@ -211,8 +211,8 @@ export function DocSurface({tab, ownerKey, memos, onContextMenu, onViewChange}: 
   const lastProp = useRef(tab.content)
   if (lastProp.current !== tab.content) { lastProp.current = tab.content; contentRef.current = tab.content }
   const paused = useRef<(() => boolean) | null>(null)
-  // Where the file changed outside the tab since the reader looked, marked until 확인.
-  const changeKey = `${ownerKey}\n${tab.id}`
+  // Where the file changed outside the tab since the reader looked, marked until 확인 or the next request.
+  const changeKey = marksKey(ownerKey, tab.id)
   const sync = useDocSync(tab, ownerKey, {
     paused: () => !!paused.current?.(),
     onLoad: value => {

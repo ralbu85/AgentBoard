@@ -3,6 +3,7 @@ import {api} from '../../api'
 import {connectListeners, screenListeners, send, setScreenOnly, type ScreenFrame} from '../../ws'
 import {isMobileInputDevice} from './inputDevice'
 import {MobileTerminalView} from './MobileTerminalView'
+import {noteKeys} from './agentRequests'
 import {reflowFrame} from './reflow'
 import {choices, tailFrame, typing} from './terminalTail'
 
@@ -24,7 +25,7 @@ export function TerminalTail({sessionId, keys}: {sessionId: string; keys: RefObj
   const type = useMemo(() => typing({
     get value() { return field.current?.value || '' },
     set value(text) { if (field.current) field.current.value = text },
-  }, data => send({type: 'terminal-input', id: sessionId, data})), [sessionId])
+  }, data => { noteKeys(sessionId, data); send({type: 'terminal-input', id: sessionId, data}) }), [sessionId])
   useEffect(() => {
     const el = host.current!
     const view = new MobileTerminalView(el)
