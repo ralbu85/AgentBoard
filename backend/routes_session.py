@@ -8,8 +8,9 @@ from .sessions import store
 from .models import (
     LoginRequest, SpawnRequest, InputRequest, KeyRequest, AttachRequest,
     SessionIdRequest, PushSubscribeRequest, PushUnsubscribeRequest, ProfilesRequest,
-    SESSION_NAME_PATTERN,
+    ClientErrorRequest, SESSION_NAME_PATTERN,
 )
+from .logger import log
 from .agents import registry
 from .namespace import LOCAL, split_id
 from . import config, tmux, streamer, commands, push, profiles, session_activity
@@ -264,4 +265,12 @@ async def push_unsubscribe(req: PushUnsubscribeRequest, _=Depends(verify)):
 async def perf(_=Depends(verify)):
     # No-op sink; accepts no body (an untyped dict body was an unbounded-payload
     # footgun and the endpoint does nothing with it).
+    return {"ok": True}
+
+
+@router.post("/client-error")
+async def client_error(req: ClientErrorRequest, _=Depends(verify)):
+    # A view that failed to draw in a page (its error boundary caught it): the
+    # server log is where it can be read without the reader's browser console.
+    log.warning("page error in %s: %s\n%s", req.where, req.message, req.stack)
     return {"ok": True}

@@ -77,6 +77,11 @@ class PushSubscribeRequest(BaseModel):
 class PushUnsubscribeRequest(BaseModel):
     endpoint: str = Field(min_length=1, max_length=2048)
 
+class ClientErrorRequest(BaseModel):
+    where: str = Field(min_length=1, max_length=64)
+    message: str = Field(max_length=2000)
+    stack: str = Field(default="", max_length=8000)
+
 class SpawnProfile(BaseModel):
     id: str = Field(min_length=1, max_length=64)
     label: str = Field(min_length=1, max_length=64)

@@ -11,6 +11,7 @@ import { FileContent, type Memo, type SelectionInfo } from './FileContent'
 import { diffKinds } from './diffLines'
 import { PdfViewer } from '../PdfViewer'
 import { WorkbenchIcon } from '../WorkbenchIcon'
+import { ErrorBoundary } from '../ErrorBoundary'
 import { DocSurface } from './DocSurface'
 import { FileView } from './FileView'
 import { OFFICE, extOf } from './openFile'
@@ -317,6 +318,8 @@ function LeafPane({ node, tabs, activeTabId, split, onClose, onSelect, onMove, o
         // A web link opens in a new tab of the browser, never in place of the app.
         if(href&&/^https?:\/\//i.test(href)&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&!e.altKey){e.preventDefault();window.open(href,'_blank','noopener,noreferrer')}
       }}>
+        {/* A tab that fails to draw shows its error in its own place; the rest of the app stays. */}
+        <ErrorBoundary key={activeTab?.id} where={activeTab ? `${activeTab.type} ${activeTab.type === 'terminal' ? '' : extOf(activeTab.name)}` : 'pane'}>
         {!activeTab ? <div className="viewer-empty">Drop here</div>
           : activeTab.pending ? <div className="viewer-empty">불러오는 중…</div>
           : activeTab.missing ? <div className="viewer-empty">파일을 읽지 못했습니다. 지워졌거나 옮겨졌을 수 있습니다.<br/>{activeTab.path}</div>
@@ -329,7 +332,8 @@ function LeafPane({ node, tabs, activeTabId, split, onClose, onSelect, onMove, o
           : isNb ? <NotebookView key={activeTab.path} tab={activeTab} ownerKey={ownerKey} />
           : <DocSurface key={activeTab.id} tab={activeTab} ownerKey={ownerKey} memos={memos} onContextMenu={handleCtxMenu} onViewChange={rememberView} />
         }
-        {keepNow.map(id => { const t = tabs.find(x => x.id === id); return t && <div key={id} className="viewer-kept" hidden={id !== activeTab?.id || !!activeTab?.pending || !!activeTab?.missing}><FileView tab={t} ownerKey={ownerKey}/></div> })}
+        </ErrorBoundary>
+        {keepNow.map(id => { const t = tabs.find(x => x.id === id); return t && <div key={id} className="viewer-kept" hidden={id !== activeTab?.id || !!activeTab?.pending || !!activeTab?.missing}><ErrorBoundary where={`file ${extOf(t.name)}`}><FileView tab={t} ownerKey={ownerKey}/></ErrorBoundary></div> })}
       </div>
       </div>
       {dropZone&&<div className={`pane-drop-overlay pane-drop-${dropZone}`}>{dropZone==='center'?'이 화면으로 탭 이동':'여기에 화면 분할'}</div>}

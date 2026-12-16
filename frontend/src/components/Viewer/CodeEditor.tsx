@@ -338,20 +338,23 @@ const changesField = StateField.define<DecorationSet>({
 const memoLineDeco = Decoration.line({ class: 'cm-memo-line' })
 const setMemosEffect = StateEffect.define<{ startLine: number; endLine: number }[]>()
 
+/** The lines memos mark, in order, each once. A memo on a passage picked in the
+ *  rendered view has no lines (0–0), and a file can have shrunk under one: asking
+ *  the document for a line it doesn't have throws, and took the whole page down. */
+export function memoLines(memos: {startLine: number; endLine: number}[], lines: number) {
+  const marked = new Set<number>()
+  for (const m of memos) {
+    for (let l = Math.max(1, m.startLine); l <= Math.min(lines, m.endLine); l++) marked.add(l)
+  }
+  return [...marked].sort((a, b) => a - b)
+}
+
 const memoField = StateField.define<DecorationSet>({
   create: () => Decoration.none,
   update(decos, tr) {
     for (const e of tr.effects) {
       if (e.is(setMemosEffect)) {
-        const builder: any[] = []
-        for (const m of e.value) {
-          for (let l = m.startLine; l <= m.endLine; l++) {
-            if (l <= tr.state.doc.lines) {
-              builder.push(memoLineDeco.range(tr.state.doc.line(l).from))
-            }
-          }
-        }
-        return Decoration.set(builder.sort((a: any, b: any) => a.from - b.from))
+        return Decoration.set(memoLines(e.value, tr.state.doc.lines).map(l => memoLineDeco.range(tr.state.doc.line(l).from)))
       }
     }
     return decos.map(tr.changes)

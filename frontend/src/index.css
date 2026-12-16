@@ -2092,6 +2092,9 @@ body.resizing-doc .leaf-pane iframe { pointer-events:none; }
 .file-media audio { width:min(560px, 100%); }
 .file-note { flex-direction:column; gap:12px; text-align:center; }
 .file-note p { max-width:40em; margin:0; }
+/* A view that failed to draw (ErrorBoundary): what failed, and two ways back. */
+.crash-message { max-width:min(40em, calc(100% - 32px)); padding:8px 12px; border-radius:var(--radius); background:var(--bg-code); color:var(--lint-error); font:var(--fs-sm)/1.5 var(--font-mono); white-space:pre-wrap; overflow-wrap:anywhere; text-align:left; }
+.crash-actions { display:flex; gap:8px; }
 .office-doc { max-width:var(--measure, 46em); width:100%; margin:0 auto; padding:20px 24px 40px; font-size:var(--fs-content); line-height:1.7; }
 .office-doc p { white-space:pre-wrap; }
 .office-slide { position:relative; margin:0 0 14px; padding:16px 20px 16px 56px; border-radius:var(--radius-lg); background:var(--bg-secondary); box-shadow:inset 0 0 0 1px var(--line); }

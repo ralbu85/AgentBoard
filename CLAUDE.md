@@ -46,7 +46,7 @@ The hub is a pure relay for remote hosts: it never runs streamer/tmux for a remo
 - `ws.py` — WebSocket endpoint, auth check, message routing, broadcast
 - `conversations.py` + `routes_conversation.py` — an agent's transcript as the 대화 view shows it (messages, one-line tool runs, commands), read from where the last read ended; the session's transcript comes from `task_titles.exact_source`; `antigravity.py` reads Antigravity's (`agy`) conversations, SQLite files of protobuf steps
 - `routes_session_view.py` — what every device shows the same: session-tab visibility/order, each workspace's other open tabs, the workspace list, and the last tab picked anywhere (`.session-view.json`)
-- `routes_session.py` — REST: login, workers, spawn, kill, input, key, health
+- `routes_session.py` — REST: login, workers, spawn, kill, input, key, health, a page's drawing error into the log
 - `routes_file.py` — REST: browse, files, read / write (text, and an edited document's bytes: `/api/file-bytes`, over the version it came from, the original kept in `~/.cache/agentboard/office/backup/`) / upload (path-traversal safe); `textfile.py` — a file's bytes as a tab's text and back (UTF-8, UTF-16, CP949, each saved in its own; anything else is binary and has no text); `office.py` — what an Office file holds, as text and tables, for one its editor can't open (an Excel book's sheets, a Word or .hwpx document's blocks, a deck's slides), read from its zip of XML; `convert.py` — LibreOffice (`/opt/libreoffice*`, or `AGENTBOARD_SOFFICE`) turning an old format (.doc, .ppt, .xls and their OpenDocument and RTF kin) into its OOXML successor for the editors to show read-only, and an .hwp rhwp can't draw into a PDF, once per version of the file, one run at a time
 - `routes_preview.py` — read-only files of a previewed HTML page's project, under a signed expiring token (the sandboxed iframe has no cookie)
 - `routes_tex.py` — a LaTeX file's main file and PDF, and where a spot of that PDF is in the source and back, from the SyncTeX map (`synctex` CLI); answered only for a map from the PDF's own compile, its lines followed into the source edited since through the copy the compile left
@@ -95,6 +95,7 @@ The hub is a pure relay for remote hosts: it never runs streamer/tmux for a remo
 - `components/Header.tsx` — status bar, + New
 - `components/Login.tsx` — password login
 - `components/Toaster.tsx` — toast container
+- `components/ErrorBoundary.tsx` — a view that fails to draw shows its error in its own place (each pane's tab, and the app), and the server log gets it
 
 ## Commands
 
@@ -252,6 +253,7 @@ cd frontend && npm run dev
 - **Follow the compiled lines into the edited source; don't refuse every edit.** Saving right after a compile is normal ("위치 연동 안되는데?"). The wrapper copies the `.tex` files the map names (`~/.cache/agentboard/synctex/<sha1 of the map's path>/`), and a line diff carries the map's lines to the source: an unchanged line exactly, a same-size rewrite flagged, a line written since `new`. Without a copy, an edited source is refused.
 - **목차 lists what the source's own commands mark and leaves out what TeX doesn't read** (comments, `\iffalse`, before `\begin{document}`).
 - **Number a rendered document's lines from its blocks, where they are laid out (`placeLines`).** Pictures, zoom and width move blocks, so numbers computed from the source drift. The margin sits outside the zoom; 줄번호 hides it (`agentboard.md.lines`).
+- **A memo may have no lines; mark only lines the file has (`memoLines`).** A passage picked in a rendered Markdown view that isn't one exact piece of the source is saved as 0–0 (선택 문장), and a file can shrink under a memo. CodeMirror's `doc.line(0)` throws, and from the memo highlight that emptied the whole page ("앱이 화면이 검은화면으로"), again on every reload.
 - **Esc keeps the text in every inline editor; only 취소 drops it.** With autosave, Esc-as-cancel was the one way to lose typing.
 - **Give a notebook below 4.5 cell ids by upgrading it to 4.5, ids derived from each cell's type and source (`with_cell_ids`).** The 4.0–4.4 schemas refuse a cell `id`, so one added cell made a quarter of this machine's notebooks unsavable; nbformat's random ids would make every reopen look like a conflict. Validation relaxes added properties (Colab's `errorDetails`).
 - **Put a notebook output's HTML in its own shadow root.** Sanitizing leaves `<style>`, and one output's `body{…}` restyled the whole app; pandas Styler needs its styles, so they stay, scoped. Streams fold `\r` and `\b` as JupyterLab does (`fold_stream`), or a progress bar fills the output limit.
@@ -296,6 +298,7 @@ cd frontend && npm run dev
 - **Every kind of file gets the same one toolbar row, and nothing beside a view but its own scrollbar.** `[kind][modes][its tools] … [state]` for code, documents, LaTeX, notebooks, PDFs and pictures, built from `ToolbarControls` (bare until pointed at; a pressed one is lifted like a chosen segment). A view shown inside another (a LaTeX file's PDF) puts its controls in the host's toolbar (`toolbar`/`slot`), never a second row. A pane-wide % rail and the PDF's page rail once stood side by side there, the outer one moving the source ("navigator bar(세로)가 두개가 같이 있는등 매우 어색하다"); pages are now typed (`PageControl`) and a pane's scrollbars show (`--scroll-thumb`). Modes keep one order, the rendered view first; 나란히's line is dragged (`agentboard.doc.split.<kind>`).
 - **The session manager attaches; it doesn't list what to attach.** Opening it or 새로고침 calls `/api/attach-all`; 숨김 keeps a session out of sight.
 - **Don't auto-reload from the client.** Slow mobile + reload script = infinite loop. `appUpdate` notices a deploy (the entry chunk, on WS reconnect and focus) and offers 새로고침.
+- **A view that fails to draw fails in its own place (`ErrorBoundary`).** With no boundary, one throw in any view made React empty the page, and the reader saw only the page's grey ("앱이 화면이 검은화면으로"). Each pane's tab (and each kept editor) has one, the app one around it all; the error shows with 다시 그리기 / 새로고침 and goes to the server log once per page (`/api/client-error`), since this server can't run a browser to read the console.
 - **Don't resize fonts asymmetrically on keyboard show/hide.** The viewport jitters and readers lose their place.
 - **Don't apply every `visualViewport` resize to `--vvh`.** The keyboard slide and the Korean IME bar fire bursts; `main.tsx` settles once (120 ms) and ignores <100px wobbles while an input is focused.
 - **Re-fit the terminal on session switch and font change, then restore the saved scrollTop.**
@@ -437,6 +440,7 @@ cd frontend && npm run dev
 - `GET  /api/conversations/{id}/tool?at=&tool=&source=` — one tool run's input and output
 - `GET|POST /api/session-view` — shared tabs: `visibility`/`order` (sessions), `tab-open`/`tab-close`/`tab-order`/`tab-select`/`tab-seed`, `workspace-add`/`-hide`/`-restore`/`-order`/`-seed`
 - `GET  /api/health` — readiness probe (used by `deploy.sh`)
+- `POST /api/client-error` — `{where, message, stack}`: a view that failed to draw in a page (its error boundary caught it), written to the server log
 - `GET  /api/transcribe` — `{available}`: whether this server has voice input; `POST /api/transcribe/warm` — load the model while someone speaks; `POST /api/transcribe` — raw audio body (≤25 MiB) → `{text}`
 
 ### WebSocket (`/ws`)

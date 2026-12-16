@@ -179,3 +179,16 @@ def test_just_created_local_session_resolves_identity_before_title_capture(monke
     assert context[0]['createdAt'] == 123
     session_activity.state.submitted(*context)
     assert session_activity.state.sync([source.to_dict()])['sessions'][0]['taskTitle'] == ''
+
+
+def test_a_page_error_goes_to_the_log_bounded_and_only_from_a_signed_in_page(caplog):
+    app = FastAPI()
+    app.include_router(routes_session.router)
+    with TestClient(app) as client:
+        report = {'where': 'file hwp', 'message': 'TypeError: pages is undefined', 'stack': 'at HwpPage'}
+        assert client.post('/api/client-error', json=report).status_code == 401
+        client.cookies.set('token', config.AUTH_TOKEN)
+        with caplog.at_level('WARNING', logger='agentboard'):
+            assert client.post('/api/client-error', json=report).json() == {'ok': True}
+        assert 'page error in file hwp: TypeError: pages is undefined' in caplog.text
+        assert client.post('/api/client-error', json={**report, 'stack': 'x' * 8001}).status_code == 422
