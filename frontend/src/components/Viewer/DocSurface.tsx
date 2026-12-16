@@ -294,13 +294,15 @@ export function DocSurface({tab, ownerKey, memos, onContextMenu, onViewChange}: 
     void openFileTab(parts.join('/'), ownerKey)
   }
 
-  // The rendered markdown keeps its scroll position across tab switches.
+  // The rendered markdown keeps its scroll position across tab switches, and
+  // across modes here (the tab hears of it only once scrolling rests).
   const scroller = useRef<HTMLDivElement>(null)
+  const scrollTop = useRef(tab.viewState?.scrollTop || 0)
   useLayoutEffect(() => {
     const el = scroller.current
     if (!el) return
-    el.scrollTop = tab.viewState?.scrollTop || 0
-    const save = () => onViewChange?.({scrollTop: el.scrollTop})
+    el.scrollTop = scrollTop.current
+    const save = () => { scrollTop.current = el.scrollTop; onViewChange?.({scrollTop: el.scrollTop}) }
     el.addEventListener('scroll', save, {passive: true})
     return () => el.removeEventListener('scroll', save)
   }, [mode])

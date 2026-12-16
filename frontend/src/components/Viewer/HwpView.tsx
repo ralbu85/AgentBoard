@@ -110,6 +110,8 @@ function HwpPages({bytes, slot, onReload, other}: {bytes: Uint8Array; slot: HTML
   const [width, setWidth] = useState(0)
   const [page, setPage] = useState(1)
   const scroller = useRef<HTMLDivElement>(null)
+  const [queue] = useState(() => drawQueue(scroller))
+  useEffect(() => () => queue.stop(), [queue])
 
   useEffect(() => {
     let alive = true, hwp: Doc | null = null
@@ -172,12 +174,44 @@ function HwpPages({bytes, slot, onReload, other}: {bytes: Uint8Array; slot: HTML
         {other && <button className="btn" onClick={other}>LibreOffice로 열어 보기</button>}
       </div>
       : <div ref={scroller} className="hwp-pages" onScroll={onScroll}>
-        {width > 0 && doc.pages.map((p, i) => <HwpPage key={`${doc.prefix}${i}`} hwp={doc.hwp} index={i} prefix={`${doc.prefix}p${i}-`} w={p.w * scale} h={p.h * scale} root={scroller}/>)}
+        {width > 0 && doc.pages.map((p, i) => <HwpPage key={`${doc.prefix}${i}`} hwp={doc.hwp} index={i} prefix={`${doc.prefix}p${i}-`} w={p.w * scale} h={p.h * scale} root={scroller} queue={queue}/>)}
       </div>}
   </>
 }
 
-function HwpPage({hwp, index, prefix, w, h, root}: {hwp: Doc; index: number; prefix: string; w: number; h: number; root: React.RefObject<HTMLDivElement | null>}) {
+type DrawQueue = {add: (page: HTMLElement, step: () => void) => void; drop: (page: HTMLElement) => void; stop: () => void}
+
+/** Pages come near the view faster than they can be drawn: rhwp lays a page out in
+ *  10–250 ms and sanitizing its SVG (200–800 KB) takes as long again. Drawn as each
+ *  came near, a scroll that brought several near held the page, scrolling included,
+ *  for most of a second. Here each step is a task of its own, the page nearest the
+ *  middle of the view first, so scrolling and input go between them. */
+export function drawQueue(root: React.RefObject<HTMLDivElement | null>): DrawQueue {
+  const steps = new Map<HTMLElement, () => void>()
+  let timer = 0
+  const next = () => {
+    timer = 0
+    const view = root.current?.getBoundingClientRect()
+    if (!view || !steps.size) return
+    const mid = view.top + view.height / 2
+    let page: HTMLElement | null = null, best = Infinity
+    for (const el of steps.keys()) {
+      const r = el.getBoundingClientRect(), distance = Math.abs(r.top + r.height / 2 - mid)
+      if (distance < best) { best = distance; page = el }
+    }
+    const step = steps.get(page!)!
+    steps.delete(page!)
+    step()   // it may add the page's next step
+    if (steps.size && !timer) timer = window.setTimeout(next)
+  }
+  return {
+    add: (page, step) => { steps.set(page, step); if (!timer) timer = window.setTimeout(next) },
+    drop: page => { steps.delete(page) },
+    stop: () => { window.clearTimeout(timer); timer = 0; steps.clear() },
+  }
+}
+
+function HwpPage({hwp, index, prefix, w, h, root, queue}: {hwp: Doc; index: number; prefix: string; w: number; h: number; root: React.RefObject<HTMLDivElement | null>; queue: DrawQueue}) {
   const el = useRef<HTMLDivElement>(null)
   const [near, setNear] = useState(false)
   useEffect(() => {
@@ -187,9 +221,16 @@ function HwpPage({hwp, index, prefix, w, h, root}: {hwp: Doc; index: number; pre
     watch.observe(page)
     return () => watch.disconnect()
   }, [near])
-  useLayoutEffect(() => {
-    if (!near || !el.current) return
-    try { el.current.replaceChildren(pageNode(hwp.renderPageSvg(index), prefix)) } catch { el.current.textContent = `${index + 1}쪽을 그리지 못했습니다.` }
+  useEffect(() => {
+    const page = el.current
+    if (!near || !page) return
+    const failed = () => { page.textContent = `${index + 1}쪽을 그리지 못했습니다.` }
+    queue.add(page, () => {
+      let svg: string
+      try { svg = hwp.renderPageSvg(index) } catch { failed(); return }
+      queue.add(page, () => { try { page.replaceChildren(pageNode(svg, prefix)) } catch { failed() } })
+    })
+    return () => queue.drop(page)
   }, [near, hwp, index])
   return <div ref={el} className="hwp-page" style={{width: w, height: h}} aria-label={`${index + 1}쪽`}/>
 }

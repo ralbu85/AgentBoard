@@ -277,7 +277,7 @@ export function PdfViewer({ url, path, viewState, onViewChange, onPick, show, on
     viewChange.current?.({page: currentRef.current, zoom, pageOffset: offsetRef.current, pdfScrollLeft: leftRef.current})
   }, [zoom])
   const rememberRef = useRef(remember); rememberRef.current = remember
-  // Scrolling tells the tab where it is at most every 200 ms: each telling renders the pane again.
+  // Scrolling tells the tab where it is at most every 200 ms (the pane stores it once scrolling rests).
   const rememberTimer = useRef(0)
   const rememberSoon = useCallback(() => {
     if (!rememberTimer.current) rememberTimer.current = window.setTimeout(() => { rememberTimer.current = 0; rememberRef.current() }, 200)

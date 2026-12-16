@@ -109,6 +109,8 @@ function RenderNode({node,...actions}: {node:TreeNode}&PaneActions) {
 }
 
 const KEPT_EDITORS = 3
+/** Quiet after the last scroll before a tab's place is stored (ms). */
+const VIEW_REST = 300
 /** A tab whose document lives in its own editor (Hangul, Word, Excel, PowerPoint). */
 const keepsEditor = (tab: ViewerTab) => tab.type === 'file' && tab.path.startsWith('/') && OFFICE.has(extOf(tab.name))
 
@@ -169,9 +171,25 @@ function LeafPane({ node, tabs, activeTabId, split, onClose, onSelect, onMove, o
     pendingSelRef.current = null
   }
 
+  // Where the reader is goes to the tab once scrolling rests: each update renders
+  // every pane again (a terminal, a conversation, kept editors), and scroll events
+  // come dozens a second.
+  const pendingView = useRef<{id: string; owner: string; view: NonNullable<ViewerTab['viewState']>} | null>(null)
+  const viewTimer = useRef(0)
+  const flushView = useCallback(() => {
+    window.clearTimeout(viewTimer.current); viewTimer.current = 0
+    const pending = pendingView.current; pendingView.current = null
+    if (pending) useStore.getState().updateTabView(pending.id, pending.view, pending.owner)
+  }, [])
   const rememberView = useCallback((view: NonNullable<ViewerTab['viewState']>) => {
-    if (activeTab) useStore.getState().updateTabView(activeTab.id, view, ownerKey)
-  }, [activeTab?.id, ownerKey])
+    if (!activeTab) return
+    const pending = pendingView.current
+    if (pending && (pending.id !== activeTab.id || pending.owner !== ownerKey)) flushView()
+    pendingView.current = {id: activeTab.id, owner: ownerKey, view: {...pendingView.current?.view, ...view}}
+    window.clearTimeout(viewTimer.current)
+    viewTimer.current = window.setTimeout(flushView, VIEW_REST)
+  }, [activeTab?.id, ownerKey, flushView])
+  useEffect(() => flushView, [activeTab?.id, flushView])
   useLayoutEffect(() => {
     const el = contentRef.current
     if (!el || !activeTab) return

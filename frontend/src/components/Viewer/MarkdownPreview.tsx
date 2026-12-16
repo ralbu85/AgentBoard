@@ -260,12 +260,12 @@ export function MarkdownPreview({content, filePath, attachments, doc, slot, dela
     const report = () => {
       frame = 0
       const top = scroller.getBoundingClientRect().top + 8
-      let start = 0
+      let line = 1
       for (const el of body.querySelectorAll<HTMLElement>('[data-mb]')) {
         if (el.getBoundingClientRect().top > top) break
-        start = rendered.blocks[Number(el.dataset.mb)]?.start ?? start
+        line = rendered.lines[Number(el.dataset.mb)] ?? line
       }
-      topLine.current?.(shown.slice(0, start).split('\n').length)
+      topLine.current?.(line)
     }
     const scrolled = () => { if (!frame) frame = requestAnimationFrame(report) }
     scroller.addEventListener('scroll', scrolled, {passive: true})

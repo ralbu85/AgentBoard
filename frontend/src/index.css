@@ -2066,7 +2066,8 @@ body.resizing-doc .leaf-pane iframe { pointer-events:none; }
 /* A Hangul document drawn by rhwp (HwpView): white pages on the work's grey, as PDFs are. */
 .hwp-view { display:flex; flex-direction:column; height:100%; min-height:0; }
 .hwp-pages { flex:1; min-height:0; overflow:auto; padding:16px; }
-.hwp-page { margin:0 auto 12px; background:white; box-shadow:0 2px 12px rgba(0, 0, 0, 0.45); overflow:hidden; }
+/* A drawn page stays drawn; out of view, its thousands of SVG elements cost no layout or paint. */
+.hwp-page { margin:0 auto 12px; background:white; box-shadow:0 2px 12px rgba(0, 0, 0, 0.45); overflow:hidden; content-visibility:auto; }
 .hwp-page > svg { display:block; width:100%; height:100%; }
 /* Its 편집: rhwp's own editor in a frame, filling the sheet. */
 .hwp-studio { flex:1; min-height:0; position:relative; display:flex; }
