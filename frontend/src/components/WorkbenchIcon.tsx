@@ -3,7 +3,7 @@ export type IconName = 'folder' | 'search' | 'plus' | 'minus' | 'close' | 'grip'
   | 'split-right' | 'split-down' | 'merge' | 'copy' | 'check' | 'download'
   | 'sidebar' | 'bell' | 'bell-off' | 'list' | 'mic' | 'stop' | 'keyboard' | 'send'
   | 'upload' | 'pencil' | 'trash' | 'diff' | 'file-plus' | 'folder-plus' | 'log' | 'play'
-  | 'arrow-up' | 'arrow-down' | 'tidy'
+  | 'arrow-up' | 'arrow-down' | 'tidy' | 'note'
 
 // Line icons, one stroke weight, for every control of the app: no emoji or
 // symbol characters, which each OS draws its own way. The containing controls
@@ -23,6 +23,7 @@ export function WorkbenchIcon({name}: {name: IconName}) {
     {name==='chevron-down'&&<path d="m5 8 5 5 5-5"/>}
     {name==='chevron-up'&&<path d="m5 12 5-5 5 5"/>}
     {name==='refresh'&&<><path d="M16.5 10a6.5 6.5 0 1 1-1.9-4.6"/><path d="M16.5 3.5v3.5H13"/></>}
+    {name==='note'&&<><path d="M4 4.5h12a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1h-5.5L7 17.5v-3H4a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1z"/><path d="M6.5 8h7M6.5 11h4.5"/></>}
     {name==='area'&&<rect x="3.5" y="4.5" width="13" height="11" rx="1.5" strokeDasharray="2.6 2.2"/>}
     {name==='outline'&&<><path d="M8 5.5h8.5M8 10h8.5M8 14.5h8.5"/><path d="M3.75 5.5h.01M3.75 10h.01M3.75 14.5h.01" strokeWidth="2.4"/></>}
     {name==='undo'&&<><path d="M7.5 11.5 3.5 7.5l4-4"/><path d="M3.5 7.5h8.5a4.5 4.5 0 0 1 0 9H9"/></>}

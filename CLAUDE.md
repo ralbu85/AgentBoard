@@ -91,7 +91,7 @@ The hub is a pure relay for remote hosts: it never runs streamer/tmux for a remo
 - `components/SpawnModal/` — new-session dialog
 - `fileKinds.ts` + `components/KindMark.tsx` — what kind a file is (TEX, PDF, MD …, one colour per family), marked the same in the explorer, tabs and toolbars
 - `components/FilePanel.tsx` — file browser; the one place files go up (upload in its header or on a folder's row, or dropped on a folder) and the row's download
-- `components/PdfViewer.tsx` — PDF rendering (pdfjs-dist, lazy-loaded) with selectable text (`pdfText.ts`), links (`pdfNav.ts`: contents and references jump, web links open in a new tab), find across every page (Ctrl+F), Ctrl+wheel zoom, and memos (`pdfMemos.ts`): highlight a passage or draw an area, write the memo where it is, list them, 채팅에 넣기 (`Viewer/memoChat.tsx`, shared with text files)
+- `components/PdfViewer.tsx` — PDF rendering (pdfjs-dist, lazy-loaded) with selectable text (`pdfText.ts`), links (`pdfNav.ts`: contents and references jump, web links open in a new tab), find across every page (Ctrl+F), Ctrl+wheel zoom, and memos (`pdfMemos.ts`): highlight a passage or draw an area, write the memo where it is, list them, 채팅에 넣기 (`Viewer/memoChat.tsx`, shared with text files); the comments written into the file itself (`pdfNotes.ts`: highlights and sticky notes) open where they are and are listed under the memos, read-only
 - `components/Header.tsx` — status bar, + New
 - `components/Login.tsx` — password login
 - `components/Toaster.tsx` — toast container
@@ -280,6 +280,7 @@ cd frontend && npm run dev
 - **A page's text is its text items joined with nothing**, exactly `TextLayer`'s text nodes. Measure a range text node by text node: a range's own boxes include the selection helper.
 - **Port pdf.js's selection helper (`endOfContent`) with the text layer,** or a drag between lines selects to the end of the page. Keep `.hiddenCanvasElement` hidden.
 - **Scanned PDFs have no text; ▭ area memos are for them** and aren't re-anchored.
+- **Comments written into a PDF are read from its annotations and shown, never changed (`pdfNotes`).** pdf.js draws a highlight and a sticky note's icon with the page but not what they say, and its own annotation layer isn't used here, so a reference paper an agent had annotated showed coloured lines and icons that did nothing ("annotated된거를 볼수가 없다"). A click on the mark or its icon opens the words; the list shows them under the reader's memos. A highlight and the icon beside it with the same words and author are one note; popups repeat their note and free text is already on the page.
 
 ### Voice input — [how each was found](docs/pitfalls/voice-input.md)
 - **Speech is written out on this server, never by a browser service.** Web Speech sends audio to Google or Microsoft and fails in Electron. The browser records; `/api/transcribe` hands the file to a local Whisper worker.

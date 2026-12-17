@@ -6,10 +6,12 @@ import type { TextContent } from 'pdfjs-dist/types/src/display/api'
 import { findIn, itemAt, offsetIn, pageText, rangeRects, readText, renderTextLayer, searchableOf, searchQuery, textContentOf, type Rect } from './pdfText'
 import { destinationOf, linksOf, pageAt, type PdfLink } from './pdfNav'
 import { CONTEXT, chatMessage, inOrder, locateQuote, newMemoId, onItsPage, roundRects, sameRects, usePdfMemos, type PdfMemo, type Place } from './pdfMemos'
+import { rectsOf, usePdfNotes, type PdfNote } from './pdfNotes'
 import { MemoChatButton } from './Viewer/memoChat'
 import { useStore, viewerKey } from '../store'
 import { useFileChanges } from './Viewer/docSync'
 import { IconTool, PageControl, ZoomControl } from './Viewer/ToolbarControls'
+import { WorkbenchIcon } from './WorkbenchIcon'
 import { downloadFile } from '../transfers'
 
 interface PdfPosition { page: number; zoom: number; pageOffset: number; pdfScrollLeft: number }
@@ -164,6 +166,16 @@ function MemoEditor({ memo, label, onText, onDelete, onClose }: { memo: PdfMemo;
         if (e.key === 'Escape' || (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing)) { e.preventDefault(); onClose() }
       }} />
     <div className="pdf-memo-editor-bar"><span>{label} · 적는 대로 저장됩니다</span><button onClick={onDelete}>삭제</button><button onClick={onClose}>닫기</button></div>
+  </div>
+}
+
+/** A note the file carries, opened where it is on the page: read, not changed. */
+function NoteCard({ note, onClose }: { note: PdfNote; onClose: () => void }) {
+  const at = note.marks[note.marks.length - 1] || note.icons[0] || [0, 0, 0, 0]
+  return <div className="pdf-note-card" role="note" style={{left: `max(0px, min(${percent(at[0])}, calc(100% - 328px)))`, top: `calc(${percent(at[1] + at[3])} + 6px)`}}
+    onPointerDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()}>
+    <div className="pdf-note-card-head"><span>{note.author || '파일의 주석'}</span><button onClick={onClose}>닫기</button></div>
+    <p>{note.text}</p>
   </div>
 }
 
@@ -392,6 +404,22 @@ export function PdfViewer({ url, path, viewState, onViewChange, onPick, show, on
   const [draft, setDraft] = useState<{page: number; rect: Rect} | null>(null)
   const drawFrom = useRef<{page: number; x: number; y: number} | null>(null)
   const [side, setSide] = useState<boolean | null>(readSide)
+  // What the file itself carries (a reviewer's or an agent's comments), by page.
+  const notes = usePdfNotes(pages)
+  const notesOn = useMemo(() => {
+    const on = new Map<number, PdfNote[]>()
+    for (const note of notes) on.set(note.page, [...on.get(note.page) || [], note])
+    return on
+  }, [notes])
+  const [openNote, setOpenNote] = useState<string | null>(null)
+  useEffect(() => {
+    if (!openNote) return
+    const outside = (e: Event) => { if (!(e.target as Element | null)?.closest?.('.pdf-note-card')) setOpenNote(null) }
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpenNote(null) }
+    document.addEventListener('pointerdown', outside, true)
+    window.addEventListener('keydown', key)
+    return () => { document.removeEventListener('pointerdown', outside, true); window.removeEventListener('keydown', key) }
+  }, [openNote])
   const layers = useRef(new Map<number, HTMLElement>())
   const [layerTick, setLayerTick] = useState(0)
   const [finding, setFinding] = useState(false)
@@ -541,19 +569,18 @@ export function PdfViewer({ url, path, viewState, onViewChange, onPick, show, on
   }, [tool])
 
   // ▭ draws an area (a figure, an equation, a scanned page); otherwise a click
-  // on a highlight or an area opens its memo, and one elsewhere is a pick
-  // (`onPick`). A click that only closed a memo is neither. The same handlers
+  // on a highlight or an area opens its memo, one on a note of the file's opens
+  // that, and one elsewhere is a pick (`onPick`). A click that only closed a memo
+  // or a note is neither. The same handlers
   // serve every page (it reads its number), so a page doesn't render for them.
   const pickRef = useRef(onPick); pickRef.current = onPick
   const closingMemo = useRef(false)
-  const live = useRef({byPage, open, change}); live.current = {byPage, open, change}
-  const hasPick = !!onPick
-  const events = useMemo<PageEvents | undefined>(() => {
-    if (!memoOn && !hasPick) return undefined
+  const live = useRef({byPage, open, change, notesOn, openNote}); live.current = {byPage, open, change, notesOn, openNote}
+  const events = useMemo<PageEvents>(() => {
     const pageOf = (e: {currentTarget: HTMLElement}) => Number(e.currentTarget.dataset.page)
     if (memoOn && tool === 'area') return {
       onPointerDown: e => {
-        if (e.button !== 0 || (e.target as Element).closest('.pdf-memo-editor, .pdf-memo-badge')) return
+        if (e.button !== 0 || (e.target as Element).closest('.pdf-memo-editor, .pdf-memo-badge, .pdf-note-card, .pdf-note-at')) return
         e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId)
         const [x, y] = pointIn(e, e.currentTarget), n = pageOf(e)
         drawFrom.current = {page: n, x, y}; setDraft({page: n, rect: [x, y, 0, 0]})
@@ -575,17 +602,20 @@ export function PdfViewer({ url, path, viewState, onViewChange, onPick, show, on
       onPointerCancel: () => { drawFrom.current = null; setDraft(null) },
     }
     return {
-      onPointerDown: () => { closingMemo.current = live.current.open !== null },
+      onPointerDown: () => { closingMemo.current = live.current.open !== null || live.current.openNote !== null },
       onClick: e => {
-        if ((e.target as Element).closest('.pdf-memo-editor, .pdf-pick, .pdf-memo-badge, .pdf-link') || !document.getSelection()?.isCollapsed) return
+        if ((e.target as Element).closest('.pdf-memo-editor, .pdf-pick, .pdf-memo-badge, .pdf-link, .pdf-note-card, .pdf-note-at') || !document.getSelection()?.isCollapsed) return
         const n = pageOf(e), [x, y] = pointIn(e, e.currentTarget), pad = 0.003
-        const hit = [...live.current.byPage.get(n) || []].reverse().find(m => m.rects.some(r => x >= r[0] - pad && x <= r[0] + r[2] + pad && y >= r[1] - pad && y <= r[1] + r[3] + pad))
+        const under = (rects: Rect[]) => rects.some(r => x >= r[0] - pad && x <= r[0] + r[2] + pad && y >= r[1] - pad && y <= r[1] + r[3] + pad)
+        const hit = [...live.current.byPage.get(n) || []].reverse().find(m => under(m.rects))
         if (hit) { setOpen(hit.id); return }
+        const note = live.current.notesOn.get(n)?.find(note => under(rectsOf(note)))
+        if (note) { setOpenNote(note.id); return }
         const page = pagesRef.current[n - 1]
         if (pickRef.current && !closingMemo.current && page) pickRef.current(n, ...toPoints(page, x, y))
       },
     }
-  }, [memoOn, hasPick, tool])
+  }, [memoOn, tool])
 
   const reveal = (m: PdfMemo) => {
     const container = containerRef.current
@@ -595,7 +625,17 @@ export function PdfViewer({ url, path, viewState, onViewChange, onPick, show, on
     container.scrollTo({top: page.offsetTop + (m.rects[0]?.[1] ?? 0) * page.offsetHeight - container.clientHeight / 3, behavior: still ? 'auto' : 'smooth'})
     setOpen(m.id)
   }
-  const showSide = memoOn && (side ?? memos.length > 0)
+  const revealNote = (note: PdfNote) => {
+    const container = containerRef.current
+    const page = container?.querySelector<HTMLElement>(`[data-page="${note.page}"]`)
+    if (!container || !page) return
+    const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    container.scrollTo({top: page.offsetTop + (rectsOf(note)[0]?.[1] ?? 0) * page.offsetHeight - container.clientHeight / 3, behavior: still ? 'auto' : 'smooth'})
+    setOpenNote(note.id)
+  }
+  // The list opens by itself for a file that has memos or carries notes, until the reader closes it.
+  const showSide = (memoOn || notes.length > 0) && (side ?? (memos.length > 0 || notes.length > 0))
+  const listed = [memoOn ? `메모 ${memos.length}` : '', notes.length ? `주석 ${notes.length}` : ''].filter(Boolean).join(' · ')
   const toggleSide = () => {
     setSide(!showSide)
     try { localStorage.setItem(SIDE_KEY, showSide ? '0' : '1') } catch {}
@@ -683,11 +723,10 @@ export function PdfViewer({ url, path, viewState, onViewChange, onPick, show, on
       ? <FindBar input={findInput} query={query} count={findCount} canStep={!!hits?.length} onQuery={setQuery} onStep={step} onClose={closeFind}/>
       : <IconTool icon="search" label="찾기 (Ctrl+F)" onClick={openFind}/>}
     <IconTool icon="refresh" label="다시 불러오기 (페이지 유지)" onClick={() => setReloadKey(k => k + 1)}/>
-    {memoOn && <>
-      <IconTool icon="area" label="영역 메모: 그림이나 수식 위에 네모를 그려 메모합니다" aria-pressed={tool === 'area'}
-        onClick={() => { setTool(t => t === 'area' ? 'select' : 'area'); setDraft(null) }}/>
-      <button type="button" className="doc-tool" aria-pressed={showSide} onClick={toggleSide} title="메모 목록">메모 {memos.length}</button>
-    </>}
+    {memoOn && <IconTool icon="area" label="영역 메모: 그림이나 수식 위에 네모를 그려 메모합니다" aria-pressed={tool === 'area'}
+      onClick={() => { setTool(t => t === 'area' ? 'select' : 'area'); setDraft(null) }}/>}
+    {listed && <button type="button" className="doc-tool" aria-pressed={showSide} onClick={toggleSide}
+      title={notes.length ? '내 메모와 이 파일에 들어 있는 주석의 목록' : '메모 목록'}>{listed}</button>}
   </>
 
   // Ctrl+F (⌘F) while the PDF has the keyboard opens 찾기, or goes back to it.
@@ -707,13 +746,14 @@ export function PdfViewer({ url, path, viewState, onViewChange, onPick, show, on
     <div className="pdf-reading-area">
     <div ref={containerRef} tabIndex={-1} className={`pdf-pages${tool === 'area' ? ' drawing' : ''}`} onScroll={onScroll}>
       {pages.map(page => {
-        const n = page.pageNumber, here = byPage.get(n) || [], found = hitsOn.get(n)
-        const editing = here.find(m => m.id === open)
-        const marked = here.length > 0 || draft?.page === n || flash?.page === n || !!found
-        const own = here.some(m => numbers.has(m.id)) || picked?.page === n || !!editing
+        const n = page.pageNumber, here = byPage.get(n) || [], found = hitsOn.get(n), noted = notesOn.get(n)
+        const editing = here.find(m => m.id === open), reading = noted?.find(note => note.id === openNote)
+        const marked = here.length > 0 || draft?.page === n || flash?.page === n || !!found || !!reading
+        const own = here.some(m => numbers.has(m.id)) || picked?.page === n || !!editing || !!noted
         return <PdfPage key={`${url}:${n}`} page={page} width={width} zoom={zoom} root={containerRef} onText={onText} onLink={follow} events={events}
           marks={marked ? <div className="pdf-marks">
             {here.map(m => m.rects.map((r, i) => <div key={`${m.id}:${i}`} className={`pdf-mark pdf-mark-${m.kind}${open === m.id ? ' active' : ''}`} style={box(r)} />))}
+            {reading && rectsOf(reading).map((r, i) => <div key={`note:${i}`} className="pdf-mark pdf-mark-note" style={box(r)} />)}
             {draft?.page === n && <div className="pdf-mark pdf-mark-area drawing" style={box(draft.rect)} />}
             {flash?.page === n && flash.rects.map((r, i) => <div key={`flash:${flash.seq}:${i}`} className="pdf-mark pdf-flash" style={box(r)} />)}
             {found?.map(({i, rects}) => rects.map((r, j) => <div key={`hit:${i}:${j}`} className={`pdf-mark pdf-hit${i === hit ? ' current' : ''}`} style={box(r)} />))}
@@ -724,6 +764,13 @@ export function PdfViewer({ url, path, viewState, onViewChange, onPick, show, on
               return number && r ? <button key={m.id} className="pdf-memo-badge" data-text={m.text} aria-label={`메모 ${number}: ${m.text}`}
                 style={{left: percent(Math.min(r[0] + r[2], 0.985)), top: percent(r[1])}} onClick={e => { e.stopPropagation(); setOpen(m.id) }}>{number}</button> : null
             })}
+            {/* A note's own icon is drawn with the page: a button over it, or a badge where it has none. */}
+            {noted?.map(note => note.icons.length
+              ? note.icons.map((r, i) => <button key={`${note.id}:${i}`} className="pdf-note-at pdf-note-icon" style={box(r)} data-text={note.text}
+                  aria-label={`주석: ${note.text}`} onClick={e => { e.stopPropagation(); setOpenNote(note.id) }}/>)
+              : note.marks[0] && <button key={note.id} className="pdf-note-at pdf-note-badge" data-text={note.text} aria-label={`주석: ${note.text}`}
+                  style={{left: percent(Math.min(note.marks[0][0] + note.marks[0][2], 0.985)), top: percent(note.marks[0][1])}}
+                  onClick={e => { e.stopPropagation(); setOpenNote(note.id) }}><WorkbenchIcon name="note"/></button>)}
             {picked?.page === n && (() => {
               const r = picked.rects[picked.rects.length - 1]
               return <div className="pdf-pick" style={{left: `max(0px, min(calc(${percent(r[0] + r[2])} - 64px), calc(100% - 132px)))`, top: `calc(${percent(r[1] + r[3])} + 4px)`}}
@@ -733,14 +780,15 @@ export function PdfViewer({ url, path, viewState, onViewChange, onPick, show, on
               </div>
             })()}
             {editing && <MemoEditor memo={editing} label={label(editing)} onText={text => write(editing.id, text)} onDelete={() => remove(editing.id)} onClose={() => close(editing.id)} />}
+            {reading && <NoteCard note={reading} onClose={() => setOpenNote(null)} />}
           </> : undefined}
         </PdfPage>
       })}
     </div>
     {showSide && <aside className="pdf-memo-side" aria-label="PDF 메모">
-      <div className="pdf-memo-side-head"><b>메모 {memos.length}</b><button onClick={toggleSide} title="메모 목록 닫기" aria-label="메모 목록 닫기">×</button></div>
+      <div className="pdf-memo-side-head"><b>{listed}</b><button onClick={toggleSide} title="메모 목록 닫기" aria-label="메모 목록 닫기">×</button></div>
       {numbers.size > 0 && path && <div className="pdf-memo-chat"><MemoChatButton ownerKey={ownerKey} count={numbers.size} compose={() => chatMessage(path, ordered, lost)} /></div>}
-      {!memos.length && <p className="pdf-memo-hint">글을 드래그해 고르면 형광펜이나 메모를 달 수 있습니다. 그림이나 수식은 ▭ 를 누르고 네모를 그리세요.</p>}
+      {memoOn && !memos.length && !notes.length && <p className="pdf-memo-hint">글을 드래그해 고르면 형광펜이나 메모를 달 수 있습니다. 그림이나 수식은 ▭ 를 누르고 네모를 그리세요.</p>}
       <ol className="pdf-memo-cards">
         {ordered.map(m => {
           const number = numbers.get(m.id), gone = lost.has(m.id)
@@ -755,6 +803,11 @@ export function PdfViewer({ url, path, viewState, onViewChange, onPick, show, on
             {m.text.trim() && <p>{m.text}</p>}
           </li>
         })}
+        {notes.length > 0 && <li className="pdf-note-section">이 파일에 들어 있는 주석</li>}
+        {notes.map(note => <li key={note.id} className={`pdf-memo-card pdf-note-item${openNote === note.id ? ' active' : ''}`} onClick={() => revealNote(note)}>
+          <div className="pdf-memo-card-head"><span className="pdf-note-chip">주석</span><span>p.{note.page}</span>{note.author && <span className="pdf-note-author">{note.author}</span>}</div>
+          <p>{note.text}</p>
+        </li>)}
       </ol>
     </aside>}
     </div>

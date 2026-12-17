@@ -9,8 +9,13 @@ import type { Rect } from './pdfText'
  *  a web address, a place in the document, or a page action (next, last …). */
 export interface PdfLink { rect: Rect; url?: string; dest?: unknown; action?: string }
 
-interface View { width: number; height: number; convertToViewportRectangle(rect: number[]): number[] }
-interface Annotation { subtype?: string; rect?: number[]; url?: string; dest?: unknown; action?: unknown }
+/** An annotation as pdf.js hands it over: a link, or something written or drawn on the page (`pdfNotes`). */
+export interface Annotation {
+  id?: string; subtype?: string; rect?: number[]; url?: string; dest?: unknown; action?: unknown
+  quadPoints?: ArrayLike<number> | null; contentsObj?: {str?: string}; titleObj?: {str?: string}; richText?: {str?: string} | null
+  inReplyTo?: string | null; replyType?: string
+}
+export interface View { width: number; height: number; convertToViewportRectangle(rect: number[]): number[] }
 
 const WEB = /^https?:\/\//i
 const ACTIONS = new Set(['NextPage', 'PrevPage', 'FirstPage', 'LastPage'])
@@ -36,11 +41,22 @@ export function linksIn(annotations: Annotation[], view: View): PdfLink[] {
   return links
 }
 
+// A page's annotations are read once, for its links and for what is written on it.
+const read = new WeakMap<PDFPageProxy, Promise<Annotation[]>>()
+export function annotationsOf(page: PDFPageProxy) {
+  let list = read.get(page)
+  if (!list) {
+    list = page.getAnnotations({intent: 'display'}).then(found => found as Annotation[]).catch(() => [])
+    read.set(page, list)
+  }
+  return list
+}
+
 const found = new WeakMap<PDFPageProxy, Promise<PdfLink[]>>()
 export function linksOf(page: PDFPageProxy) {
   let links = found.get(page)
   if (!links) {
-    links = page.getAnnotations({intent: 'display'}).then(list => linksIn(list, page.getViewport({scale: 1}))).catch(() => [])
+    links = annotationsOf(page).then(list => linksIn(list, page.getViewport({scale: 1})))
     found.set(page, links)
   }
   return links
