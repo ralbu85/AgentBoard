@@ -549,6 +549,12 @@ export function PdfViewer({ url, path, viewState, onViewChange, onPick, show, on
     change?.(list => list.filter(m => m.id !== id), true)
     setOpen(current => current === id ? null : current)
   }
+  // What went into the chat has been asked: it leaves the list, and a highlight with nothing written stays.
+  const clearAsked = () => {
+    const asked = new Set(numbers.keys())
+    change?.(list => list.filter(m => !asked.has(m.id)), true)
+    setOpen(current => current && asked.has(current) ? null : current)
+  }
   // Closing keeps a passage as a highlight; an area with nothing written goes.
   const close = useCallback((id: string) => {
     setOpen(current => current === id ? null : current)
@@ -787,7 +793,7 @@ export function PdfViewer({ url, path, viewState, onViewChange, onPick, show, on
     </div>
     {showSide && <aside className="pdf-memo-side" aria-label="PDF 메모">
       <div className="pdf-memo-side-head"><b>{listed}</b><button onClick={toggleSide} title="메모 목록 닫기" aria-label="메모 목록 닫기">×</button></div>
-      {numbers.size > 0 && path && <div className="pdf-memo-chat"><MemoChatButton ownerKey={ownerKey} count={numbers.size} compose={() => chatMessage(path, ordered, lost)} /></div>}
+      {numbers.size > 0 && path && <div className="pdf-memo-chat"><MemoChatButton ownerKey={ownerKey} count={numbers.size} compose={() => chatMessage(path, ordered, lost)} onPut={clearAsked} /></div>}
       {memoOn && !memos.length && !notes.length && <p className="pdf-memo-hint">글을 드래그해 고르면 형광펜이나 메모를 달 수 있습니다. 그림이나 수식은 ▭ 를 누르고 네모를 그리세요.</p>}
       <ol className="pdf-memo-cards">
         {ordered.map(m => {

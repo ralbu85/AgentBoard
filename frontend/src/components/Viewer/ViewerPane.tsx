@@ -304,7 +304,7 @@ function LeafPane({ node, tabs, activeTabId, split, onClose, onSelect, onMove, o
           {activeTab?.type !== 'terminal' && <button className="vtab-action" onClick={() => void downloadTab()} title="내려받기" aria-label="내려받기"><WorkbenchIcon name="download"/></button>}
           {activeTab?.type !== 'terminal' && !followsDisk && <button className="vtab-action" onClick={refreshTab} title="다시 불러오기" aria-label="다시 불러오기"><WorkbenchIcon name="refresh"/></button>}
           {isTextTab && memos.length > 0 && (
-            <MemoChatButton ownerKey={ownerKey} count={memos.length} disabled={notesBusy} compose={memoRequest} />
+            <MemoChatButton ownerKey={ownerKey} count={memos.length} disabled={notesBusy} compose={memoRequest} onPut={() => void saveMemoList([])} />
           )}
         </div>
       } />
