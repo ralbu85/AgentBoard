@@ -76,6 +76,27 @@ it('supports keyboard tab navigation and dismisses the list with Escape',()=>{
   act(()=>document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})))
   expect(document.querySelector('.workspace-tabs-popup')).toBeNull()
   expect(document.activeElement).toBe(host.querySelector('.workspace-tabs-toggle'))
-  act(()=>host.querySelector('[role=tab]')!.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true})))
+  act(()=>host.querySelector('[data-tab-id="current.py"]')!.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true})))
   expect(onSelect).toHaveBeenCalledWith('saved.py')
+  // The keys run over the strip as it is laid out: the session first, then the files.
+  act(()=>host.querySelector('[data-tab-id="current.py"]')!.dispatchEvent(new KeyboardEvent('keydown',{key:'Home',bubbles:true})))
+  expect(onSelect).toHaveBeenLastCalledWith('terminal:1')
+})
+it('keeps sessions in a group of their own before the files, with nothing on the tab that closes one',()=>{
+  const {onClose}=mount()
+  expect(Array.from(host.querySelectorAll<HTMLElement>('[role=tab]')).map(t=>t.dataset.tabId)).toEqual(['terminal:1','current.py','saved.py','draft.py'])
+  const session=host.querySelector<HTMLElement>('.vtab-sessions [data-tab-id="terminal:1"]')!
+  expect(session.querySelector('button')).toBeNull()
+  expect(host.querySelectorAll('.vtab-scroll .vtab-close')).toHaveLength(3)
+  // The wheel button closes a file, never a session.
+  const wheel=()=>new MouseEvent('auxclick',{button:1,bubbles:true,cancelable:true})
+  act(()=>{session.dispatchEvent(wheel())})
+  expect(onClose).not.toHaveBeenCalled()
+  act(()=>{host.querySelector('[data-tab-id="saved.py"]')!.dispatchEvent(wheel())})
+  expect(onClose.mock.calls).toEqual([['saved.py']])
+  // In the list a session is put out of sight in words, not with a file's ×.
+  const hide=document.querySelector<HTMLButtonElement>('.workspace-tab-hide')!
+  expect(hide.textContent).toBe('숨김')
+  act(()=>hide.click())
+  expect(onClose).toHaveBeenLastCalledWith('terminal:1')
 })

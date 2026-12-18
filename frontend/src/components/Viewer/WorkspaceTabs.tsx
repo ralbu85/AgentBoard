@@ -9,6 +9,8 @@ import { SessionStatusBadge } from '../SessionStatusBadge'
 import { sessionStatus } from '../../sessionStatus'
 
 const isFile = (tab: ViewerTab) => tab.type !== 'terminal'
+/** Under this much room per file tab (px), only the open one shows its ×. */
+const CROWDED = 150
 const kinds: Record<ViewerTab['type'], string> = {terminal:'터미널',pdf:'PDF',notebook:'노트북',markdown:'문서',code:'코드',latex:'LaTeX',image:'이미지',diff:'변경사항',file:'파일'}
 
 interface Props {
@@ -31,12 +33,19 @@ export function WorkspaceTabs({tabs, paneIds, activeId, onSelect, onClose, onDro
   const [filter, setFilter] = useState('all')
   const [dragTarget, setDragTarget] = useState<string|null>(null)
   const [overflow, setOverflow] = useState({left:false,right:false})
+  const [crowded, setCrowded] = useState(false)
   const [position, setPosition] = useState({top:0,left:0,width:360})
+  const list = useRef<HTMLDivElement>(null)
   const strip = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const popup = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const paneTabs = paneIds.map(id => tabs.find(t => t.id === id)).filter((t):t is ViewerTab => !!t)
+  // Sessions stand first, in a group of their own that doesn't scroll away and has
+  // no ×: among file tabs one was closed by mistake, and a closed session is hidden
+  // everywhere. Files share the rest, narrowing before they scroll.
+  const sessionTabs = paneTabs.filter(t => !isFile(t)), fileTabs = paneTabs.filter(isFile)
+  const shown = [...sessionTabs, ...fileTabs]
   const title = (tab: ViewerTab) => tab.type === 'terminal' && tab.sessionId && sessions[tab.sessionId] ? sessionLabel(sessions[tab.sessionId], titles) : tab.name
   const detail = (tab: ViewerTab) => tab.type === 'terminal' && tab.sessionId ? sessions[tab.sessionId]?.sessionName || '터미널 세션' : tab.path
   const activity = (tab: ViewerTab) => tab.type==='terminal' && tab.sessionId
@@ -47,24 +56,28 @@ export function WorkspaceTabs({tabs, paneIds, activeId, onSelect, onClose, onDro
   const closeMenu = () => { setOpen(false); trigger.current?.focus() }
   const measure = () => {
     const el=strip.current
-    if(el)setOverflow({left:el.scrollLeft>2,right:el.scrollWidth-el.clientWidth-el.scrollLeft>2})
+    if(!el)return
+    setOverflow({left:el.scrollLeft>2,right:el.scrollWidth-el.clientWidth-el.scrollLeft>2})
+    // Narrowed tabs keep the × for the open one only, and the rest give its room to their names.
+    // Counted from the room each has, not from their widths, which the × itself changes.
+    setCrowded(el.clientWidth>0&&fileTabs.length>0&&el.clientWidth/fileTabs.length<CROWDED)
   }
   const reveal = (id: string) => {
-    const el=strip.current, item=el && Array.from(el.children).find(child=>(child as HTMLElement).dataset.tabId===id) as HTMLElement|undefined
+    const item=Array.from(list.current?.querySelectorAll<HTMLElement>('[role=tab]')||[]).find(tab=>tab.dataset.tabId===id), el=item?.parentElement
     if(!el||!item)return
     const a=el.getBoundingClientRect(), b=item.getBoundingClientRect()
     if(b.left<a.left)el.scrollLeft-=a.left-b.left
     else if(b.right>a.right)el.scrollLeft+=b.right-a.right
     measure()
   }
-  useLayoutEffect(() => { if(activeId)reveal(activeId); measure() },[activeId,paneIds.join('\0')])
+  useLayoutEffect(() => { if(activeId)reveal(activeId); measure() },[activeId,paneIds.join('\0'),fileTabs.length])
   useEffect(() => {
     const el=strip.current
     if(!el)return
     const observer=new ResizeObserver(()=>{if(activeId)reveal(activeId);measure()})
     observer.observe(el)
     return()=>observer.disconnect()
-  },[activeId])
+  },[activeId,fileTabs.length])
   useEffect(() => {
     if(!open)return
     setQuery('');setFilter('all')
@@ -85,30 +98,41 @@ export function WorkspaceTabs({tabs, paneIds, activeId, onSelect, onClose, onDro
   const filtered=tabs.filter(t=>(filter==='all'||filter==='terminal'&&t.type==='terminal'||filter==='file'&&isFile(t))&&`${title(t)} ${detail(t)}`.toLocaleLowerCase().includes(query.toLocaleLowerCase()))
   const savedFiles=tabs.filter(t=>isFile(t)&&!t.dirty&&t.id!==activeId)
 
+  const tabOf = (t: ViewerTab) => {
+    const status=activity(t), session=!isFile(t)
+    return <div key={t.id} data-tab-id={t.id} className={`vtab ${session?'vtab-session':''} ${t.id===activeId?'active':''} ${dragTarget===t.id?'tab-drop-target':''}`}
+      role="tab" aria-selected={t.id===activeId} aria-label={`${title(t)}${status?` · ${status.label}`:''}${t.dirty?' · 수정 중':''}`} tabIndex={t.id===activeId?0:-1} draggable
+      title={`${title(t)}${status?` · ${status.label}`:''}\n${detail(t)}`} onClick={()=>onSelect(t.id)}
+      // The wheel button closes a file, as in a browser; a session is never closed from its tab.
+      onMouseDown={e=>{if(e.button===1)e.preventDefault()}}
+      onAuxClick={e=>{if(e.button===1&&!session){e.preventDefault();onClose(t.id)}}}
+      onKeyDown={e=>{
+        if((e.target as HTMLElement).closest('button'))return
+        if(e.key==='Enter'||e.key===' '){e.preventDefault();onSelect(t.id)}
+        const index=shown.findIndex(tab=>tab.id===t.id)
+        const next=e.key==='ArrowRight'?(index+1)%shown.length:e.key==='ArrowLeft'?(index+shown.length-1)%shown.length:e.key==='Home'?0:e.key==='End'?shown.length-1:-1
+        if(next>=0){e.preventDefault();onSelect(shown[next].id);list.current?.querySelectorAll<HTMLElement>('[role=tab]')[next]?.focus()}
+      }}
+      onDragStart={e=>{document.body.classList.add('dragging-viewer-tab');e.dataTransfer.setData('application/agentboard-tab',t.id);e.dataTransfer.effectAllowed='move'}}
+      onDragOver={e=>{if(e.dataTransfer.types.includes('application/agentboard-tab')){e.preventDefault();setDragTarget(t.id)}}}
+      onDragLeave={()=>setDragTarget(null)}
+      onDragEnd={()=>{document.body.classList.remove('dragging-viewer-tab');setDragTarget(null)}}
+      onDrop={e=>{document.body.classList.remove('dragging-viewer-tab');e.preventDefault();e.stopPropagation();const id=e.dataTransfer.getData('application/agentboard-tab');const rect=e.currentTarget.getBoundingClientRect();if(id)onDrop(id,t.id,e.clientX>rect.left+rect.width/2);setDragTarget(null)}}>
+      {icon(t)}<span className="vtab-name">{title(t)}</span>
+      {status&&<SessionStatusBadge status={status} />}
+      {t.dirty&&<span className="vtab-dirty" title="저장하지 않은 변경" aria-label="수정 중">●</span>}
+      {!session&&<button type="button" className="vtab-close vtab-x" aria-label={`${title(t)} 탭 닫기`} title="탭 닫기" onClick={e=>{e.stopPropagation();onClose(t.id)}}><WorkbenchIcon name="close" /></button>}
+    </div>
+  }
+
   return <div className="vtab-bar">
-    <div className={`vtab-scroll-region ${overflow.left?'has-left':''} ${overflow.right?'has-right':''}`}>
-      <div ref={strip} className="vtab-scroll" role="tablist" aria-label="작업 탭" onScroll={measure}
-        onWheel={e=>{const el=strip.current;if(el&&el.scrollWidth>el.clientWidth&&Math.abs(e.deltaY)>Math.abs(e.deltaX)){el.scrollLeft+=e.deltaY}}}>
-        {paneTabs.map(t=>{const status=activity(t);return <div key={t.id} data-tab-id={t.id} className={`vtab ${t.id===activeId?'active':''} ${dragTarget===t.id?'tab-drop-target':''}`}
-          role="tab" aria-selected={t.id===activeId} aria-label={`${title(t)}${status?` · ${status.label}`:''}${t.dirty?' · 수정 중':''}`} tabIndex={t.id===activeId?0:-1} draggable
-          title={`${title(t)}${status?` · ${status.label}`:''}\n${detail(t)}`} onClick={()=>onSelect(t.id)}
-          onKeyDown={e=>{
-            if((e.target as HTMLElement).closest('button'))return
-            if(e.key==='Enter'||e.key===' '){e.preventDefault();onSelect(t.id)}
-            const index=paneTabs.findIndex(tab=>tab.id===t.id)
-            const next=e.key==='ArrowRight'?(index+1)%paneTabs.length:e.key==='ArrowLeft'?(index+paneTabs.length-1)%paneTabs.length:e.key==='Home'?0:e.key==='End'?paneTabs.length-1:-1
-            if(next>=0){e.preventDefault();onSelect(paneTabs[next].id);(strip.current?.children[next] as HTMLElement)?.focus()}
-          }}
-          onDragStart={e=>{document.body.classList.add('dragging-viewer-tab');e.dataTransfer.setData('application/agentboard-tab',t.id);e.dataTransfer.effectAllowed='move'}}
-          onDragOver={e=>{if(e.dataTransfer.types.includes('application/agentboard-tab')){e.preventDefault();setDragTarget(t.id)}}}
-          onDragLeave={()=>setDragTarget(null)}
-          onDragEnd={()=>{document.body.classList.remove('dragging-viewer-tab');setDragTarget(null)}}
-          onDrop={e=>{document.body.classList.remove('dragging-viewer-tab');e.preventDefault();e.stopPropagation();const id=e.dataTransfer.getData('application/agentboard-tab');const rect=e.currentTarget.getBoundingClientRect();if(id)onDrop(id,t.id,e.clientX>rect.left+rect.width/2);setDragTarget(null)}}>
-          {icon(t)}<span className="vtab-name">{title(t)}</span>
-          {status&&<SessionStatusBadge status={status} />}
-          {t.dirty&&<span className="vtab-dirty" title="저장하지 않은 변경" aria-label="수정 중">●</span>}
-          <button type="button" className="vtab-close vtab-x" aria-label={`${title(t)} 탭 닫기`} title={t.type==='terminal'?'탭과 왼쪽 목록에서 숨기기 (실행 유지)':'탭 닫기'} onClick={e=>{e.stopPropagation();onClose(t.id)}}><WorkbenchIcon name="close" /></button>
-        </div>})}
+    <div ref={list} className="vtab-tabs" role="tablist" aria-label="작업 탭">
+      {sessionTabs.length>0&&<div className={`vtab-sessions ${fileTabs.length?'with-files':''}`}>{sessionTabs.map(tabOf)}</div>}
+      <div className={`vtab-scroll-region ${overflow.left?'has-left':''} ${overflow.right?'has-right':''}`}>
+        <div ref={strip} className={`vtab-scroll ${crowded?'crowded':''}`} onScroll={measure}
+          onWheel={e=>{const el=strip.current;if(el&&el.scrollWidth>el.clientWidth&&Math.abs(e.deltaY)>Math.abs(e.deltaX)){el.scrollLeft+=e.deltaY}}}>
+          {fileTabs.map(tabOf)}
+        </div>
       </div>
     </div>
     <button ref={trigger} className={`workspace-tabs-toggle ${open?'active':''}`} onClick={()=>setOpen(!open)} aria-expanded={open} aria-haspopup="dialog" title="전체 탭 검색 및 관리" aria-label={`전체 탭 목록 ${tabs.length}개`}><WorkbenchIcon name="tabs" /><span>{tabs.length}</span></button>
@@ -126,13 +150,16 @@ export function WorkspaceTabs({tabs, paneIds, activeId, onSelect, onClose, onDro
             {status&&<SessionStatusBadge status={status} />}
             {t.id===activeId&&<span className="tab-selected-label">선택됨</span>}
           </button>
-          <button className="workspace-tab-dismiss" onClick={()=>onClose(t.id)} aria-label={`${title(t)} 탭 닫기`} title={t.type==='terminal'?'탭과 왼쪽 목록에서 숨기기 (실행 유지)':'탭 닫기'}><WorkbenchIcon name="close" /></button>
+          {isFile(t)
+            ? <button className="workspace-tab-dismiss" onClick={()=>onClose(t.id)} aria-label={`${title(t)} 탭 닫기`} title="탭 닫기"><WorkbenchIcon name="close" /></button>
+            // A session isn't closed: it is put out of sight, in words, so it can't be taken for a file's ×.
+            : <button className="workspace-tab-dismiss workspace-tab-hide" onClick={()=>onClose(t.id)} aria-label={`${title(t)} 세션 숨기기`} title="탭과 왼쪽 목록에서 숨깁니다. 실행은 계속되고, 세션 관리에서 다시 꺼냅니다.">숨김</button>}
         </div>})}
         {!filtered.length&&<p className="workspace-tabs-empty">일치하는 탭이 없습니다.</p>}
       </div>
       <div className="workspace-tabs-footer">
         <button disabled={!savedFiles.length} onClick={()=>savedFiles.forEach(t=>onClose(t.id))}>다른 저장된 파일 탭 닫기 <span>{savedFiles.length}</span></button>
-        <small>현재 탭·수정 중인 파일·터미널·웹은 유지됩니다.</small>
+        <small>현재 탭·수정 중인 파일·세션은 유지됩니다.</small>
       </div>
     </div>,document.body)}
   </div>

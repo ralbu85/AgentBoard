@@ -2245,16 +2245,26 @@ body.resizing-doc .leaf-pane iframe { pointer-events:none; }
 .vtab-scroll-region.has-left::before { left:0; background:linear-gradient(90deg,var(--frame),transparent); }
 .vtab-scroll-region.has-right::after { right:0; background:linear-gradient(270deg,var(--frame),transparent); }
 .vtab-scroll { display:flex; align-items:center; gap:4px; height:100%; min-height:40px; padding:4px 0; overflow-x:auto; overflow-y:hidden; scrollbar-width:thin; overscroll-behavior-x:contain; }
-.vtab-scroll .vtab { flex:0 0 auto; min-height:30px; min-width:100px; max-width:260px; gap:6px; border:0; border-radius:var(--radius); padding:0 5px 0 9px; color:var(--text-muted); }
-.vtab-scroll .vtab:hover { background:var(--ghost-hover); color:var(--text-secondary); }
+/* Sessions first, in a group that stays put; files share the rest and narrow before they scroll. */
+.vtab-tabs { display:flex; flex:1; min-width:0; align-items:stretch; }
+.vtab-sessions { display:flex; flex:0 1 auto; align-items:center; gap:4px; min-width:0; min-height:40px; padding:4px 0; overflow-x:auto; overflow-y:hidden; scrollbar-width:none; }
+.vtab-sessions.with-files { max-width:50%; margin-right:6px; }
+.vtab-sessions.with-files::after { content:''; flex:0 0 1px; align-self:center; height:16px; margin-left:4px; background:var(--line-strong); }
+.vtab-tabs .vtab { position:relative; flex:0 1 auto; min-height:30px; min-width:112px; max-width:220px; gap:6px; border:0; border-radius:var(--radius); padding:0 5px 0 9px; color:var(--text-muted); }
+.vtab-tabs .vtab.active { flex-shrink:0; }
+.vtab-tabs .vtab-session { min-width:64px; padding-right:9px; }
+.vtab-tabs .vtab:hover { background:var(--ghost-hover); color:var(--text-secondary); }
 /* The open tab is lifted: one step lighter, no outline or underline. */
-.vtab-scroll .vtab.active { background:var(--bg-tertiary); color:var(--text-primary); box-shadow:var(--shadow-raise); }
-.vtab-scroll .vtab.tab-drop-target { outline:2px solid var(--selection); outline-offset:-2px; }
-.vtab-scroll .vtab-name { flex:1; min-width:0; }
-.vtab-scroll .vtab-close { display:inline-flex; align-items:center; justify-content:center; background:none; border:0; border-radius:var(--radius-sm); color:inherit; flex-shrink:0; width:22px; height:22px; padding:3px; }
-.vtab-scroll .vtab-close:hover { background:var(--bg-hover); }
+.vtab-tabs .vtab.active { background:var(--bg-tertiary); color:var(--text-primary); box-shadow:var(--shadow-raise); }
+.vtab-tabs .vtab.tab-drop-target { outline:2px solid var(--selection); outline-offset:-2px; }
+.vtab-tabs .vtab-name { flex:1; min-width:0; }
+.vtab-tabs .vtab-close { display:inline-flex; align-items:center; justify-content:center; background:none; border:0; border-radius:var(--radius-sm); color:inherit; flex-shrink:0; width:22px; height:22px; padding:3px; }
+.vtab-tabs .vtab-close:hover { background:var(--bg-hover); }
 .vtab:focus-within .vtab-close { opacity:.8; }
-.vtab-scroll .vtab:focus-visible { outline:1px solid var(--accent); outline-offset:-3px; }
+/* Narrowed tabs give the × of all but the open one to their names. */
+.vtab-scroll.crowded .vtab:not(.active) { padding-right:9px; }
+.vtab-scroll.crowded .vtab:not(.active) .vtab-close { display:none; }
+.vtab-tabs .vtab:focus-visible { outline:1px solid var(--accent); outline-offset:-3px; }
 .vtab-dirty { color:var(--st-waiting); font-size:var(--fs-xs); flex-shrink:0; }
 .agent-icon + .tab-terminal-fallback { display:none; }
 .tab-terminal-fallback { display:inline-flex; align-items:center; justify-content:center; width:19px; height:19px; flex:0 0 19px; color:var(--text-muted); }
@@ -2284,6 +2294,7 @@ body.resizing-doc .leaf-pane iframe { pointer-events:none; }
 .workspace-tab-label small { color:var(--text-muted); font-size:var(--fs-xs); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .workspace-tab-dismiss { display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; width:32px; min-height:36px; border-radius:var(--radius-sm); }
 .workspace-tab-dismiss:hover { background:var(--bg-hover); }
+.workspace-tab-dismiss.workspace-tab-hide { width:auto; padding:0 8px; color:var(--text-muted); font-size:var(--fs-xs); }
 .workspace-tabs-empty { color:var(--text-muted); padding:16px 4px; font-size:var(--fs-sm); }
 .workspace-tabs-footer { flex-shrink:0; padding:8px 0 0; margin-top:8px; border-top:1px solid var(--border); }
 .workspace-tabs-footer button { font-size:var(--fs-sm); padding:6px 0; }
@@ -2292,10 +2303,10 @@ body.resizing-doc .leaf-pane iframe { pointer-events:none; }
 .workspace-tabs-popup button:disabled { opacity:.4; cursor:default; }
 .workspace-tabs-popup :focus-visible,.workspace-tabs-toggle:focus-visible { outline:1px solid var(--accent); outline-offset:-1px; }
 @media(max-width:768px){
- .vtab-scroll { min-height:46px; }
- .vtab-scroll .vtab { max-width:220px; min-width:96px; min-height:38px; }
+ .vtab-scroll,.vtab-sessions { min-height:46px; }
+ .vtab-tabs .vtab { max-width:220px; min-width:96px; min-height:38px; }
  .workbench .vtab-name { font-size:var(--fs-base); }
- .vtab-scroll .vtab-close,.session-tab-close { opacity:.8; width:28px; height:30px; }
+ .vtab-tabs .vtab-close,.session-tab-close { opacity:.8; width:28px; height:30px; }
  .session-tab { min-height:38px; }
  .session-tab-addwrap { height:38px; }
  .workspace-tabs-toggle { padding:0 8px; min-width:44px; min-height:40px; }
@@ -2306,7 +2317,7 @@ body.resizing-doc .leaf-pane iframe { pointer-events:none; }
  .vtab-bar > .vtab-actions { max-width:30%; }
  .compact-viewer .vtab-actions:not(:has(:not(.vtab-action-split))) { display:none; }
 }
-@media(hover:none){ .vtab-scroll .vtab-close,.session-tab-close { opacity:.8; } }
+@media(hover:none){ .vtab-tabs .vtab-close,.session-tab-close { opacity:.8; } }
 
 /* Blue marks selection only; badges carry the same activity meaning everywhere. */
 .session-status-badge { --status-color:var(--text-muted); --status-bg:transparent; --status-border:transparent; display:inline-flex; align-items:center; justify-content:center; gap:4px; flex:0 0 auto; padding:0 5px; border:1px solid var(--status-border); border-radius:var(--radius-sm); color:var(--status-color); background:var(--status-bg); font-size:var(--fs-xs); font-weight:500; line-height:18px; white-space:nowrap; }
