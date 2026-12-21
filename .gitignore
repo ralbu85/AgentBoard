@@ -34,8 +34,9 @@ desktop/release/
 # Private browser worker connection path
 deploy/browser/*.secret
 .conversation-bindings.*
-# The key an outside assistant reads the briefing with
+# The keys an outside assistant reads the briefing and hands files over with
 .briefing.key
+.drop.key
 .security-audit/
 frontend/test-results/
 frontend/playwright-report/

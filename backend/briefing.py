@@ -1,6 +1,7 @@
 """A briefing for an assistant outside the app: what each session is doing, its
 last request in one line and how the agent's last answer opens and closes.
-Read-only, behind a key of its own: never the transcript, never a way to type."""
+Read-only, behind a key of its own: never the transcript, never a way to type.
+What such an assistant may hand over is in `drop.py`, under another key."""
 from __future__ import annotations
 
 import asyncio
@@ -23,21 +24,21 @@ REPLY_LIMIT = 800
 SPANS = (256 * 1024, 1024 * 1024, conversations.CHUNK)   # how far back a request is looked for
 
 
-def key():
-    """The key an assistant presents. Without the file (or with a short one) there is no briefing."""
+def admit(request: Request, file: Path, header: str):
+    """Let in a request that carries the key kept in `file`. Without the file
+    (or with a short one) the route isn't there."""
     try:
-        value = KEY_FILE.read_text().strip()
+        expected = file.read_text().strip()
     except OSError:
-        return ''
-    return value if len(value) >= 32 else ''
+        expected = ''
+    if len(expected) < 32:
+        raise HTTPException(404, 'Not Found')
+    if not hmac.compare_digest(request.headers.get(header, '').encode(), expected.encode()):
+        raise HTTPException(401, 'Unauthorized')
 
 
 def authorize(request: Request):
-    expected = key()
-    if not expected:
-        raise HTTPException(404, 'Not Found')
-    if not hmac.compare_digest(request.headers.get('x-briefing-key', '').encode(), expected.encode()):
-        raise HTTPException(401, 'Unauthorized')
+    admit(request, KEY_FILE, 'x-briefing-key')
 
 
 # A net under the two pieces of text that leave, not a promise: what is shaped
@@ -192,6 +193,16 @@ def _view_key(session: dict):
                       ensure_ascii=False, separators=(',', ':'))
 
 
+def shown(sessions: list[dict]):
+    """The sessions the app shows: one put away (숨김, or one that ended) is left out here too."""
+    from .routes_session_view import read_state
+    try:
+        hidden = read_state().get('visibility', {})
+    except HTTPException:
+        hidden = {}
+    return [s for s in sessions if not hidden.get(_view_key(s))]
+
+
 async def _brief(session: dict, names: dict, changes: dict, now: float):
     from .sessions import store
     cwd = session.get('cwd') or ''
@@ -232,26 +243,20 @@ async def _brief(session: dict, names: dict, changes: dict, now: float):
 async def collect(workspace: str | None = None, hours: int | None = None):
     from .sessions import store
     from .agents import registry
-    from .routes_session_view import read_state
     try:
         sessions = session_state.snapshot()['sessions']
     except (OSError, ValueError):
         sessions = session_state.sessions()
-    try:
-        hidden = read_state().get('visibility', {})
-    except HTTPException:
-        hidden = {}
-    # A session put away in the app (숨김, or one that ended) is left out here too.
-    shown = [s for s in sessions if not hidden.get(_view_key(s))]
-    put_away = len(sessions) - len(shown)
+    listed = shown(sessions)
+    put_away = len(sessions) - len(listed)
     if workspace:
-        shown = [s for s in shown if workspace.casefold() in (s.get('cwd') or '').casefold()]
+        listed = [s for s in listed if workspace.casefold() in (s.get('cwd') or '').casefold()]
     now = time.time()
     names = {**store.titles, **registry.mirror_titles()}
     # One `git status` per folder, however many sessions work in it.
-    folders = sorted({s['cwd'] for s in shown if s.get('cwd') and not s.get('host')})
+    folders = sorted({s['cwd'] for s in listed if s.get('cwd') and not s.get('host')})
     changes = dict(zip(folders, await asyncio.gather(*(changed_files(folder) for folder in folders))))
-    briefs = await asyncio.gather(*(_brief(s, names, changes, now) for s in shown))
+    briefs = await asyncio.gather(*(_brief(s, names, changes, now) for s in listed))
     counts = {'sessions': len(briefs), **{state: sum(b['state'] == state for b in briefs) for state in ('working', 'waiting')},
               'unread': sum(b['unread'] for b in briefs)}
     if hours:
