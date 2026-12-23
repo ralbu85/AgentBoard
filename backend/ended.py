@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import shlex
 import time
 import uuid
@@ -58,29 +59,89 @@ def describe(source) -> dict | None:
             'options': options([arg.decode(errors='replace') for arg in args[1:] if arg])}
 
 
+SHELLS = {'bash', 'zsh', 'sh', 'dash', 'fish'}
+
+
+def _children(pid) -> list[int]:
+    try:
+        return [int(n) for task in (task_titles.PROC / str(pid) / 'task').iterdir() for n in (task / 'children').read_text().split()]
+    except (OSError, ValueError):
+        return []
+
+
+def _args(pid) -> list[str]:
+    try:
+        return [arg.decode(errors='replace') for arg in (task_titles.PROC / str(pid) / 'cmdline').read_bytes().split(b'\0')[:-1]]
+    except OSError:
+        return []
+
+
+def _started(pid) -> float:
+    try:
+        return int(task_titles._stat(pid)[19]) / os.sysconf('SC_CLK_TCK')
+    except (OSError, ValueError, IndexError):
+        return 0
+
+
+def _command(args: list[str]) -> str:
+    text = args[2] if len(args) > 2 and args[1].startswith('-') else ' '.join(args)
+    ran = re.search(r"\beval '(.*?)' *(?:<|&&|$)", text, re.S)   # Claude Code sets its shell up first
+    return ' '.join((ran[1].replace('\'"\'"\'', "'") if ran else text).split())[:120]
+
+
+def job(pid: int, agents) -> str:
+    """A command that still runs in the session beside its agent, or without one: a
+    training run started in the background stops with the session, and an agent at
+    rest looks the same with and without it."""
+    running = {int(process.name): provider for process, provider, _ in agents}
+
+    def leads(child):
+        return child in running or any(leads(one) for one in _children(child))
+    for child in _children(pid):
+        if (args := _args(child)) and not leads(child):
+            return _command(args)
+    for agent, provider in running.items():
+        for child in _children(agent):
+            args = _args(child)
+            if not args:
+                continue
+            # An agent runs a command through a shell. Its other children are the tool
+            # servers it starts with; Claude Code starts those again later on, while a
+            # shell of the others may have become the one command it was given.
+            if os.path.basename(args[0]) in SHELLS and len(args) > 1 and re.match(r'-\w*c', args[1]):
+                return _command(args)
+            if provider != 'claude' and not conversations.provider_of(args[0]) and provider not in args[0] \
+                    and _started(child) - _started(agent) > 60:
+                return _command(args)
+    return ''
+
+
 def _look(session):
-    """The agent that runs in the session (or none), and its conversation if it can be told."""
+    """The agent that runs in the session (or none), its conversation if it can be
+    told, and a command that runs besides."""
     pid = getattr(session, 'pane_pid', 0)
     if not pid:
-        return False, None
-    source = task_titles.exact_source(pid, session.cwd)
-    return bool(source or task_titles.nearest_agents(pid)), describe(source) if source else None
+        return False, None, ''
+    source, agents = task_titles.exact_source(pid, session.cwd), task_titles.nearest_agents(pid)
+    return bool(source or agents), describe(source) if source else None, job(pid, agents)
 
 
-async def asks(session) -> list[str]:
-    """Why ending this session should be asked about first; none for an agent at
+async def asks(session) -> dict:
+    """Why ending this session should be asked about first; nothing for an agent at
     rest, whose conversation opens again."""
     if session.status != 'running':
-        return []
+        return {'asks': [], 'job': ''}
+    agent, conversation, command = await asyncio.to_thread(_look, session)
     why = [session.ai_state] if session.ai_state in ('working', 'waiting') else []
-    agent, conversation = await asyncio.to_thread(_look, session)
-    return why + ([] if conversation else ['lost'] if agent else ['terminal'])
+    if command and 'working' not in why:   # at work, that command is the work
+        why.append('job')
+    return {'asks': why + ([] if conversation else ['lost'] if agent else ['terminal']), 'job': command}
 
 
 async def conversation_of(session) -> dict | None:
     """The conversation on screen, or the last one there was before its agent left."""
     if getattr(session, 'status', '') == 'running':
-        _, now = await asyncio.to_thread(_look, session)
+        _, now, _ = await asyncio.to_thread(_look, session)
         if now:
             return now
     return getattr(session, 'conversation', None)
@@ -133,10 +194,25 @@ def _live(store) -> dict[str, str]:
             if session.status == 'running' and session.conversation}
 
 
+CLAUDE_SETTINGS = Path.home() / '.claude/settings.json'
+
+
+def _until(record: dict) -> int | None:
+    """When Claude Code will delete a conversation left alone: `cleanupPeriodDays`
+    (30 unless set) after its file last changed. A running one keeps its file fresh."""
+    if record.get('agent') != 'claude':
+        return None
+    try:
+        days = json.loads(CLAUDE_SETTINGS.read_text()).get('cleanupPeriodDays', 30)
+    except (OSError, ValueError, AttributeError):
+        days = 30
+    return int(os.path.getmtime(record['path']) + (days if isinstance(days, (int, float)) else 30) * 86400)
+
+
 def listing(store) -> list[dict]:
     """The newest first; without those open again elsewhere or whose file the agent has cleaned up."""
     live = _live(store)
-    return [{key: record.get(key) for key in ('id', 'title', 'cwd', 'agent', 'endedAt')} for record in _read()
+    return [{**{key: record.get(key) for key in ('id', 'title', 'cwd', 'agent', 'endedAt')}, 'until': _until(record)} for record in _read()
             if record.get('conversation') not in live and Path(record.get('path', '')).is_file()]
 
 

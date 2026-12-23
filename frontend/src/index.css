@@ -1896,6 +1896,21 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 .session-manager-detail strong, .session-manager-path { overflow-wrap:anywhere; }
 .session-manager-detail span, .session-manager-detail small { color:var(--text-secondary); }
 .session-manager-actions { display:flex; gap:6px; }
+.unused-bar { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.unused-spans { display:inline-flex; gap:4px; }
+.unused-spans [aria-pressed=true] { background:var(--bg-hover); color:var(--text-primary); box-shadow:var(--shadow-raise); }
+.unused-end { margin-left:auto; }
+.unused-group { padding:8px 0; border-top:1px solid var(--line); }
+.unused-workspace, .unused-row label { display:flex; align-items:center; gap:10px; min-width:0; cursor:pointer; }
+.unused-workspace { padding:4px 0; }
+.unused-row { display:flex; align-items:center; gap:10px; min-height:36px; padding:3px 0 3px 24px; }
+.unused-row label { flex:1; }
+.unused-row > small, .unused-workspace small { flex:none; color:var(--text-muted); font-size:var(--fs-xs); }
+.unused-row input, .unused-workspace input { flex:none; margin:0; }
+.unused-name { display:flex; flex-direction:column; min-width:0; }
+.unused-name > * { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.unused-name .agent-icon { margin-right:6px; }
+.unused-cost { color:var(--st-waiting); font-size:var(--fs-xs); }
 .main-area, .input-textarea { min-width: 0; }
 @media (max-width: 768px) {
   .header { padding: 0 6px; gap: 4px; }

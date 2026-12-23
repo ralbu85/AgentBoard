@@ -226,6 +226,13 @@ async def list_sessions() -> list[dict]:
     return results
 
 
+async def last_output() -> dict[str, int]:
+    """When each session's window last changed, by session name (seconds)."""
+    raw = await tmux_run(["list-windows", "-a", "-F", "#{session_name}|#{window_activity}"])
+    rows = [line.rsplit("|", 1) for line in raw.splitlines()]
+    return {row[0]: int(row[1]) for row in rows if len(row) == 2 and row[1].isdigit()}
+
+
 async def pipe_pane_start(session_name: str, fifo_path: str) -> None:
     # tmux runs the pipe-pane command via /bin/sh -c, so the path must be shell-quoted.
     await tmux_run(["pipe-pane", "-t", exactly(session_name), f"cat > {shlex.quote(fifo_path)}"])

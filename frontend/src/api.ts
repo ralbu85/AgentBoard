@@ -72,6 +72,8 @@ export const api = {
   /** Not `sure`: may answer `{asks}`, why to ask the reader first, and leaves the session running. */
   kill: (id: string, sure = true) => post('/api/kill', { id, sure }),
   ended: () => get('/api/ended'),
+  /** When each session of this computer was last used, and what ending it would cost. */
+  sessionUse: () => get('/api/session-use'),
   reopen: (id: string) => post('/api/ended/open', { id }),
   remove: (id: string) => post('/api/remove', { id }),
   reconnect: (id: string) => post('/api/reconnect', { id }),

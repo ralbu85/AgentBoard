@@ -86,8 +86,8 @@ async def kill(req: KillRequest, _=Depends(verify)):
         ok = await registry.send(host, {"type": "kill", "id": local_id})
         return {"ok": ok}
     session = store.get(local_id)
-    if session and not req.sure and (why := await ended.asks(session)):
-        return {"asks": why}
+    if session and not req.sure and (why := await ended.asks(session))["asks"]:
+        return why
     done = await commands.apply_command(store, streamer, tmux, {"type": "kill", "id": local_id})
     return {"ok": bool(done), "ended": {"id": done["id"], "title": done["title"]} if isinstance(done, dict) else None}
 
