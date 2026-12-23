@@ -1,4 +1,5 @@
 import { KindMark } from '../KindMark'
+import { CutName, WholeName } from '../FileName'
 import { kindOfTab } from '../../fileKinds'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
@@ -8,6 +9,9 @@ import { WorkbenchIcon } from '../WorkbenchIcon'
 import { SessionStatusBadge } from '../SessionStatusBadge'
 import { SessionMenuButton, sessionMenuAt } from '../SessionMenu'
 import { sessionStatus } from '../../sessionStatus'
+import { fromWorkspace } from '../Terminal/fileNames'
+import { ClosedFiles, closable } from '../Sidebar/OpenFiles'
+import { useInView } from './inView'
 
 const isFile = (tab: ViewerTab) => tab.type !== 'terminal'
 /** Under this much room per file tab (px), only the open one shows its ×. */
@@ -49,6 +53,9 @@ export function WorkspaceTabs({tabs, paneIds, activeId, onSelect, onClose, onDro
   const shown = [...sessionTabs, ...fileTabs]
   const title = (tab: ViewerTab) => tab.type === 'terminal' && tab.sessionId && sessions[tab.sessionId] ? sessionLabel(sessions[tab.sessionId], titles) : tab.name
   const detail = (tab: ViewerTab) => tab.type === 'terminal' && tab.sessionId ? sessions[tab.sessionId]?.sessionName || '터미널 세션' : tab.path
+  // In the list the name stands whole, so its line below says only the folder, from the workspace.
+  const cwd = useStore(s => s.workspaceCwd)
+  const place = (tab: ViewerTab) => isFile(tab) ? fromWorkspace(tab.path, cwd || '').split('/').slice(0, -1).join('/') : detail(tab)
   const activity = (tab: ViewerTab) => tab.type==='terminal' && tab.sessionId
     ? sessionStatus(sessions[tab.sessionId], connection==='online'?effectiveState(tab.sessionId):'disconnected') : null
   const icon = (tab: ViewerTab) => tab.type === 'terminal'
@@ -85,7 +92,7 @@ export function WorkspaceTabs({tabs, paneIds, activeId, onSelect, onClose, onDro
     const place=()=>{
       const rect=trigger.current?.getBoundingClientRect()
       if(!rect)return
-      const width=Math.min(400,window.innerWidth-16)
+      const width=Math.min(480,window.innerWidth-16)
       setPosition({top:rect.bottom+6,left:Math.max(8,Math.min(rect.right-width,window.innerWidth-width-8)),width})
     }
     place();input.current?.focus()
@@ -97,13 +104,13 @@ export function WorkspaceTabs({tabs, paneIds, activeId, onSelect, onClose, onDro
     return()=>{document.removeEventListener('pointerdown',outside);document.removeEventListener('keydown',escape,true);window.removeEventListener('resize',place)}
   },[open])
   const filtered=tabs.filter(t=>(filter==='all'||filter==='terminal'&&t.type==='terminal'||filter==='file'&&isFile(t))&&`${title(t)} ${detail(t)}`.toLocaleLowerCase().includes(query.toLocaleLowerCase()))
-  const savedFiles=tabs.filter(t=>isFile(t)&&!t.dirty&&t.id!==activeId)
+  const savedFiles=closable(tabs,activeId,useInView(s=>s.ids))
 
   const tabOf = (t: ViewerTab) => {
     const status=activity(t), session=!isFile(t)
     return <div key={t.id} data-tab-id={t.id} className={`vtab ${session?'vtab-session':''} ${t.id===activeId?'active':''} ${dragTarget===t.id?'tab-drop-target':''}`}
       role="tab" aria-selected={t.id===activeId} aria-label={`${title(t)}${status?` · ${status.label}`:''}${t.dirty?' · 수정 중':''}`} tabIndex={t.id===activeId?0:-1} draggable
-      title={`${title(t)}${status?` · ${status.label}`:''}\n${detail(t)}`} onClick={()=>onSelect(t.id)}
+      data-tip={`${title(t)}\n${[status?.label,detail(t)].filter(Boolean).join(' · ')}`} onClick={()=>onSelect(t.id)}
       onContextMenu={session&&t.sessionId?sessionMenuAt(t.sessionId):undefined}
       // The wheel button closes a file, as in a browser, never a session.
       onMouseDown={e=>{if(e.button===1)e.preventDefault()}}
@@ -120,7 +127,7 @@ export function WorkspaceTabs({tabs, paneIds, activeId, onSelect, onClose, onDro
       onDragLeave={()=>setDragTarget(null)}
       onDragEnd={()=>{document.body.classList.remove('dragging-viewer-tab');setDragTarget(null)}}
       onDrop={e=>{document.body.classList.remove('dragging-viewer-tab');e.preventDefault();e.stopPropagation();const id=e.dataTransfer.getData('application/agentboard-tab');const rect=e.currentTarget.getBoundingClientRect();if(id)onDrop(id,t.id,e.clientX>rect.left+rect.width/2);setDragTarget(null)}}>
-      {icon(t)}<span className="vtab-name">{title(t)}</span>
+      {icon(t)}<span className="vtab-name">{session?title(t):<CutName name={title(t)}/>}</span>
       {status&&<SessionStatusBadge status={status} />}
       {t.dirty&&<span className="vtab-dirty" title="저장하지 않은 변경" aria-label="수정 중">●</span>}
       {session&&t.sessionId&&t.id===activeId&&<SessionMenuButton id={t.sessionId} name={title(t)}/>}
@@ -149,7 +156,7 @@ export function WorkspaceTabs({tabs, paneIds, activeId, onSelect, onClose, onDro
       <div className="workspace-tabs-list">
         {filtered.map(t=>{const status=activity(t);return <div key={t.id} className={`workspace-tab-row ${t.id===activeId?'selected':''}`}>
           <button className="workspace-tab-select" title={detail(t)} onClick={()=>{onSelect(t.id);setOpen(false)}} aria-current={t.id===activeId?'true':undefined}>
-            {icon(t)}<span className="workspace-tab-label"><span>{title(t)}{t.dirty&&<span className="vtab-dirty"> ● 수정 중</span>}</span><small>{kinds[t.type]} · {detail(t)}</small></span>
+            {icon(t)}<span className="workspace-tab-label"><span>{isFile(t)?<WholeName name={title(t)}/>:title(t)}{t.dirty&&<span className="vtab-dirty"> ● 수정 중</span>}</span><small>{[kinds[t.type],place(t)].filter(Boolean).join(' · ')}</small></span>
             {status&&<SessionStatusBadge status={status} />}
             {t.id===activeId&&<span className="tab-selected-label">선택됨</span>}
           </button>
@@ -159,10 +166,11 @@ export function WorkspaceTabs({tabs, paneIds, activeId, onSelect, onClose, onDro
             : t.sessionId&&<SessionMenuButton id={t.sessionId} name={title(t)}/>}
         </div>})}
         {!filtered.length&&<p className="workspace-tabs-empty">일치하는 탭이 없습니다.</p>}
+        {filter!=='terminal'&&!query&&<ClosedFiles onPick={()=>setOpen(false)}/>}
       </div>
       <div className="workspace-tabs-footer">
-        <button disabled={!savedFiles.length} onClick={()=>savedFiles.forEach(t=>onClose(t.id))}>다른 저장된 파일 탭 닫기 <span>{savedFiles.length}</span></button>
-        <small>현재 탭·수정 중인 파일·세션은 유지됩니다.</small>
+        <button disabled={!savedFiles.length} onClick={()=>savedFiles.forEach(t=>onClose(t.id))}>안 보는 파일 닫기 <span>{savedFiles.length}</span></button>
+        <small>화면에 보이는 파일·수정 중인 파일·세션은 남습니다.</small>
       </div>
     </div>,document.body)}
   </div>

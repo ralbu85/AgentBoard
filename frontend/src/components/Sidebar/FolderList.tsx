@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { AgentIcon } from '../AgentIcon'
 import { WorkbenchIcon } from '../WorkbenchIcon'
+import { CutName } from '../FileName'
 import { SessionStatusBadge } from '../SessionStatusBadge'
 import { SessionMenuButton, sessionMenuAt } from '../SessionMenu'
 import { sessionStatus } from '../../sessionStatus'
@@ -103,8 +104,8 @@ export function FolderList({ onSelect }: Props) {
             onKeyDown={e => { if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { e.preventDefault(); move(entry, e.key === 'ArrowUp' ? -1 : 1) } }}
             onDragStart={e => { e.dataTransfer.setData('text/plain', entry.key); e.dataTransfer.effectAllowed = 'move'; setDragged(entry.key) }}
             onDragEnd={() => { setDragged(null); setDropTarget(null) }}><WorkbenchIcon name="grip" /></span>
-          <button className="workspace-picker-select" onClick={() => select(entry)} title={`${entry.host}: ${entry.cwd}`} aria-current={active ? 'page' : undefined}>
-            <span className="workspace-picker-title"><WorkbenchIcon name="folder" /><span className="workspace-picker-name">{name}</span></span>
+          <button className="workspace-picker-select" onClick={() => select(entry)} data-tip={`${name}\n${entry.host === 'local' ? '' : `${entry.host} · `}${entry.cwd}`} aria-current={active ? 'page' : undefined}>
+            <span className="workspace-picker-title"><WorkbenchIcon name="folder" /><span className="workspace-picker-name"><CutName name={name}/></span></span>
             {(ambiguous||entry.host!=='local')&&<span className="workspace-picker-path">{entry.host === 'local' ? entry.cwd : `${entry.host} · ${entry.cwd}`}</span>}
             <span className="workspace-activity-summary">
               {working>0&&<span className="workspace-activity-working" title={`작업 중인 세션 ${working}개`} aria-label={`작업 중 ${working}개`}>{working}</span>}
@@ -126,7 +127,7 @@ export function FolderList({ onSelect }: Props) {
           const selected = state.activeId === id && active
           return <div key={id} className="workspace-session-row" onContextMenu={sessionMenuAt(id)}><button data-state={status} data-unread={pending||undefined} data-completed={completed||undefined} aria-current={state.activeId === id && active ? 'true' : undefined}
             aria-label={`${selected?'선택됨, ':''}${sessionLabel(session,state.titles)}, ${display.label}${pending?', 미확인 완료':''}`} className={`workspace-session ${selected ? 'selected' : ''} ${pending ? 'has-unread' : ''}`}
-            title={`${sessionLabel(session, state.titles)}${pending?'\n확인하지 않은 완료 결과 · 선택하면 확인 처리':''}\n${session.cmd || session.process || '터미널'}${session.createdAt ? ' · '+new Date(session.createdAt*1000).toLocaleString('ko-KR') : ''}`} onClick={() => { state.setActive(id); state.acknowledgeCompletion(id); onSelect?.() }}>
+            data-tip={`${sessionLabel(session, state.titles)}${pending?'\n확인하지 않은 완료 결과 · 선택하면 확인 처리':''}\n${session.cmd || session.process || '터미널'}${session.createdAt ? ' · '+new Date(session.createdAt*1000).toLocaleString('ko-KR') : ''}`} onClick={() => { state.setActive(id); state.acknowledgeCompletion(id); onSelect?.() }}>
             <AgentIcon session={session} />
             <span className="tab-terminal-fallback" aria-hidden="true"><WorkbenchIcon name="terminal" /></span>
             <span className="workspace-session-details"><span className="workspace-session-name">{sessionLabel(session, state.titles)}</span></span>

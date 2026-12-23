@@ -5,6 +5,7 @@ import { initWs, terminalHandlers } from './ws'
 import { Login } from './components/Login'
 import { Toaster } from './components/Toaster'
 import { SessionMenu } from './components/SessionMenu'
+import { HoverTip } from './components/HoverTip'
 import { Header } from './components/Header'
 import { ExplorerColumn } from './components/Sidebar/ExplorerColumn'
 import { onFolder } from './components/Viewer/openFile'
@@ -16,12 +17,20 @@ import { WorkbenchIcon } from './components/WorkbenchIcon'
 
 const isDesktop = () => window.innerWidth > 768
 
+/** A column's width as last dragged on this device. */
+function useWidth(column: string, initial: number) {
+  const key = `agentboard.width.${column}`
+  const [width, setWidth] = useState(() => Number(localStorage.getItem(key)) || initial)
+  useEffect(() => { try { localStorage.setItem(key, String(width)) } catch { /* the width holds for this page */ } }, [key, width])
+  return [width, setWidth] as const
+}
+
 export function App() {
   const [authed, setAuthed] = useState<boolean | null>(null)
   const [loadingMsg, setLoadingMsg] = useState('Connecting...')
   const [sidebarOpen, setSidebarOpen] = useState(window.innerWidth > 768)
-  const [sidebarWidth, setSidebarWidth] = useState(280)
-  const [explorerWidth, setExplorerWidth] = useState(240)
+  const [sidebarWidth, setSidebarWidth] = useWidth('sidebar', 280)
+  const [explorerWidth, setExplorerWidth] = useWidth('explorer', 280)
   const [explorerOpen, setExplorerOpen] = useState(isDesktop)
   const [desktop, setDesktop] = useState(isDesktop)
   const workspaceKey = useStore(viewerKey)
@@ -179,6 +188,7 @@ export function App() {
     <div className="app">
       <Toaster />
       <SessionMenu />
+      <HoverTip />
       <Header onToggleSidebar={() => setSidebarOpen((v) => !v)} />
       <div className="workspace">
         <Sidebar visible={sidebarOpen} onClose={() => setSidebarOpen(false)} width={sidebarWidth} />
@@ -202,7 +212,7 @@ export function App() {
           <div className="sidebar-resizer" title="파일 탐색기 너비 조절" onMouseDown={e => {
             e.preventDefault()
             const startX = e.clientX, startW = explorerWidth
-            const move = (ev: MouseEvent) => setExplorerWidth(Math.min(420, Math.max(180, startW + ev.clientX - startX)))
+            const move = (ev: MouseEvent) => setExplorerWidth(Math.min(640, Math.max(180, startW + ev.clientX - startX)))
             const up = () => { document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', up); document.body.style.cursor = '' }
             document.body.style.cursor = 'col-resize'
             document.addEventListener('mousemove', move); document.addEventListener('mouseup', up)

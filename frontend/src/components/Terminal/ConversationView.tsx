@@ -3,6 +3,7 @@ import {createPortal} from 'react-dom'
 import {kindOfName} from '../../fileKinds'
 import {useStore} from '../../store'
 import {KindMark} from '../KindMark'
+import {CutName} from '../FileName'
 import {WorkbenchIcon} from '../WorkbenchIcon'
 import {colourCode} from '../Viewer/markdownEnhance'
 import {OpenNamed,openFolder} from '../Viewer/openFile'
@@ -106,7 +107,7 @@ function ToolLine({run,detail,names:{files,ask,cwd}}:{run:ToolRun;detail:Detail;
         <span className="conversation-tool-name">{run.name}</span>
         {!itself&&<span className="conversation-tool-summary">{place}</span>}
       </button>
-      {found&&<a className="file-link" role="link" tabIndex={0} data-file={file} title={whereabouts(found,0,cwd)}>{itself?place:file.replace(/\/+$/,'').split('/').pop()}</a>}
+      {found&&<a className="file-link" role="link" tabIndex={0} data-file={file} data-tip={`${file.replace(/\/+$/,'').split('/').pop()}\n${whereabouts(found,0,cwd)}`}><CutName name={itself?place:file.replace(/\/+$/,'').split('/').pop()||file}/></a>}
     </div>
     {open&&<div className="conversation-tool-detail">
       {error?<p className="conversation-notice">{error}</p>:!data?<p className="conversation-notice">불러오는 중…</p>:<>

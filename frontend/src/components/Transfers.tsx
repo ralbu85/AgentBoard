@@ -1,5 +1,6 @@
 import {useEffect, useState} from 'react'
 import { WorkbenchIcon } from './WorkbenchIcon'
+import { WholeName } from './FileName'
 import {activeUploads, cancelAll, cancelUpload, clearFinished, retryUpload, settleExisting, useTransfers, type Upload} from '../transfers'
 import {useToasts} from '../toasts'
 
@@ -42,7 +43,7 @@ export function Transfers() {
     {(open || asking) && <ul className="transfers-list">
       {uploads.map(u => <li key={u.id} className={`transfer transfer-${u.status}`}>
         <div className="transfer-line">
-          <span className="transfer-name" title={u.path || `${u.dir}/${u.name}`}>{u.name}</span>
+          <span className="transfer-name" title={u.path || `${u.dir}/${u.name}`}><WholeName name={u.name}/></span>
           <span className="transfer-where">→ {folder(u.dir)}</span>
           <span className="transfer-state">{STATUS[u.status]}{u.status === 'sending' && u.size ? ` ${Math.floor((u.sent + u.piece) / u.size * 100)}%` : ''} · {size(u.size)}</span>
           {(u.status === 'waiting' || u.status === 'sending' || u.status === 'retrying') && <button className="transfer-x" title="이 파일 취소" aria-label="이 파일 취소" onClick={() => cancelUpload(u.id)}><WorkbenchIcon name="close" /></button>}

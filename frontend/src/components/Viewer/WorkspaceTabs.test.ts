@@ -115,3 +115,12 @@ it('offers what can be done with a session on its open tab and in the tab list, 
   expect(document.querySelector('.workspace-tab-row')).not.toBeNull()
   menu.remove()
 })
+it('says a file whole in the tab list, and under it only its folder',()=>{
+  const name='축계_FMEA 연계_rev.1.0_1217.xlsx', long:ViewerTab={...tab(name),path:'/project/회의/12월/'+name}
+  useStore.setState({workspaceCwd:'/project'})
+  act(()=>root.render(createElement(WorkspaceTabs,{tabs:[long,tab('main.tex')],paneIds:[long.id],activeId:long.id,onSelect:vi.fn(),onClose:vi.fn(),onDrop:vi.fn(),actions:null})))
+  expect(host.querySelector('[role=tab] .cut-end')!.textContent).toBe('v.1.0_1217')
+  act(()=>host.querySelector<HTMLButtonElement>('.workspace-tabs-toggle')!.click())
+  const lines=Array.from(document.querySelectorAll('.workspace-tab-label')).map(l=>Array.from(l.children).map(c=>c.textContent))
+  expect(lines).toEqual([[name,'코드 · 회의/12월'],['main.tex','코드']])
+})

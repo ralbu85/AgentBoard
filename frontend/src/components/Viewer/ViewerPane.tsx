@@ -19,6 +19,7 @@ import { documentDirty } from '../../documentFlush'
 import { useFileChanges } from './docSync'
 import { TerminalPane } from '../Terminal/TerminalPane'
 import { InputCard } from '../Terminal/InputCard'
+import { onBeside, useInView } from './inView'
 import { besidePane, leaves, mapTree, moveTab, newLeaf, readLayout, saveLayout, syncTree, type PaneNode, type TreeNode, type DropZone } from './layout'
 import { NotebookView } from './NotebookView'
 import { useNotebooks } from './notebookRuntime'
@@ -86,6 +87,18 @@ function WorkspaceViewer({workspaceKey, tabs, activeTabId}: {workspaceKey:string
     const state=useStore.getState(), tab=tabs.find(t=>t.id===id)
     if(tab?.type==='terminal'&&tab.sessionId){ state.setActive(tab.sessionId); notifyActive(tab.sessionId) } else state.setActiveTab(id)
   }
+  // From the list of open files: next to the pane in use, in the one that shows another file or a new half.
+  const beside = useRef<(id:string)=>void>(()=>{})
+  beside.current = id => {
+    const panes=leaves(displayedTree), from=panes.find(p=>p.id===focused.current)||panes[0]
+    if(compact||from.activeTabId===id||panes.some(p=>p!==from&&p.tabIds.includes(id)))return select(from.id,id)
+    const other=besidePane(displayedTree,from.id,'')
+    move(id,other,other===from.id?'right':'center')
+  }
+  useEffect(()=>onBeside(id=>beside.current(id)),[])
+  const inView = (compact?[activeTabId]:[activeTabId,...leaves(displayedTree).map(p=>p.activeTabId)]).filter((id,i,all):id is string=>!!id&&all.indexOf(id)===i).join('\0')
+  useEffect(()=>{useInView.setState({ids:inView?inView.split('\0'):[]})},[inView])
+  useEffect(()=>()=>useInView.setState({ids:[]}),[])
   const resize = (id:string, ratio:number) => setTree(prev=>mapTree(prev,n=>n.type==='split'&&n.id===id ? {...n,ratio:Math.max(.15,Math.min(.85,ratio))}:n))
   const merge = () => setTree(newLeaf(tabs.map(t=>t.id),activeTabId))
   if (!tabs.length) return <div className="viewer-empty">왼쪽에서 에이전트 세션이나 파일을 선택하세요.</div>

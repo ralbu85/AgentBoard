@@ -1,3 +1,4 @@
+import { noteClosed } from './closedFiles'
 import {uiId} from './uiId'
 import { create } from 'zustand'
 import type { Session, WsMessage, SpawnProfile, SessionStateSnapshot } from './types'
@@ -580,6 +581,7 @@ export const useStore = create<AppState>((set, get) => ({
       set({ _viewerState: { ..._viewerState, [activeId]: nextVs } })
       persistViewer(activeId, nextVs)
       clearChanges(`${activeId}\n${id}`)
+      if (tab && tab.type !== 'terminal' && tab.type !== 'diff' && tab.path.startsWith('/') && !tab.id.startsWith('log:')) noteClosed(activeId, tab)
       if (tab && isShared(tab)) publishSessionView({action: 'tab-close', key: activeId, id}, activeId)
     }
     const tab = get()._viewerState[activeId]?.tabs.find(t => t.id === id)

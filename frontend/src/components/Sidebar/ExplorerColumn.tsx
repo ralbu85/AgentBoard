@@ -1,5 +1,6 @@
 import { useStore } from '../../store'
 import { FilePanel } from '../FilePanel'
+import { OpenFiles } from './OpenFiles'
 
 export function ExplorerColumn({ width, onClose }: { width: number; onClose: () => void }) {
   const cwd = useStore(s => s.workspaceCwd)
@@ -10,6 +11,8 @@ export function ExplorerColumn({ width, onClose }: { width: number; onClose: () 
     <div className="explorer-column-heading">
       <strong>{name}</strong><small title={cwd || ''}>{host}{cwd && ` · ${cwd}`}</small>
     </div>
+    {/* A phone shows one thing at a time: the panel closes once a file is picked. */}
+    {cwd && <OpenFiles onPick={() => { if (window.innerWidth <= 768) onClose() }} />}
     {cwd ? host === 'local'
       ? <div className="sidebar-explorer"><FilePanel key={`${host}:${cwd}`} initialPath={cwd} onClose={onClose} /></div>
       : <p className="folder-empty">원격 파일 탐색은 아직 지원하지 않습니다.<br />선택한 머신: {host}</p>

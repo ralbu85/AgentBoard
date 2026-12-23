@@ -848,8 +848,8 @@ body {
 .transfers-bar span { display: block; height: 100%; background: var(--accent); transition: width .2s; }
 .transfers-list { list-style: none; margin: 8px 0 0; padding: 0; max-height: 40vh; overflow-y: auto; font-size: var(--fs-sm); font-weight: 400; }
 .transfer { padding: 5px 0; border-top: 1px solid var(--border); }
-.transfer-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.transfer-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.transfer-line { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; min-width: 0; }
+.transfer-name { flex: 1 1 100%; min-width: 0; overflow-wrap: anywhere; }
 .transfer-where, .transfer-state { flex-shrink: 0; color: var(--text-muted); font-size: var(--fs-xs); }
 .transfer-state { margin-left: auto; }
 .transfer-done .transfer-state { color: var(--st-done); }
@@ -1085,11 +1085,38 @@ body {
 
 .file-list { overflow-y: auto; flex: 1; -webkit-overflow-scrolling: touch; padding: 2px 0; }
 
+/* The workspace's open files, over the explorer; the names stand whole. */
+.open-files { flex: 0 1 auto; display: flex; flex-direction: column; min-height: 0; max-height: 45%; margin: 0 4px; padding-bottom: 6px; }
+.open-files:not(:has(.open-file, .open-files-fold)) { display: none; }
+.open-files-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding-right: 6px; }
+.open-files-fold { display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 6px; border: 0; background: none; color: var(--text-secondary); font: inherit; font-size: var(--fs-xs); font-weight: 600; cursor: pointer; }
+.open-files-fold:hover { color: var(--text-primary); }
+.open-files-fold > span:last-child { color: var(--text-muted); font-weight: 400; }
+.open-files-list { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.open-file { position: relative; display: flex; align-items: flex-start; border-radius: var(--radius-sm); }
+.open-file:hover { background: var(--ghost-hover); }
+.open-file.in-view { background: var(--ghost-hover); }
+.open-file.active { background: var(--bg-tertiary); }
+.open-file-name { display: flex; flex: 1; align-items: flex-start; gap: 6px; min-width: 0; min-height: 26px; padding: 3px 4px 3px 6px; border: 0; background: none; color: var(--text-secondary); font: inherit; font-size: var(--fs-sm); line-height: 20px; text-align: left; cursor: pointer; }
+.open-file:is(.active, .in-view) .open-file-name { color: var(--text-primary); }
+.open-file-name > .kind-mark { min-width: 36px; margin-top: 1.5px; }
+.open-file-name > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+.open-file-name small { display: block; color: var(--text-muted); font-size: var(--fs-xs); line-height: 16px; }
+/* Their room is always kept, so a name doesn't wrap anew under the pointer. */
+.open-file-act { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 22px; height: 22px; margin-top: 2px; padding: 0; border: 0; border-radius: var(--radius-xs); background: none; color: var(--text-muted); cursor: pointer; opacity: 0; }
+.open-file:is(:hover, :focus-within, .active) .open-file-act { opacity: 1; }
+.open-file-act:hover { background: var(--bg-hover); color: var(--text-primary); }
+.open-file-act .workbench-icon { width: 14px; height: 14px; flex-basis: 14px; }
+.open-files :focus-visible, .closed-files :focus-visible { outline: 2px solid var(--selection); outline-offset: -2px; }
+.closed-files { margin-top: 2px; }
+@media (hover: none) { .open-file-act { opacity: 1; width: 34px; height: 34px; margin-top: 0; } .open-file-name { min-height: 36px; padding-block: 8px; } .open-file-name > .kind-mark { margin-top: 1.5px; } }
+@media (max-width: 768px) { .open-file-beside { display: none; } }   /* one pane */
+
 /* Tree view */
 .tree-row {
-  display: flex; align-items: center; gap: 6px;
-  min-height: 26px; padding: 2px 6px; cursor: pointer;
-  font-size: var(--fs-sm); white-space: nowrap;
+  position: relative; display: flex; align-items: flex-start; gap: 6px;
+  min-height: 26px; padding: 3px 6px; cursor: pointer;
+  font-size: var(--fs-sm); line-height: 20px;
   border-radius: var(--radius-sm); margin: 0 4px;
   transition: background 0.08s;
 }
@@ -1098,13 +1125,13 @@ body {
 .tree-row.shown { animation: tree-shown 1.6s ease-out; }
 @keyframes tree-shown { 0%, 50% { background: var(--selection-bg); } }
 .tree-arrow {
-  display: inline-flex; width: 12px; color: var(--text-muted);
+  display: inline-flex; align-items: center; width: 12px; height: 20px; color: var(--text-muted);
   transition: transform 0.12s; flex-shrink: 0;
 }
 .tree-arrow .workbench-icon { width: 12px; height: 12px; flex-basis: 12px; }
 .tree-arrow.open { transform: rotate(90deg); }
 .tree-arrow-space { width: 12px; flex-shrink: 0; }
-.tree-icon { display: inline-flex; flex-shrink: 0; color: var(--text-muted); }
+.tree-icon { display: inline-flex; align-items: center; height: 20px; flex-shrink: 0; color: var(--text-muted); }
 .tree-icon .workbench-icon { width: 15px; height: 15px; flex-basis: 15px; }
 /* A file kind's mark (TEX, PDF, MD …): the same in the explorer, tabs and toolbars. */
 .kind-mark { display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; min-width:34px; height:17px; padding:0 4px;
@@ -1114,18 +1141,20 @@ body {
 .kind-web { --kind:var(--kind-web); } .kind-nb { --kind:var(--kind-nb); } .kind-code { --kind:var(--kind-code); }
 .kind-data { --kind:var(--kind-data); } .kind-image { --kind:var(--kind-image); } .kind-office { --kind:var(--kind-office); }
 .kind-plain { --kind:var(--kind-plain); }
-.tree-file .kind-mark { min-width:36px; margin-right:2px; }
+.tree-file .kind-mark { min-width:36px; margin:1.5px 2px 0 0; }
 .doc-toolbar > .kind-mark { height:20px; }
-.tree-name {
-  overflow: hidden; text-overflow: ellipsis;
-  color: var(--text-primary); flex: 1; min-width: 0;
-}
+/* A name shows whole, on as many lines as it takes: files often differ only at its end. */
+.tree-label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.tree-name { color: var(--text-primary); }
 .tree-dirname { color: var(--text-primary); font-weight: 500; }
-.tree-size { font-size: var(--fs-xs); color: var(--text-muted); flex-shrink: 0; margin-left: auto; }
+.tree-size { float: right; min-width: 70px; padding-left: 6px; text-align: right; font-size: var(--fs-xs); color: var(--text-muted); }
 
-/* Per-row file actions (rename/delete/download/new-folder), shown on hover. */
-.tree-actions { display: none; gap: 1px; flex-shrink: 0; margin-left: 4px; }
+/* Per-row file actions (rename/delete/download/new-folder), shown on hover where the
+   size stands: taking room of their own they would wrap the name anew under the pointer. */
+.tree-actions { display: none; gap: 1px; flex-shrink: 0; position: absolute; top: 2px; right: 6px; border-radius: var(--radius-xs); }
+.tree-dir .tree-actions { background: var(--bg-tertiary); }
 .tree-row:hover .tree-actions { display: flex; }
+.tree-row:hover .tree-size { visibility: hidden; }
 .tree-actions button {
   display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px;
   border: none; background: transparent; cursor: pointer; padding: 0; border-radius: var(--radius-xs);
@@ -1134,7 +1163,25 @@ body {
 .tree-actions button .workbench-icon { width: 14px; height: 14px; flex-basis: 14px; }
 .tree-actions button:hover { background: var(--ghost-hover); color: var(--text-primary); }
 /* Touch devices have no hover — keep actions visible. */
-@media (max-width: 768px) { .tree-actions { display: flex; } }
+@media (max-width: 768px) {
+  .tree-actions, .tree-dir .tree-actions { display: flex; position: static; background: none; }
+  .tree-size { min-width: 0; }
+  .tree-row:hover .tree-size { visibility: visible; }
+}
+/* A name on one line (tabs, a tool's file, a workspace): its middle goes, its end stays. */
+.cut-name { display: flex; min-width: 0; overflow: hidden; white-space: pre; }
+.cut-name > span:first-child { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.cut-name.split > span:first-child { min-width: 2.6em; }
+.cut-end { display: flex; justify-content: flex-end; flex: 0 1 auto; min-width: 0; overflow: hidden; }
+.cut-extension { flex: none; }
+/* The whole of it, under the pointer (HoverTip). It never takes the pointer itself. */
+.hover-tip { position: fixed; z-index: 1300; display: flex; flex-direction: column; gap: 2px; max-width: min(560px, calc(100vw - 16px)); padding: 7px 10px;
+  border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--bg-secondary); box-shadow: var(--shadow-pop);
+  color: var(--text-primary); font-size: var(--fs-sm); line-height: 1.45; overflow-wrap: anywhere; pointer-events: none; }
+.hover-tip strong { font-weight: 600; }
+.hover-tip span { color: var(--text-secondary); font-size: var(--fs-xs); }
+/* Their own small tooltips would come up beside it. */
+[data-tip] :is(.kind-mark, .agent-icon) { pointer-events: none; }
 .fp-empty, .fp-loading { padding: 30px; text-align: center; color: var(--text-muted); font-size: var(--fs-sm); display: flex; justify-content: center; }
 
 /* Keep old selectors for tests */
@@ -1783,7 +1830,7 @@ details.qmd-cell[open] > summary { margin-bottom: 4px; }
 .workspace-sidebar .workspace-picker-actions button { min-height: 22px; }
 .explorer-column { flex-shrink: 0; min-width: 180px; display: flex; flex-direction: column; min-height: 0; overflow: hidden; background: var(--frame); }
 .explorer-column-heading { display: flex; flex-direction: column; gap: 5px; padding: 12px; flex-shrink: 0; }
-.explorer-column-heading strong { font-size: var(--fs-base); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.explorer-column-heading strong { font-size: var(--fs-base); overflow-wrap: anywhere; }
 .explorer-column-heading small { font-size: var(--fs-xs); color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .explorer-reopen { display: flex; align-items: center; gap: 6px; align-self: stretch; width: 30px; flex-shrink: 0; padding: 10px 0; background: var(--frame); color: var(--text-muted); border: 0; writing-mode: vertical-rl; font-size: var(--fs-sm); cursor: pointer; }
 .explorer-reopen:hover { background: var(--ghost-hover); color: var(--text-primary); }
@@ -2268,14 +2315,16 @@ body.resizing-doc .leaf-pane iframe { pointer-events:none; }
 .vtab-sessions { display:flex; flex:0 1 auto; align-items:center; gap:4px; min-width:0; min-height:40px; padding:4px 0; overflow-x:auto; overflow-y:hidden; scrollbar-width:none; }
 .vtab-sessions.with-files { max-width:50%; margin-right:6px; }
 .vtab-sessions.with-files::after { content:''; flex:0 0 1px; align-self:center; height:16px; margin-left:4px; background:var(--line-strong); }
-.vtab-tabs .vtab { position:relative; flex:0 1 auto; min-height:30px; min-width:112px; max-width:220px; gap:6px; border:0; border-radius:var(--radius); padding:0 5px 0 9px; color:var(--text-muted); }
+.vtab-tabs .vtab { position:relative; flex:0 1 auto; min-height:30px; min-width:128px; max-width:220px; gap:6px; border:0; border-radius:var(--radius); padding:0 5px 0 9px; color:var(--text-muted); }
 .vtab-tabs .vtab.active { flex-shrink:0; }
 .vtab-tabs .vtab-session { min-width:64px; padding-right:9px; }
 .vtab-tabs .vtab:hover { background:var(--ghost-hover); color:var(--text-secondary); }
 /* The open tab is lifted: one step lighter, no outline or underline. */
 .vtab-tabs .vtab.active { background:var(--bg-tertiary); color:var(--text-primary); box-shadow:var(--shadow-raise); }
 .vtab-tabs .vtab.tab-drop-target { outline:2px solid var(--selection); outline-offset:-2px; }
-.vtab-tabs .vtab-name { flex:1; min-width:0; }
+.vtab-tabs .vtab-name { flex:1; min-width:0; max-width:none; }
+/* Narrowed, a tab gives its room to the name: the kind's mark says what the extension would. */
+.vtab-scroll.crowded .vtab:not(.active) .cut-extension { display:none; }
 .vtab-tabs .vtab-close { display:inline-flex; align-items:center; justify-content:center; background:none; border:0; border-radius:var(--radius-sm); color:inherit; flex-shrink:0; width:22px; height:22px; padding:3px; }
 .vtab-tabs .vtab-close:hover { background:var(--bg-hover); }
 .vtab:focus-within .vtab-close { opacity:.8; }
@@ -2308,8 +2357,8 @@ body.resizing-doc .leaf-pane iframe { pointer-events:none; }
 .workspace-tab-row.selected { background:var(--bg-tertiary); }
 .workspace-tab-select { display:flex; align-items:center; gap:8px; flex:1; min-width:0; text-align:left; padding:9px 8px; }
 .workspace-tab-label { display:flex; flex:1; flex-direction:column; gap:3px; min-width:0; }
-.workspace-tab-label > span { color:var(--text-primary); font-size:var(--fs-sm); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.workspace-tab-label small { color:var(--text-muted); font-size:var(--fs-xs); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.workspace-tab-label > span { color:var(--text-primary); font-size:var(--fs-sm); overflow-wrap:anywhere; }
+.workspace-tab-label small { color:var(--text-muted); font-size:var(--fs-xs); overflow-wrap:anywhere; }
 .workspace-tab-dismiss { display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; width:32px; min-height:36px; border-radius:var(--radius-sm); }
 .workspace-tab-dismiss:hover { background:var(--bg-hover); }
 .workspace-tabs-empty { color:var(--text-muted); padding:16px 4px; font-size:var(--fs-sm); }
@@ -2321,7 +2370,7 @@ body.resizing-doc .leaf-pane iframe { pointer-events:none; }
 .workspace-tabs-popup :focus-visible,.workspace-tabs-toggle:focus-visible { outline:1px solid var(--accent); outline-offset:-1px; }
 @media(max-width:768px){
  .vtab-scroll,.vtab-sessions { min-height:46px; }
- .vtab-tabs .vtab { max-width:220px; min-width:96px; min-height:38px; }
+ .vtab-tabs .vtab { min-width:112px; min-height:38px; }
  .workbench .vtab-name { font-size:var(--fs-base); }
  .vtab-tabs .vtab-close,.session-tab-close { opacity:.8; width:28px; height:30px; }
  .session-tab { min-height:38px; }

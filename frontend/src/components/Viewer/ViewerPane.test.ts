@@ -5,6 +5,7 @@ import {afterEach, beforeEach, expect, it, vi} from 'vitest'
 import {useStore, type ViewerTab} from '../../store'
 import {moveTab, newLeaf, saveLayout} from './layout'
 import {OpenNamed} from './openFile'
+import {showBeside, useInView} from './inView'
 import {ViewerPane} from './ViewerPane'
 
 let name = '/w/b.py', line = 0
@@ -64,4 +65,15 @@ it('opens it as a tab of the same pane when nothing beside shows files, never ov
   const [left, right] = [...host.querySelectorAll('.leaf-pane')]
   expect([left.querySelector('.talk'), left.textContent?.includes('b.py')]).toEqual([null, true])
   expect(right.querySelector('.talk')?.textContent).toBe('conversation 2')
+})
+
+it('shows a file from the list next to the one being read: in a new half, then in the half that shows a file', async () => {
+  const shown = () => [...host.querySelectorAll('.leaf-pane')].map(pane => pane.querySelector('[aria-selected=true]')?.getAttribute('data-tab-id'))
+  await draw([file('/w/a.py'), file('/w/b.py'), file('/w/c.py')], '/w/a.py')
+  await act(async () => showBeside('/w/b.py'))
+  expect(shown()).toEqual(['/w/a.py', '/w/b.py'])
+  expect(useInView.getState().ids).toEqual(['/w/b.py', '/w/a.py'])
+  await act(async () => useStore.getState().setActiveTab('/w/a.py'))
+  await act(async () => showBeside('/w/c.py'))
+  expect(shown()).toEqual(['/w/a.py', '/w/c.py'])
 })

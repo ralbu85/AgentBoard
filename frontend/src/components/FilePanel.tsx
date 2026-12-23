@@ -1,4 +1,5 @@
 import { KindMark } from './KindMark'
+import { WholeName } from './FileName'
 import { WorkbenchIcon } from './WorkbenchIcon'
 import { kindOfName } from '../fileKinds'
 import { useState, useEffect, useRef, useCallback } from 'react'
@@ -57,7 +58,7 @@ function TreeDir({ dirPath, name, depth, onFileClick, refresh, bump, onUpload, d
         <div ref={row} className={`tree-row tree-dir${dropDir === dirPath ? ' drop-target' : ''}${shown ? ' shown' : ''}`} onAnimationEnd={() => setShown(false)} data-dir={dirPath} style={{ paddingLeft: depth * 12 + 4 }} onClick={toggle}>
           <span className={`tree-arrow ${open ? 'open' : ''}`}><WorkbenchIcon name="chevron-right" /></span>
           <span className="tree-icon"><WorkbenchIcon name="folder" /></span>
-          <span className="tree-name tree-dirname">{name}</span>
+          <span className="tree-label"><span className="tree-name tree-dirname"><WholeName name={name}/></span></span>
           <RowActions>
             <button title="이 폴더에 파일 올리기" aria-label="이 폴더에 파일 올리기" onClick={() => onUpload(dirPath)}><WorkbenchIcon name="upload" /></button>
             <button title="새 폴더" aria-label="새 폴더" onClick={() => doMkdir(dirPath, bump)}><WorkbenchIcon name="folder-plus" /></button>
@@ -76,8 +77,8 @@ function TreeDir({ dirPath, name, depth, onFileClick, refresh, bump, onUpload, d
             onClick={() => onFileClick(full, entry)}>
             <span className="tree-arrow-space" />
             <KindMark kind={kindOfName(entry.name)}/>
-            <span className="tree-name">{entry.name}</span>
-            <span className="tree-size">{fmtSize(entry.size)}</span>
+            {/* The size stands at the right of the first line; the lines after it have the whole width. */}
+            <span className="tree-label"><span className="tree-size">{fmtSize(entry.size)}</span><span className="tree-name"><WholeName name={entry.name}/></span></span>
             <RowActions>
               <button title="다운로드" aria-label="다운로드" onClick={() => downloadFile(full)}><WorkbenchIcon name="download" /></button>
               <button title="이름 변경" aria-label="이름 변경" onClick={() => doRename(full, entry.name, bump)}><WorkbenchIcon name="pencil" /></button>
@@ -98,7 +99,8 @@ function fmtSize(bytes: number) {
 
 // ── OS-like file operations (reuse existing REST endpoints) ──
 async function doRename(fullPath: string, name: string, onDone: () => void) {
-  const nn = window.prompt('새 이름', name)?.trim()
+  // The prompt's field is one short line; its message shows the name whole.
+  const nn = window.prompt(`새 이름\n\n지금 이름: ${name}`, name)?.trim()
   if (!nn || nn === name) return
   const parent = fullPath.slice(0, fullPath.length - name.length)  // keeps trailing '/'
   const res = await api.rename(fullPath, parent + nn)
