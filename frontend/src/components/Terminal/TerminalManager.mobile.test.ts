@@ -157,6 +157,35 @@ it('uses native scrolling in the actual mobile mount and keeps DOM stable during
   }finally{TM.destroy(id);container.remove()}
 })
 
+it('goes on with new output when the keyboard takes room, and holds it only for a reader who scrolled',async()=>{
+  const id='native-keyboard',inst=TM.create(id);instances.push(inst)
+  const container=document.createElement('div');document.body.append(container)
+  let height=500
+  Object.defineProperty(container,'clientWidth',{value:360});Object.defineProperty(container,'clientHeight',{get:()=>height})
+  // A browser keeps scrollTop when a view shrinks, stops it at the end, and tells of a move.
+  let top=0
+  Object.defineProperty(inst.el,'clientHeight',{get:()=>height});Object.defineProperty(inst.el,'scrollHeight',{value:1600})
+  Object.defineProperty(inst.el,'scrollTop',{get:()=>top,set(value:number){top=Math.max(0,Math.min(value,1600-height))}})
+  const scroll=(to:number)=>{inst.el.dispatchEvent(new Event('pointerdown'));inst.el.scrollTop=to;inst.el.dispatchEvent(new Event('scroll'))}
+  try{
+    TM.mountInto(id,container)
+    TM.writeSnapshot(id,source('FIRST'),160,40,true,1,true)
+    expect(top).toBe(1100)
+    height=300
+    expect(TM.isScrolledUp(id)).toBe(false)
+    TM.writeSnapshot(id,source('SECOND'),160,40,true,1,true)
+    expect(TM.getBufferText(id)).toContain('SECOND')
+    expect(top).toBe(1300)
+    height=200;TM.refit(id)   // an idle session: its last rows come back into view by themselves
+    expect(top).toBe(1400)
+    scroll(900)
+    TM.writeSnapshot(id,source('THIRD'),160,40,true,1,true)
+    expect([TM.isScrolledUp(id),TM.getBufferText(id).includes('THIRD'),top]).toEqual([true,false,900])
+    scroll(1400);height=100
+    expect(TM.isScrolledUp(id)).toBe(false)
+  }finally{TM.destroy(id);container.remove()}
+})
+
 it('reopens mobile history at the latest output even when DOM reattachment resets the offset',async()=>{
   const id='native-return',inst=TM.create(id);instances.push(inst)
   const old=document.createElement('div'),next=document.createElement('div')

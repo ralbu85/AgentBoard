@@ -36,7 +36,7 @@ test('phone Enter inserts a newline and Send submits the full draft once',async(
   const input=page.locator('textarea.input-textarea')
   await input.fill('first');await input.press('Enter');await input.pressSequentially('second')
   await expect(input).toHaveValue('first\nsecond');expect(sent).toHaveLength(0)
-  await page.getByRole('button',{name:'Send',exact:true}).click()
+  await page.getByRole('button',{name:'보내기',exact:true}).click()
   await expect.poll(()=>sent.length).toBe(1)
   expect(sent[0]).toMatchObject({text:'first\nsecond'})
 })
@@ -62,6 +62,14 @@ test('phone links retain their full destination across wrapped rows',async({page
   await expect(links.first()).toHaveAttribute('href','https://example.org/very/long/resource')
   expect(await page.evaluate(()=>(window as any).fixture.text())).toContain('curl --header    "한글 test" https://example.org/very/long/resource')
   expect(await page.evaluate(()=>(window as any).fixture.columns())).toBe('100')
+})
+
+test('phone goes on with new output when the keyboard takes room',async({page},info)=>{
+  test.skip(info.project.name!=='phone')
+  await page.setViewportSize({width:390,height:460})
+  await page.evaluate(()=>(window as any).fixture.update())
+  await expect.poll(()=>page.evaluate(()=>(window as any).fixture.text())).toContain('History 159 (updated)')
+  await expect.poll(()=>page.locator('.mobile-output-scroll').evaluate(el=>el.scrollHeight-el.clientHeight-el.scrollTop)).toBeLessThanOrEqual(2)
 })
 
 test('phone table borders align across font sizes and rotation with no second wrapping',async({page},info)=>{

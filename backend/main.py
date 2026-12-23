@@ -121,33 +121,35 @@ def _serve_index():
     )
 
 
+async def serve_spa(full_path: str, request: Request):
+    if full_path:
+        # Contain the resolved path under dist — `..`/encoded-slash traversal
+        # (e.g. /..%2f..%2fetc/passwd) would otherwise read arbitrary files
+        # unauthenticated, since this route has no auth dependency.
+        dist_root = _frontend_dist.resolve()
+        static = (_frontend_dist / full_path).resolve()
+        if static.is_file() and static.is_relative_to(dist_root):
+            mime = mimetypes.guess_type(str(static))[0] or "application/octet-stream"
+            # A font folder named with its version never changes, and a Korean
+            # page needs dozens of its pieces: fetch them once, not every load.
+            parts = static.relative_to(dist_root).parts
+            versioned = len(parts) > 2 and parts[0] == "fonts" and re.fullmatch(r"[a-z]+-\d+(\.\d+)+", parts[1])
+            headers = {"Cache-Control": "public, max-age=31536000, immutable" if versioned else "no-cache, must-revalidate"}
+            # The Hangul renderer's 29 MB of WebAssembly goes compressed (11 MB):
+            # the gateway compresses text types only.
+            if static.suffix == ".wasm" and "gzip" in request.headers.get("accept-encoding", ""):
+                headers["Content-Encoding"] = "gzip"
+                return Response(content=await asyncio.to_thread(_gzipped, static), media_type="application/wasm", headers=headers)
+            return Response(content=static.read_bytes(), media_type=mime, headers=headers)
+        # The Hangul editor's page is its own app: missing (not built here), the
+        # iframe must fail, not load this app inside itself.
+        if full_path.startswith("rhwp-studio/"):
+            return Response(status_code=404)
+    return _serve_index()
+
+
 if _frontend_dist.exists():
-    @app.get("/{full_path:path}")
-    async def serve_spa(full_path: str, request: Request):
-        if full_path:
-            # Contain the resolved path under dist — `..`/encoded-slash traversal
-            # (e.g. /..%2f..%2fetc/passwd) would otherwise read arbitrary files
-            # unauthenticated, since this route has no auth dependency.
-            dist_root = _frontend_dist.resolve()
-            static = (_frontend_dist / full_path).resolve()
-            if static.is_file() and static.is_relative_to(dist_root):
-                mime = mimetypes.guess_type(str(static))[0] or "application/octet-stream"
-                # A font folder named with its version never changes, and a Korean
-                # page needs dozens of its pieces: fetch them once, not every load.
-                parts = static.relative_to(dist_root).parts
-                versioned = len(parts) > 2 and parts[0] == "fonts" and re.fullmatch(r"[a-z]+-\d+(\.\d+)+", parts[1])
-                headers = {"Cache-Control": "public, max-age=31536000, immutable" if versioned else "no-cache, must-revalidate"}
-                # The Hangul renderer's 29 MB of WebAssembly goes compressed (11 MB):
-                # the gateway compresses text types only.
-                if static.suffix == ".wasm" and "gzip" in request.headers.get("accept-encoding", ""):
-                    headers["Content-Encoding"] = "gzip"
-                    return Response(content=await asyncio.to_thread(_gzipped, static), media_type="application/wasm", headers=headers)
-                return Response(content=static.read_bytes(), media_type=mime, headers=headers)
-            # The Hangul editor's page is its own app: missing (not built here), the
-            # iframe must fail, not load this app inside itself.
-            if full_path.startswith("rhwp-studio/"):
-                return Response(status_code=404)
-        return _serve_index()
+    app.get("/{full_path:path}")(serve_spa)
 
 
 def run():

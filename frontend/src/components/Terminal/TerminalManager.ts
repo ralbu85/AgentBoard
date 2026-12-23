@@ -7,6 +7,7 @@ import {handleCopyKey, isSidebarKey, writeClipboard} from './clipboard'
 import {reflowFrame, replaceFrameScreen, mobileHistoryTail, fitHistoryTables, type SourceFrame} from './reflow'
 import {NativeTerminalSelection} from './nativeSelection'
 import {MobileTerminalView} from './MobileTerminalView'
+import {BottomPin} from './bottomPin'
 import {XTERM_THEME} from './terminalTheme'
 import {useToasts} from '../../toasts'
 import { send } from '../../ws'
@@ -72,6 +73,7 @@ interface TermInstance {
   mobileHasLayout?: boolean
   mobileHistorySeam?: boolean
   mobileView?: MobileTerminalView
+  pin: BottomPin
   mobileHistory?: ReturnType<typeof mobileHistoryTail>
   nativeSelection?: NativeTerminalSelection
   nativeFrames?: {snapshot?:FrameArgs;screen?:FrameArgs;version?:number}
@@ -101,7 +103,7 @@ function pinBottom(t:TermInstance){
     t.term.scrollToBottom()
     // Short desktop split panes can clip the source screen outside xterm's
     // own history viewport. Both scroll surfaces must show the latest row.
-    t.el.scrollTop=t.el.scrollHeight
+    t.pin.bottom()
   }
 }
 
@@ -225,7 +227,7 @@ export function create(id: string): TermInstance {
   el.className = 'xterm-wrap'
   el.id = `xterm-${id}`
 
-  const inst: TermInstance = { id, term, searchAddon, el, opened: false }
+  const inst: TermInstance = { id, term, searchAddon, el, pin: new BottomPin(el), opened: false }
   terminals.set(id, inst)
   _touch(id)
   _evict()
@@ -238,7 +240,7 @@ export function open(id: string, container: HTMLElement) {
   if (!t.opened) {
     t.el.style.display = ''
     container.appendChild(t.el)
-    if(isMobile)t.mobileView=new MobileTerminalView(t.el)
+    if(isMobile)t.mobileView=new MobileTerminalView(t.el,t.pin)
     else t.term.open(t.el)
     t.opened = true
     t.el.addEventListener('pointerdown',()=>readingIntent(t),{passive:true})
@@ -377,6 +379,7 @@ export function refit(id: string) {
   const grid=grids.get(id)||{cols:CANONICAL_COLS,rows:CANONICAL_ROWS}
   const epoch=t.scrollEpoch
   const outerScroll=t.el.scrollTop
+  const scrolled=!t.followOnReveal&&isScrolledUp(id)   // before a new font size moves the rows
   const cell=t.mobileView?.measure(preferences.fontSize,preferences.lineHeight)||(t.term as any)._core?._renderService?.dimensions?.css?.cell
   const cellW=cell?.width
   if(!cellW)return
@@ -386,7 +389,7 @@ export function refit(id: string) {
     const cols=Math.max(2,Math.min(240,Math.floor(container.clientWidth/cellW)))
     if(grid.dynamic)requestViewport(id,cols)
     if(t.term.cols!==cols){
-      const scrolled=!t.followOnReveal&&isScrolledUp(id),position=t.term.buffer.active.viewportY
+      const position=t.term.buffer.active.viewportY
       t.term.resize(cols,t.term.rows)
       if(t.snapshot!==undefined&&!t.needsSnapshot){
         const data=t.screen===undefined?t.snapshot:replaceFrameScreen(t.snapshot,t.screen,grid.rows)
@@ -400,6 +403,8 @@ export function refit(id: string) {
     t.el.dataset.rows=String(t.term.rows)
     t.el.dataset.sourceRows=String(grid.rows)
     t.el.dataset.scale='1'
+    // The keyboard or a taller input box took the last rows out of view.
+    if(!scrolled)pinBottom(t)
     return
   }
   if(grid.dynamic){
@@ -414,7 +419,7 @@ export function refit(id: string) {
   if(fit<grid.cols*0.9){
     const cols=Math.max(20,fit),rows=Math.max(1,Math.floor(container.clientHeight/cell.height))
     if(t.paneCols!==cols||t.term.cols!==cols||t.term.rows!==rows){
-      const follow=!!t.followOnReveal||!isScrolledUp(id)
+      const follow=!scrolled
       t.paneCols=cols;t.paneHistory=undefined;t.painted=undefined;t.sourceTop=0
       t.term.resize(cols,rows)
       _paintPane(t,follow)
@@ -431,11 +436,11 @@ export function refit(id: string) {
   if(leftPane){t.paneCols=undefined;t.paneHistory=undefined;t.painted=undefined;t.paneStale=false}
   const scale=viewportScale(container.clientWidth,grid.cols*cellW,true)
   const scaleChanged=t.el.dataset.scale!==undefined&&Number(t.el.dataset.scale)!==scale
-  const followOutput=!!t.followOnReveal||!isScrolledUp(id),scrollPosition=t.term.buffer.active.viewportY
+  const scrollPosition=t.term.buffer.active.viewportY
   const preserveZoomScroll=scaleChanged&&!t.needsSnapshot
   const rows=viewportRows(container.clientHeight,cell.height,scale,grid.rows,!isMobile&&!!grid.fullRows)
   if(leftPane||t.term.cols!==grid.cols||t.term.rows!==rows){
-    const scrolled=!t.followOnReveal&&isScrolledUp(id),position=t.term.buffer.active.viewportY
+    const position=t.term.buffer.active.viewportY
     t.term.resize(grid.cols,rows)
     // Rebuild from applied frames so extra rows contain history, not duplicates.
     const snapshot=t.snapshot,latest=t.screen
@@ -456,9 +461,10 @@ export function refit(id: string) {
   // A new grid needs its fresh snapshot to choose the position instead.
   if(preserveZoomScroll)requestAnimationFrame(()=>{
     if(terminals.get(id)!==t||t.scrollEpoch!==epoch||Number(t.el.dataset.scale)!==scale||t.needsSnapshot||grids.get(id)?.version!==grid.version)return
-    if(followOutput)pinBottom(t)
+    if(!scrolled)pinBottom(t)
     else {t.term.scrollToLine(scrollPosition);t.el.scrollTop=outerScroll}
   })
+  else if(!scrolled)pinBottom(t)
 }
 
 // The session's output re-wrapped to a narrower desktop pane, as a phone shows
@@ -571,7 +577,7 @@ export function isScrolledUp(id?: string) {
   if (!t?.opened) return false
   if(t.mobileView)return t.mobileView.scrolledUp
   const buf = t.term.buffer.active
-  return buf.viewportY < buf.baseY || t.el.scrollHeight-t.el.clientHeight-t.el.scrollTop>2
+  return buf.viewportY < buf.baseY || t.pin.left
 }
 
 // \x1b[3J trims xterm's scrollback, \x1b[2J clears the visible rows,
@@ -612,7 +618,7 @@ function _renderMobileSnapshot(t:TermInstance,data:SourceFrame,follow=true,posit
     return
   }
   t.term.write('\x1b[0m\x1b[3J\x1b[2J\x1b[H'+frame.data,()=>{
-    if(follow){t.term.scrollToBottom();t.el.scrollTop=t.el.scrollHeight}
+    if(follow){t.term.scrollToBottom();t.pin.bottom()}
     else {t.term.scrollToLine(position);t.el.scrollTop=scrollTop}
   })
 }
@@ -702,7 +708,7 @@ function _writeScreen(t:TermInstance,data:SourceFrame){
       _renderMobileSnapshot(t,t.snapshot===undefined?data:replaceFrameScreen(t.snapshot,data,sourceRows))
     }else {
       t.term.write('\x1b[0m\x1b[1;1H\x1b[J'+frame.data,()=>{
-        if(!t.nativeSelection?.locked){t.term.scrollToBottom();t.el.scrollTop=t.el.scrollHeight}
+        if(!t.nativeSelection?.locked){t.term.scrollToBottom();t.pin.bottom()}
       })
     }
     return

@@ -309,6 +309,19 @@ describe('session navigation',()=>{
     expect(TM.isScrolledUp(inst.id)).toBe(false)
   })
 
+  it('goes on with new output when a taller input box takes rows of a short pane',async()=>{
+    const inst=makeOpened('short-shrink'),container=document.createElement('div')
+    let height=300,top=0
+    Object.defineProperty(inst.el,'clientHeight',{get:()=>height});Object.defineProperty(inst.el,'scrollHeight',{value:600})
+    Object.defineProperty(inst.el,'scrollTop',{get:()=>top,set(value:number){top=Math.max(0,Math.min(value,600-height))}})
+    TM.mountInto(inst.id,container)
+    TM.writeSnapshot(inst.id,lines('latest',150));await flush(inst)
+    height=200
+    TM.writeSnapshot(inst.id,lines('new',180));await flush(inst)
+    expect(bufText(inst)).toContain('new-180')
+    expect(top).toBe(400)
+  })
+
   it('reopens a retained terminal at its latest output and catches up deferred history',async()=>{
     const inst=makeOpened('return-latest')
     const old=document.createElement('div'),next=document.createElement('div')

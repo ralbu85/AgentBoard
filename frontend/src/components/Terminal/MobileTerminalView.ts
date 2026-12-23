@@ -1,5 +1,6 @@
 import {plainText,AnsiStyle,textWidth,textGraphemes} from './terminalText'
 import type {CopyRow} from './reflow'
+import {BottomPin} from './bottomPin'
 import {selectedSource,textLinks} from './mobileCopy'
 import {isMobileTableRow} from './mobileTables'
 import {TERMINAL_BACKGROUND,TERMINAL_COLORS,TERMINAL_FOREGROUND} from './terminalTheme'
@@ -83,7 +84,7 @@ export class MobileTerminalView {
     const text=selectedSource(range,this.nodes,this.copies)
     if(text!==null){event.clipboardData.setData('text/plain',text);event.preventDefault()}
   }
-  constructor(readonly root:HTMLElement){
+  constructor(readonly root:HTMLElement,private readonly pin=new BottomPin(root)){
     root.classList.add('mobile-output-scroll')
     this.content.className='mobile-terminal-text'
     this.content.setAttribute('aria-label','터미널 출력')
@@ -108,9 +109,9 @@ export class MobileTerminalView {
   }
   invalidateMeasure(){this.metrics=undefined}
   get text(){return this.copies.filter((row,i)=>i===0||row.source!==this.copies[i-1].source).map(row=>row.source.text).join('\n').replace(/\n+$/,'')}
-  get scrolledUp(){return this.root.scrollHeight-this.root.clientHeight-this.root.scrollTop>2}
+  get scrolledUp(){return this.pin.left}
   get firstVisibleLine(){return Math.max(0,Math.floor(this.root.scrollTop/(this.fontSize*this.lineHeight)))}
-  bottom(){this.root.scrollTop=this.root.scrollHeight}
+  bottom(){this.pin.bottom()}
   page(up:boolean){this.root.scrollBy?.({top:(up?-1:1)*this.root.clientHeight*.85,behavior:'smooth'})}
   render(lines:string[],cursor:Cursor|undefined,follow:boolean,copyRows?:CopyRow[]){
     const scroll=this.root.scrollTop
