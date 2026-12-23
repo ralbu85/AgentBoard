@@ -1,7 +1,7 @@
 import {act,createElement} from 'react'
 import {createRoot,type Root} from 'react-dom/client'
 import {afterEach,beforeEach,expect,it,vi} from 'vitest'
-import {ConversationView,conversationHtml,conversationItems} from './ConversationView'
+import {ConversationView,conversationHtml,conversationItems,toolCounts} from './ConversationView'
 
 let container:HTMLDivElement,root:Root
 beforeEach(()=>{
@@ -89,4 +89,27 @@ it('folds the tool runs between two messages into one line, marked by how they e
     {id:'5:0',kind:'tool',tool:'t3',name:'Edit',summary:'/a.py',timestamp:''},
   ])
   expect(items.map(i=>i.kind==='tools'?i.runs.map(r=>`${r.name}:${r.result?r.result.error?'failed':'ok':'running'}`):i.entry.text)).toEqual(['a',['Bash:failed','Read:running'],'b',['Edit:running']])
+})
+it('shows what the agent says between its steps, lists the steps of the turn being read and counts earlier ones',async()=>{
+  let at=0
+  const add=(fields:object)=>({id:`${at++}:0`,timestamp:'',...fields})
+  const run=(name:string,summary:string,error=false)=>{const tool=`t${at}`;return [add({kind:'tool',tool,name,summary}),add({kind:'result',tool,error})]}
+  const entries=[
+    add({kind:'message',role:'user',text:'첫 요청'}),...run('Bash','ls'),...run('Read','/a.py'),...run('Bash','npm test',true),add({kind:'message',role:'assistant',text:'첫 답'}),
+    add({kind:'message',role:'user',text:'둘째 요청'}),add({kind:'note',text:'`a.py`부터 봅니다.'}),...run('Read','/a.py'),...run('Edit','/b.py'),
+    add({kind:'note',text:'이제 돌려 봅니다.'}),...Array.from({length:13},(_,i)=>run('Bash',`step ${i}`,i===1)).flat(),add({kind:'message',role:'assistant',text:'둘째 답'}),
+    add({kind:'notice',text:'여기서 중단했습니다.'}),
+  ]
+  vi.stubGlobal('fetch',vi.fn(async()=>({ok:true,status:200,json:async()=>({available:true,source:'claude:a',provider:'claude',entries,choices:[],before:null,end:999})})))
+  await act(async()=>root.render(createElement(ConversationView,{sessionId:'1'})))
+  const lines=()=>[...container.querySelector('.conversation-column')!.children].map(el=>el.matches('.conversation-tools')
+    ?[...el.querySelectorAll('.conversation-tool-line')].map(line=>[...line.querySelectorAll('.conversation-tool-name,.conversation-tool-summary')].map(part=>part.textContent).filter(Boolean).join(' '))
+    :el.textContent!.trim())
+  const steps=Array.from({length:13},(_,i)=>`Bash step ${i}`)
+  expect(lines()).toEqual(['첫 요청','도구 3개1개 실패 · Bash 2 · Read 1','첫 답',
+    '둘째 요청','a.py부터 봅니다.',['Read /a.py','Edit /b.py'],'이제 돌려 봅니다.',['앞의 3개 더 보기 1개 실패',...steps.slice(3)],'둘째 답','여기서 중단했습니다.'])
+  expect([...container.querySelectorAll('.conversation-message.note')].map(el=>el.querySelector('code')?.textContent||'')).toEqual(['a.py',''])
+  await act(async()=>([...container.querySelectorAll('button')].find(b=>b.textContent?.startsWith('앞의'))!).click())
+  expect(lines()[7]).toEqual(steps)
+  expect(toolCounts([{name:'Read'},{name:'Bash'},{name:'Bash'}])).toBe('Bash 2 · Read 1')
 })

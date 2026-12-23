@@ -88,8 +88,9 @@ def claude(role, content, **extra):
 def test_claude_shows_messages_tool_runs_commands_and_compactions_but_never_reasoning(tmp_path):
     path = write(tmp_path/'claude.jsonl', [
         claude('user', 'Fix the tests'),
-        claude('assistant', [{'type': 'thinking', 'thinking': 'private'}, {'type': 'text', 'text': 'Running them.'},
-                             {'type': 'tool_use', 'id': 'toolu_1', 'name': 'Bash', 'input': {'command': 'npm test\n--silent', 'description': 'x'}}]),
+        claude('assistant', [{'type': 'thinking', 'thinking': '', 'signature': 'private'}, {'type': 'redacted_thinking', 'data': 'private'},
+                             {'type': 'text', 'text': 'Running them.'},
+                             {'type': 'tool_use', 'id': 'toolu_1', 'name': 'Bash', 'input': {'command': 'npm test\n--silent'}}]),
         claude('user', [{'type': 'tool_result', 'tool_use_id': 'toolu_1', 'is_error': True, 'content': 'failed'}]),
         claude('user', 'child', isSidechain=True),
         claude('user', 'injected', isMeta=True),
@@ -108,6 +109,74 @@ def test_claude_shows_messages_tool_runs_commands_and_compactions_but_never_reas
         {'kind': 'output', 'text': 'Compacted'},
         {'kind': 'compact'},
     ]
+
+
+def test_a_tool_line_says_what_the_run_is_for():
+    line = c._summary
+    assert line('Bash', {'command': 'cd /w && S=/tmp/x python run.py', 'description': 'Score the held-out\ntables'}) == 'Score the held-out tables'
+    assert line('run_command', json.dumps({'CommandLine': 'ls', 'toolSummary': 'List'})) == 'List'
+    assert line('Read', {'file_path': '/workspace/BALAB_Prof/paper/sections/ch2.tex', 'limit': 3}) == '…/sections/ch2.tex'
+    assert line('Read', {'file_path': '/project/a.py'}) == '/project/a.py'
+    plan = [{'title': 'Read', 'status': 'done'}, {'title': 'Fix', 'status': 'in_progress'}, {'title': 'Test', 'status': 'pending'}]
+    assert line('update_steps', {'steps': plan}) == '1/3 · Fix'
+    assert line('update_steps', {'steps': [{**step, 'status': 'done'} for step in plan]}) == '3/3'
+    assert line('AskUserQuestion', {'questions': [{'question': '어느 쪽으로 할까요?', 'header': '방식', 'options': []}]}) == '어느 쪽으로 할까요?'
+    assert line('memory_read', {'path': ['/repos/a.md', '/repos/one/two/three/b.md']}) == '/repos/a.md …/three/b.md'
+    assert line('shell', {'command': ['bash', '-lc', 'ls'], 'workdir': '/w'}) == 'bash -lc ls'
+    assert line('memory_list', {}) == line('x', {'a': 1, 'b': [], 'c': None}) == ''
+
+
+def test_words_typed_while_the_agent_works_stand_where_they_reached_it(tmp_path):
+    def typed(prompt, **fields):
+        return {'type': 'attachment', 'timestamp': '2026-12-15T10:37:00Z', 'attachment': {'type': 'queued_command', 'prompt': prompt}, **fields}
+    path = write(tmp_path/'claude.jsonl', [claude('user', '고쳐줘'),
+        claude('assistant', [{'type': 'tool_use', 'id': 't1', 'name': 'Bash', 'input': {'command': 'ls'}}]),
+        claude('user', [{'type': 'tool_result', 'tool_use_id': 't1', 'content': 'x'}]),
+        typed('표도 같이 봐줘'), typed([{'type': 'text', 'text': '이 그림처럼'}, {'type': 'image', 'source': {}}]),
+        typed('<task-notification><summary>Background command finished</summary></task-notification>'),
+        typed('for a subagent', isSidechain=True), {'type': 'attachment', 'attachment': {'type': 'date', 'date': '2026-12-15'}},
+        claude('assistant', [{'type': 'text', 'text': '표도 고쳤습니다.'}])])
+    assert [(e['kind'], e.get('role'), e.get('text')) for e in c.transcript(path, 'claude')['entries'][3:]] == [
+        ('message', 'user', '표도 같이 봐줘'), ('message', 'user', '이 그림처럼'), ('message', 'user', '*(이미지)*'),
+        ('notice', None, 'Background command finished'), ('message', 'assistant', '표도 고쳤습니다.')]
+
+
+def test_a_record_in_a_shape_unknown_here_shows_nothing_and_stops_nothing():
+    odd = [None, 1, True, 'x', [], [1], [None], {}, {'type': 'new'}, [{'type': 'new'}], [{'type': 'text'}], [{'type': 'thinking', 'thinking': 5}]]
+    for value in odd:
+        for item in ({'type': 'user', 'message': value}, {'type': 'attachment', 'attachment': value}, value,
+                     *({'type': kind, 'message': {'role': kind, 'content': value}} for kind in ('user', 'assistant') if value != 'x'),
+                     {'type': 'attachment', 'attachment': {'type': 'queued_command', 'prompt': value if value != 'x' else None}}):
+            assert c.entries(item, 'claude', 0) == []
+        for item in ({'type': 'response_item', 'payload': value}, {'type': 'response_item', 'payload': {'type': 'message', 'role': 'user', 'content': value}}):
+            assert c.entries(item, 'codex', 0) == []
+
+
+def test_an_interruption_is_a_notice_not_something_the_reader_said(tmp_path):
+    path = write(tmp_path/'claude.jsonl', [claude('user', '고쳐줘'),
+        claude('assistant', [{'type': 'tool_use', 'id': 't1', 'name': 'Bash', 'input': {'command': 'ls'}}]),
+        claude('user', [{'type': 'tool_result', 'tool_use_id': 't1', 'content': 'x', 'is_error': True}]),
+        claude('user', [{'type': 'text', 'text': '[Request interrupted by user for tool use]'}]),
+        claude('user', '[Request interrupted by user] 라고 뜨는데 왜지?')])
+    found = c.transcript(path, 'claude')['entries']
+    assert [(e['kind'], e.get('role')) for e in found] == [('message', 'user'), ('tool', None), ('result', None), ('notice', None), ('message', 'user')]
+    assert found[-1]['text'] == '[Request interrupted by user] 라고 뜨는데 왜지?'
+
+
+def test_what_claude_says_between_its_tool_runs_is_shown(tmp_path):
+    # They come as a thinking block with text; the reasoning before them is a blank one.
+    said = ['시험 파일을 먼저 읽겠습니다.', '원인은 `a.py`의 단위입니다. 고치겠습니다.']
+    path = write(tmp_path/'claude.jsonl', [claude('user', '고쳐줘')] + [row for i, note in enumerate(said) for row in (
+        claude('assistant', [{'type': 'thinking', 'thinking': '', 'signature': 's'}]),
+        claude('assistant', [{'type': 'thinking', 'thinking': note + '\n\n', 'signature': 's'}]),
+        claude('assistant', [{'type': 'tool_use', 'id': f't{i}', 'name': 'Bash', 'input': {'command': 'ls'}}]),
+        claude('user', [{'type': 'tool_result', 'tool_use_id': f't{i}', 'content': ''}]))]
+        + [claude('assistant', [{'type': 'text', 'text': '고쳤습니다.'}])])
+    page = c.transcript(path, 'claude')
+    assert [e.get('text') or e['kind'] for e in page['entries']] == ['고쳐줘', said[0], 'tool', 'result', said[1], 'tool', 'result', '고쳤습니다.']
+    assert [e['text'] for e in page['entries'] if e['kind'] == 'note'] == said
+    # A page still holds so many messages; the notes between them come along.
+    assert [e.get('text') or e['kind'] for e in c.transcript(path, 'claude', limit=1)['entries']] == ['고쳤습니다.']
 
 
 def test_tool_details_are_read_only_when_opened(tmp_path):

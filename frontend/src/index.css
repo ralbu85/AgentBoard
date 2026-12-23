@@ -2406,6 +2406,8 @@ body.resizing-doc .leaf-pane iframe { pointer-events:none; }
 .conversation-message { min-width:0; margin-bottom:20px; }
 .conversation-message.role-user { display:flex; justify-content:flex-end; max-width:var(--measure); }
 .conversation-message.role-user > .conversation-message-body { min-width:0; max-width:85%; padding:9px 14px; border-radius:14px 14px 4px 14px; background:var(--bg-tertiary); }
+/* What the agent says between its steps: quieter than its answer, and close to the steps it leads to. */
+.conversation-message.note { margin-bottom:8px; color:var(--text-secondary); }
 .conversation-message-body { font-size:var(--fs-content); line-height:1.7; overflow-wrap:break-word; user-select:text; -webkit-user-select:text; }
 /* The reset leaves blocks no margin, so paragraphs ran into each other. */
 .conversation-message-body :where(p, ul, ol, pre, blockquote, hr, .conversation-table) { margin:0 0 .8em; }
@@ -2442,7 +2444,7 @@ body.resizing-doc .leaf-pane iframe { pointer-events:none; }
 .conversation-tool-group.running > .conversation-tool-line .conversation-tool-mark { color:var(--st-working); }
 .conversation-tool.failed > .conversation-tool-line .conversation-tool-mark, .conversation-tool-group.failed > .conversation-tool-line .conversation-tool-mark { color:var(--red); }
 .conversation-tool-name { flex:0 0 auto; font-weight:600; color:var(--text-secondary); }
-.conversation-tool-summary { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-family:var(--font-mono); font-size:var(--fs-xs); }
+.conversation-tool-summary { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .conversation-tool-detail { margin:4px 0 8px 22px; }
 .conversation-tool-detail pre { max-height:320px; overflow:auto; margin:0 0 6px; padding:8px 10px; border-radius:var(--radius); background:var(--bg-code); font-size:var(--fs-xs); white-space:pre-wrap; overflow-wrap:anywhere; }
 .conversation-tool-detail pre.failed { border-left:3px solid var(--red); }

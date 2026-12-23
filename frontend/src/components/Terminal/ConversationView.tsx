@@ -6,13 +6,14 @@ import {conversationMarkdown,putMath} from './conversationMarkdown'
 // An agent's conversation from its own transcript: paragraphs, tables and code
 // as written, laid out at this device's width (the terminal only has rows the
 // agent already broke at the session's width).
-interface Entry {id:string;kind:'message'|'tool'|'result'|'command'|'output'|'notice'|'compact';role?:'user'|'assistant';text?:string;name?:string;summary?:string;tool?:string;error?:boolean;timestamp:string}
+interface Entry {id:string;kind:'message'|'note'|'tool'|'result'|'command'|'output'|'notice'|'compact';role?:'user'|'assistant';text?:string;name?:string;summary?:string;tool?:string;error?:boolean;timestamp:string}
 interface Choice {key:string;provider:string;id:string;timestamp:string}
 interface Page {available:boolean;source?:string;binding?:string;provider?:string;entries:Entry[];choices:Choice[];before:number|null;end?:number|null;reset?:boolean;reason?:string;limited?:boolean}
 interface ToolRun extends Entry {result?:Entry}
 type Item = {kind:'entry';entry:Entry} | {kind:'tools';id:string;runs:ToolRun[]}
 
 const POLL = 2000
+const RECENT = 10
 const PROVIDERS: Record<string, string> = {claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity'}
 const order=(id:string)=>{const [offset,index]=id.split(':').map(Number);return offset*1000+(index||0)}
 
@@ -64,6 +65,16 @@ export function conversationItems(entries:Entry[]):Item[]{
   return items
 }
 
+/** Where the latest request stands: the tool runs after it are the turn being read. */
+export const latestRequest=(items:Item[])=>items.reduce((at,item,i)=>item.kind==='entry'&&(item.entry.kind==='command'||item.entry.role==='user')?i:at,-1)
+
+/** What a folded line holds, by tool: "Bash 14 · Read 5 · Edit 3". */
+export function toolCounts(runs:{name?:string}[]):string{
+  const counts=new Map<string,number>()
+  for(const run of runs)counts.set(run.name||'',(counts.get(run.name||'')||0)+1)
+  return [...counts].sort((a,b)=>b[1]-a[1]).map(([name,count])=>`${name} ${count}`).join(' · ')
+}
+
 const mark=(run:ToolRun)=>!run.result?'…':<WorkbenchIcon name={run.result.error?'close':'check'}/>
 
 function ToolLine({run,detail}:{run:ToolRun;detail:(run:ToolRun)=>Promise<{input:string;output:string;error:boolean;done:boolean}>}){
@@ -88,16 +99,27 @@ function ToolLine({run,detail}:{run:ToolRun;detail:(run:ToolRun)=>Promise<{input
   </li>
 }
 
-function ToolGroup({runs,detail}:{runs:ToolRun[];detail:(run:ToolRun)=>Promise<{input:string;output:string;error:boolean;done:boolean}>}){
+function ToolGroup({runs,latest,detail}:{runs:ToolRun[];latest:boolean;detail:(run:ToolRun)=>Promise<{input:string;output:string;error:boolean;done:boolean}>}){
   const [open,setOpen]=useState(false)
-  const failed=runs.filter(run=>run.result?.error).length,running=runs.some(run=>!run.result)
-  if(runs.length===1)return <ul className="conversation-tools"><ToolLine run={runs[0]} detail={detail}/></ul>
-  const last=runs[runs.length-1]
+  const failures=(some:ToolRun[])=>some.filter(run=>run.result?.error).length
+  // The turn being read shows its steps; one folded line would name none of them but the last.
+  if(latest||runs.length===1){
+    const first=open?0:Math.max(0,runs.length-RECENT),missed=failures(runs.slice(0,first))
+    return <ul className="conversation-tools">
+      {first>0&&<li><button className="conversation-tool-line" onClick={()=>setOpen(true)}>
+        <span className="conversation-tool-mark"><WorkbenchIcon name="chevron-up"/></span>
+        <span className="conversation-tool-name">앞의 {first}개 더 보기</span>
+        <span className="conversation-tool-summary">{missed?`${missed}개 실패`:''}</span>
+      </button></li>}
+      {runs.slice(first).map(run=><ToolLine key={run.id} run={run} detail={detail}/>)}
+    </ul>
+  }
+  const failed=failures(runs),running=runs.some(run=>!run.result)
   return <div className={`conversation-tool-group${failed?' failed':''}${running?' running':''}`}>
     <button className="conversation-tool-line" aria-expanded={open} onClick={()=>setOpen(!open)}>
       <span className="conversation-tool-mark">{running?'…':<WorkbenchIcon name={failed?'close':'check'}/>}</span>
       <span className="conversation-tool-name">도구 {runs.length}개</span>
-      <span className="conversation-tool-summary">{failed?`${failed}개 실패 · `:''}{open?'':`${last.name} ${last.summary||''}`}</span>
+      <span className="conversation-tool-summary">{failed?`${failed}개 실패 · `:''}{toolCounts(runs)}</span>
     </button>
     {open&&<ul className="conversation-tools">{runs.map(run=><ToolLine key={run.id} run={run} detail={detail}/>)}</ul>}
   </div>
@@ -203,7 +225,7 @@ export function ConversationView({sessionId,onUnavailable}:{sessionId:string;onU
     const data=await response.json();if(!response.ok)throw Error(data.detail||'불러오지 못했습니다.')
     return data
   }
-  const items=useMemo(()=>conversationItems(page?.entries||[]),[page?.entries])
+  const items=useMemo(()=>conversationItems(page?.entries||[]),[page?.entries]),request=latestRequest(items)
   return <div className="conversation-view">
     {(error||page?.limited||pick||page&&!page.available)&&<div className="conversation-controls">
       {error&&<p role="alert" className="conversation-notice">{error}</p>}
@@ -220,9 +242,10 @@ export function ConversationView({sessionId,onUnavailable}:{sessionId:string;onU
     <div className="conversation-scroll" ref={area} onScroll={()=>{const bottom=atBottom();follow.current=bottom;setAway(!bottom);if(bottom)setNewer(false)}}><div className="conversation-column">
       {page?.before!=null&&<button className="btn conversation-previous" disabled={loading} onClick={()=>void previous()}>이전 대화 불러오기</button>}
       {page?.available&&!items.length&&<p className="conversation-notice">아직 표시할 메시지가 없습니다.</p>}
-      {items.map(item=>item.kind==='tools'
-        ?<ToolGroup key={item.id} runs={item.runs} detail={detail}/>
+      {items.map((item,i)=>item.kind==='tools'
+        ?<ToolGroup key={item.id} runs={item.runs} latest={i>request} detail={detail}/>
         :item.entry.kind==='message'?<article key={item.entry.id} className={`conversation-message role-${item.entry.role}`}><MessageBody text={item.entry.text||''}/></article>
+        :item.entry.kind==='note'?<article key={item.entry.id} className="conversation-message note"><MessageBody text={item.entry.text||''}/></article>
         :item.entry.kind==='command'?<p key={item.entry.id} className="conversation-command"><code>{item.entry.text}</code></p>
         :item.entry.kind==='output'?<pre key={item.entry.id} className="conversation-output">{item.entry.text}</pre>
         :item.entry.kind==='compact'?<p key={item.entry.id} className="conversation-divider">이전 대화를 요약했습니다</p>

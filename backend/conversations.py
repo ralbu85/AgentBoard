@@ -132,12 +132,43 @@ def source_key(path: Path, provider: str):
 # slash command ran, its output, shell-mode input and background notices.
 TAGGED = re.compile(r'\s*<(command-name|local-command-stdout|local-command-caveat|bash-input|bash-stdout|bash-stderr|task-notification|system-reminder)>(.*?)</\1>', re.S)
 CODEX_CONTEXT = ('<environment_context>', '<user_instructions>', '<INSTRUCTIONS>', '# AGENTS.md', '<turn_aborted>')
+INTERRUPTED = re.compile(r'\s*\[Request interrupted by user( for tool use)?\]\s*')
 ANSI = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]')
 OUTPUT_LIMIT = 4000
 
 
+def _place(path: str):
+    """A long path by its end, where the name is: a line cut at its width kept only the front."""
+    parts = path.split('/')
+    return '…/' + '/'.join(parts[-2:]) if len(parts) > 4 else path
+
+
+def _plan(value: dict):
+    """A plan's update: how far it has come and the step under way ("2/4 · Run the benchmark")."""
+    steps = next((v for v in value.values() if isinstance(v, list) and v
+                  and all(isinstance(step, dict) and 'status' in step for step in v)), None)
+    if not steps:
+        return ''
+    now = next((step for step in steps if step['status'] == 'in_progress'), {})
+    title = next((now[key] for key in ('title', 'content', 'step') if isinstance(now.get(key), str)), '')
+    return f"{sum(step['status'] in ('done', 'completed') for step in steps)}/{len(steps)}" + (f' · {title}' if title else '')
+
+
+def _words(value):
+    """The first words in a run's arguments, however deep they stand: a question put to the reader."""
+    if isinstance(value, str):
+        return value.strip()
+    inside = value.values() if isinstance(value, dict) else value if isinstance(value, list) else ()
+    return next((words for words in map(_words, inside) if words), '')
+
+
+NAMES = ('file_path', 'path', 'notebook_path')
+TELLING = ('description', 'toolsummary', 'command', 'cmd', 'commandline', *NAMES, 'pattern', 'query', 'url', 'prompt', 'skill')
+
+
 def _summary(name: str, value):
-    """One line naming what a tool run acted on: its command, file, query or address."""
+    """One line for a tool run: what it is for in the agent's own words when it gave
+    them, else what it acted on (its command, file, query or address)."""
     if isinstance(value, str):
         try:
             value = json.loads(value)
@@ -145,12 +176,13 @@ def _summary(name: str, value):
             pass
     if isinstance(value, dict):
         named = {str(key).lower(): item for key, item in value.items()}
-        for key in ('command', 'cmd', 'commandline', 'file_path', 'path', 'notebook_path', 'pattern', 'query', 'url', 'description', 'prompt', 'skill'):
-            if isinstance(named.get(key), str) and named[key].strip():
-                value = named[key]
+        for key in TELLING:
+            said = [named[key]] if isinstance(named.get(key), str) else named.get(key)
+            if isinstance(said, list) and all(isinstance(part, str) for part in said) and ''.join(said).strip():
+                value = ' '.join(_place(part) if key in NAMES else part for part in said)
                 break
         else:
-            value = next((v for v in value.values() if isinstance(v, str) and v.strip()), '')
+            value = _plan(value) or _words(value)
     if isinstance(value, list):
         value = ' '.join(str(part) for part in value)
     text = ' '.join(str(value).split())
@@ -159,6 +191,8 @@ def _summary(name: str, value):
 
 def _user_text(text: str, entry):
     """A user turn's text, with what Claude Code added shown as such."""
+    if INTERRUPTED.fullmatch(text):
+        return [entry(kind='notice', text='여기서 중단했습니다.')]
     found = list(TAGGED.finditer(text))
     if not found:
         return [entry(kind='message', role='user', text=text)] if text.strip() else []
@@ -182,8 +216,9 @@ def _user_text(text: str, entry):
 
 
 def entries(item, provider: str, offset: int):
-    """What one transcript record shows: messages, tool runs and how they
-    ended, commands, notices and compactions. Reasoning is never shown."""
+    """What one transcript record shows: messages, the agent's notes between
+    tool runs, tool runs and how they ended, commands, notices and
+    compactions. Reasoning is never shown."""
     if not isinstance(item, dict):
         return []
     timestamp = str(item.get('timestamp', ''))[:40]
@@ -217,7 +252,8 @@ def entries(item, provider: str, offset: int):
             role = body.get('role')
             if role not in ('user', 'assistant') or body.get('channel') in ('analysis', 'summary'):
                 return []
-            text = '\n'.join(p['text'] for p in body.get('content') or [] if isinstance(p, dict)
+            content = body.get('content')
+            text = '\n'.join(p['text'] for p in (content if isinstance(content, list) else []) if isinstance(p, dict)
                              and p.get('type') in ('input_text', 'output_text', 'text') and isinstance(p.get('text'), str))
             if not text.strip() or role == 'user' and text.lstrip().startswith(CODEX_CONTEXT):
                 return []
@@ -230,6 +266,10 @@ def entries(item, provider: str, offset: int):
             return [entry(kind='result', tool=str(body.get('call_id') or ''), error=False)]
         return []
 
+    # What the reader typed while the agent worked reaches it as an attachment, in the middle of its turn.
+    queued = item.get('attachment') if item.get('type') == 'attachment' else None
+    if isinstance(queued, dict) and queued.get('type') == 'queued_command':
+        item = {**item, 'type': 'user', 'message': {'role': 'user', 'content': queued.get('prompt')}}
     if item.get('type') not in ('user', 'assistant') or item.get('isSidechain') or item.get('isMeta'):
         return []
     if item.get('isCompactSummary'):
@@ -250,6 +290,9 @@ def entries(item, provider: str, offset: int):
                 out += _user_text(part['text'], entry)
             elif part['text'].strip():
                 out.append(entry(kind='message', role=role, text=part['text']))
+        elif kind == 'thinking' and isinstance(part.get('thinking'), str) and part['thinking'].strip():
+            # A progress update: words for the reader between tool runs. Reasoning comes as a blank one.
+            out.append(entry(kind='note', text=part['thinking'].strip()))
         elif kind == 'image':
             out.append(entry(kind='message', role=role, text='*(이미지)*'))
         elif kind == 'tool_use':

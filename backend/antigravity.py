@@ -128,8 +128,10 @@ def _call(data):
 
 def step(idx: int, kind: int, status: int, payload: bytes):
     """What one step says, as plain values. Reasoning (the response's field 3)
-    is never read."""
+    is never read. One whose bytes can't be followed says nothing more."""
     out = {'idx': idx, 'kind': kind, 'final': status in FINAL, 'timestamp': ''}
+    if kind == TOOL:
+        out |= {'call': _call(None), 'output': '', 'error': status in (6, 7)}
     try:
         out['timestamp'] = iso(field(payload, 5, 1, 1))
         if kind == USER:
@@ -144,7 +146,7 @@ def step(idx: int, kind: int, status: int, payload: bytes):
             out['output'] = output.replace('\r\n', '\n')
             # A command that exits non-zero is still a finished step.
             code = EXIT.search(output[:400])
-            out['error'] = status in (6, 7) or bool(code and code[1] != '0')
+            out['error'] |= bool(code and code[1] != '0')
     except (ValueError, IndexError):
         pass
     return out

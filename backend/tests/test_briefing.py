@@ -121,6 +121,8 @@ def test_a_tool_with_nothing_after_it_is_what_runs_or_waits(tmp_path):
     path = rows(tmp_path / 'u.jsonl', [user('첫 요청'), agent(text('답')), user('[Request interrupted by user]'), user('다시 해줘')])
     assert b.last_turn(path, 'claude') == {'request': '다시 해줘', 'request_at': b.task_titles.timestamp('2026-12-21T07:00:00Z'),
                                           'reply': '', 'reply_at': 0, 'pending': ''}
+    path = rows(tmp_path / 'v.jsonl', [user('첫 요청'), agent(text('답')), user('[Request interrupted by user]')])
+    assert b.last_turn(path, 'claude')['request'] == '첫 요청'
 
 
 def test_a_request_far_above_the_end_is_still_found(tmp_path, monkeypatch):

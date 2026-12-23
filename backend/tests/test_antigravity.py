@@ -86,7 +86,7 @@ def test_steps_show_messages_and_one_line_tool_runs_but_never_reasoning(tmp_path
     kinds = [(e['kind'], e.get('role') or e.get('name') or e.get('tool')) for e in page['entries']]
     assert kinds == [('message', 'user'), ('tool', 'run_command'), ('result', 'c1'), ('tool', 'run_command'),
                      ('result', 'c2'), ('message', 'assistant'), ('compact', None)]
-    assert page['entries'][1]['summary'] == 'ls'
+    assert page['entries'][1]['summary'] == 'List'      # the agent's own words for the run
     assert [e['error'] for e in page['entries'] if e['kind'] == 'result'] == [False, True]
     assert page['entries'][5]['text'].startswith('# 결과\n\n| a | b |')
     assert page['before'] is None and page['end'] == 7
@@ -159,3 +159,12 @@ def test_agy_is_bound_to_the_conversation_it_holds_a_presence_lock_for(tmp_path,
 def test_agy_is_recognised_by_its_executable():
     assert [c.provider_of(name) for name in ('/root/.local/bin/agy', 'antigravity', 'claude', 'codex', 'bash', 'agy-helper')] == \
         ['antigravity', 'antigravity', 'claude', 'codex', '', '']
+
+
+def test_a_step_that_cannot_be_read_leaves_the_rest_of_the_page(tmp_path):
+    run = call('t1', 'run_command', {'CommandLine': 'ls'})
+    path = conversation(tmp_path, [user('보기'), response('', [run]), tool('t1', 'run_command', {}, 'ok'), response('끝')])
+    for damaged in (b'\xff' * 30, b'', msg((5, 7), (20, 'x'), (140, 3))):
+        with sqlite3.connect(path) as db:
+            db.execute('update steps set step_payload = ? where idx in (1, 2)', (damaged,))
+        assert [e.get('text') for e in c.transcript(path, 'antigravity')['entries']] == ['보기', '끝']

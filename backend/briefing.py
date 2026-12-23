@@ -102,7 +102,7 @@ def _read(path: Path, provider: str, span: int):
 def _asked(entry):
     if entry['kind'] == 'command':
         return True
-    return entry['kind'] == 'message' and entry.get('role') == 'user' and not entry['text'].lstrip().startswith('[Request interrupted')
+    return entry['kind'] == 'message' and entry.get('role') == 'user'
 
 
 def last_turn(path: Path, provider: str):
