@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { AgentIcon } from '../AgentIcon'
 import { WorkbenchIcon } from '../WorkbenchIcon'
 import { SessionStatusBadge } from '../SessionStatusBadge'
+import { SessionMenuButton, sessionMenuAt } from '../SessionMenu'
 import { sessionStatus } from '../../sessionStatus'
 import { useStore, completionKey, sessionLabel, workspaceEntries, type WorkspaceEntry } from '../../store'
 
@@ -123,7 +124,7 @@ export function FolderList({ onSelect }: Props) {
           const display = sessionStatus(session, status)
           const completed = display.state==='completed'
           const selected = state.activeId === id && active
-          return <button key={id} data-state={status} data-unread={pending||undefined} data-completed={completed||undefined} aria-current={state.activeId === id && active ? 'true' : undefined}
+          return <div key={id} className="workspace-session-row" onContextMenu={sessionMenuAt(id)}><button data-state={status} data-unread={pending||undefined} data-completed={completed||undefined} aria-current={state.activeId === id && active ? 'true' : undefined}
             aria-label={`${selected?'선택됨, ':''}${sessionLabel(session,state.titles)}, ${display.label}${pending?', 미확인 완료':''}`} className={`workspace-session ${selected ? 'selected' : ''} ${pending ? 'has-unread' : ''}`}
             title={`${sessionLabel(session, state.titles)}${pending?'\n확인하지 않은 완료 결과 · 선택하면 확인 처리':''}\n${session.cmd || session.process || '터미널'}${session.createdAt ? ' · '+new Date(session.createdAt*1000).toLocaleString('ko-KR') : ''}`} onClick={() => { state.setActive(id); state.acknowledgeCompletion(id); onSelect?.() }}>
             <AgentIcon session={session} />
@@ -131,7 +132,7 @@ export function FolderList({ onSelect }: Props) {
             <span className="workspace-session-details"><span className="workspace-session-name">{sessionLabel(session, state.titles)}</span></span>
             <SessionStatusBadge status={display} className="workspace-session-status" />
             {pending&&<span className="workspace-unread-dot" title="새 완료 결과 · 선택하면 확인됩니다" aria-label="미확인 완료" />}
-          </button>
+          </button><SessionMenuButton id={id} name={sessionLabel(session, state.titles)}/></div>
         })}</div></div>
       })}
       {!visible.length && <div className="folder-empty">{q ? '검색 결과가 없습니다.' : statusFilter==='working' ? '작업 중인 세션이 없습니다.' : statusFilter==='waiting' ? '입력 대기 중인 세션이 없습니다.' : statusFilter==='completed' ? '확인하지 않은 완료 결과가 없습니다.' : '워크스페이스를 추가해 주세요.'}</div>}

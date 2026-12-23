@@ -26,6 +26,7 @@ desktop/release/
 
 .session-view.json
 .session-view.tmp
+.ended-sessions.json*
 .session-state.json
 .session-state-*
 .session-activity.json

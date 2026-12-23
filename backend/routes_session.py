@@ -7,13 +7,13 @@ from .auth import verify
 from .sessions import store
 from .models import (
     LoginRequest, SpawnRequest, InputRequest, KeyRequest, AttachRequest,
-    SessionIdRequest, PushSubscribeRequest, PushUnsubscribeRequest, ProfilesRequest,
+    SessionIdRequest, KillRequest, PushSubscribeRequest, PushUnsubscribeRequest, ProfilesRequest,
     ClientErrorRequest, SESSION_NAME_PATTERN,
 )
 from .logger import log
 from .agents import registry
 from .namespace import LOCAL, split_id
-from . import config, tmux, streamer, commands, push, profiles, session_activity
+from . import config, tmux, streamer, commands, ended, push, profiles, session_activity
 from .security_audit import audit, peer
 
 router = APIRouter(prefix="/api")
@@ -80,13 +80,16 @@ async def spawn(req: SpawnRequest, _=Depends(verify)):
 
 
 @router.post("/kill")
-async def kill(req: SessionIdRequest, _=Depends(verify)):
+async def kill(req: KillRequest, _=Depends(verify)):
     host, local_id = split_id(req.id)
     if host != LOCAL:
         ok = await registry.send(host, {"type": "kill", "id": local_id})
         return {"ok": ok}
-    ok = await commands.apply_command(store, streamer, tmux, {"type": "kill", "id": local_id})
-    return {"ok": ok}
+    session = store.get(local_id)
+    if session and not req.sure and (why := await ended.asks(session)):
+        return {"asks": why}
+    done = await commands.apply_command(store, streamer, tmux, {"type": "kill", "id": local_id})
+    return {"ok": bool(done), "ended": {"id": done["id"], "title": done["title"]} if isinstance(done, dict) else None}
 
 
 @router.post("/remove")

@@ -12,6 +12,7 @@ import asyncio
 import uuid
 from typing import Awaitable, Callable, Optional
 
+from . import ended
 from .logger import log
 from .terminal_geometry import viewports, frame_meta
 from .sessions import CANONICAL_ROWS
@@ -63,8 +64,9 @@ async def apply_command(store, streamer, tmux, msg: dict,
     `reply` sends a message back to the requester (the browser ws, on the hub).
     When None — the case inside an agent — requester-directed replies fall back
     to a global broadcast, which is correct because the hub fans the snapshot
-    out to all browsers. Returns the new session id for `spawn`, a bool for
-    `kill`, otherwise None.
+    out to all browsers. Returns the new session id for `spawn`; for `kill`
+    False when it still runs, else its record in the ended list (True without
+    a conversation to keep); otherwise None.
     """
     mtype = msg.get("type", "")
     mid = msg.get("id", "")
@@ -88,10 +90,11 @@ async def apply_command(store, streamer, tmux, msg: dict,
 
     if mtype == "kill":
         s = store.get(mid)
-        ok = await store.kill(mid)
-        if ok and s:
-            await streamer.stop_stream(mid, s.session_name)
-        return ok
+        conversation = await ended.conversation_of(s) if s else None
+        if not await store.kill(mid):
+            return False
+        await streamer.stop_stream(mid, s.session_name)
+        return ended.let_go(store, streamer.broadcast, s, conversation) or True
 
     if mtype == "remove":
         s = store.get(mid)

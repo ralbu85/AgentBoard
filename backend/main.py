@@ -15,6 +15,7 @@ from .routes_session import router as session_router
 from .routes_session_view import router as session_view_router
 from .routes_session_state import router as session_state_router
 from .routes_conversation import router as conversation_router
+from .routes_ended import router as ended_router
 from .routes_briefing import router as briefing_router
 from .routes_drop import router as drop_router
 from .routes_notebook import router as notebook_router
@@ -77,6 +78,7 @@ app.include_router(session_router)
 app.include_router(session_view_router)
 app.include_router(session_state_router)
 app.include_router(conversation_router)
+app.include_router(ended_router)
 app.include_router(briefing_router)
 app.include_router(drop_router)
 app.include_router(notebook_router)

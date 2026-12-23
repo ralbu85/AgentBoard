@@ -40,21 +40,26 @@ async function launch(cwd: string, host: string, cmd: string): Promise<boolean> 
       if (!id || !useStore.getState().sessions[id])
         throw new Error('원격 서버의 생성 확인이 지연되고 있습니다. 세션 목록을 확인한 후 다시 시도하세요.')
     }
-    // HTTP supplies the canonical cwd even when the spawned WS event was missed.
-    if (!useStore.getState().sessions[id]) {
-      const workers = await bounded(api.workers(), 10000)
-      const created = Array.isArray(workers) ? workers.find((s: Session) => String(s.id) === id) : null
-      if (!created) throw new Error('생성된 터미널을 확인하지 못했습니다. 세션 목록을 확인하세요.')
-      useStore.setState(state => ({ sessions: { ...state.sessions, [id!]: state.sessions[id!] || { ...created, host: created.host || host } } }))
-    }
-    const state = useStore.getState()
-    const session = state.sessions[id]
-    state.setWorkspace(session.cwd || cwd, session.host || host)
-    state.setActive(id)
-    notifyActive(id)
-    return true
+    return await focusSession(id, cwd, host)
   } catch (error) {
     useToasts.getState().push(error instanceof Error ? error.message : '터미널 생성 실패')
     return false
   }
+}
+
+/** Go to a session just started, also when its event hasn't reached this page yet. */
+export async function focusSession(id: string, cwd = '~', host = 'local'): Promise<boolean> {
+  // HTTP supplies the canonical cwd even when the spawned WS event was missed.
+  if (!useStore.getState().sessions[id]) {
+    const workers = await bounded(api.workers(), 10000)
+    const created = Array.isArray(workers) ? workers.find((s: Session) => String(s.id) === id) : null
+    if (!created) throw new Error('생성된 터미널을 확인하지 못했습니다. 세션 목록을 확인하세요.')
+    useStore.setState(state => ({ sessions: { ...state.sessions, [id]: state.sessions[id] || { ...created, host: created.host || host } } }))
+  }
+  const state = useStore.getState()
+  const session = state.sessions[id]
+  state.setWorkspace(session.cwd || cwd, session.host || host)
+  state.setActive(id)
+  notifyActive(id)
+  return true
 }

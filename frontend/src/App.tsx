@@ -4,6 +4,7 @@ import { useStore, viewerKey, workspaceEntries, completionKey } from './store'
 import { initWs, terminalHandlers } from './ws'
 import { Login } from './components/Login'
 import { Toaster } from './components/Toaster'
+import { SessionMenu } from './components/SessionMenu'
 import { Header } from './components/Header'
 import { ExplorerColumn } from './components/Sidebar/ExplorerColumn'
 import { onFolder } from './components/Viewer/openFile'
@@ -177,6 +178,7 @@ export function App() {
   return (
     <div className="app">
       <Toaster />
+      <SessionMenu />
       <Header onToggleSidebar={() => setSidebarOpen((v) => !v)} />
       <div className="workspace">
         <Sidebar visible={sidebarOpen} onClose={() => setSidebarOpen(false)} width={sidebarWidth} />

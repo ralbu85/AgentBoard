@@ -2,7 +2,7 @@ import { useToasts } from './toasts'
 
 const BASE = ''
 // Endpoints whose failures the caller handles (we do not auto-toast).
-const SILENT = new Set(['/api/login', '/api/workers', '/api/config'])
+const SILENT = new Set(['/api/login', '/api/workers', '/api/config', '/api/ended/open'])
 
 function reportFailure(url: string, body: unknown, status: number) {
   if (SILENT.has(url)) return
@@ -69,7 +69,10 @@ export const api = {
   workers: () => get('/api/workers'),
   hosts: () => get('/api/hosts'),
   spawn: (cwd: string, cmd = '', host = 'local', reqId = '') => post('/api/spawn', { cwd, cmd, host, reqId }),
-  kill: (id: string) => post('/api/kill', { id }),
+  /** Not `sure`: may answer `{asks}`, why to ask the reader first, and leaves the session running. */
+  kill: (id: string, sure = true) => post('/api/kill', { id, sure }),
+  ended: () => get('/api/ended'),
+  reopen: (id: string) => post('/api/ended/open', { id }),
   remove: (id: string) => post('/api/remove', { id }),
   reconnect: (id: string) => post('/api/reconnect', { id }),
   attachAll: () => post('/api/attach-all'),

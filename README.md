@@ -184,6 +184,8 @@ the token grants shell access, so don't send it in plaintext.
 | `POST` | `/api/spawn` | `{cwd, cmd}` |
 | `POST` | `/api/kill` | `{id}` |
 | `POST` | `/api/remove` | `{id}` |
+| `GET`  | `/api/ended` | ended sessions that can be resumed |
+| `POST` | `/api/ended/open` | `{id}` open one again |
 | `POST` | `/api/input` | `{id, text}` |
 | `POST` | `/api/key` | `{id, key}` |
 | `GET`  | `/api/browse?path=` | directory listing |

@@ -37,6 +37,9 @@ class AttachRequest(BaseModel):
 class SessionIdRequest(BaseModel):
     id: str = Field(min_length=1, max_length=_ID_MAX)
 
+class KillRequest(SessionIdRequest):
+    sure: bool = True   # false: answer why it should be asked about first, if it should
+
 class FileWriteRequest(BaseModel):
     expectedVersion: str | None = Field(default=None, max_length=64)
     path: str = Field(min_length=1, max_length=_PATH_MAX)

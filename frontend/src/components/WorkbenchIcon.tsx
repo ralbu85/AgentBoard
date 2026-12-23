@@ -3,7 +3,7 @@ export type IconName = 'folder' | 'search' | 'plus' | 'minus' | 'close' | 'grip'
   | 'split-right' | 'split-down' | 'merge' | 'copy' | 'check' | 'download'
   | 'sidebar' | 'bell' | 'bell-off' | 'list' | 'mic' | 'stop' | 'keyboard' | 'send'
   | 'upload' | 'pencil' | 'trash' | 'diff' | 'file-plus' | 'folder-plus' | 'log' | 'play'
-  | 'arrow-up' | 'arrow-down' | 'tidy' | 'note'
+  | 'arrow-up' | 'arrow-down' | 'tidy' | 'note' | 'more' | 'eye' | 'eye-off'
 
 // Line icons, one stroke weight, for every control of the app: no emoji or
 // symbol characters, which each OS draws its own way. The containing controls
@@ -49,6 +49,9 @@ export function WorkbenchIcon({name}: {name: IconName}) {
     {name==='folder-plus'&&<><path d="M2.5 5.5a1 1 0 0 1 1-1h4l2 2h7a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1h-13a1 1 0 0 1-1-1z"/><path d="M10 9v5M7.5 11.5h5"/></>}
     {name==='log'&&<><path d="M5.5 3h6l3 3v11h-9z"/><path d="M11.5 3v3h3M8 10h4.5M8 13h4.5"/></>}
     {name==='play'&&<path d="M6.5 4.5v11l9-5.5z" fill="currentColor"/>}
+    {name==='more'&&<path d="M5 10h.01M10 10h.01M15 10h.01" strokeWidth="2.6"/>}
+    {(name==='eye'||name==='eye-off')&&<><path d="M2.5 10S5.5 5 10 5s7.5 5 7.5 5-3 5-7.5 5-7.5-5-7.5-5z"/><circle cx="10" cy="10" r="2.2"/></>}
+    {name==='eye-off'&&<path d="m4 16.5 12-13"/>}
     {name==='arrow-up'&&<path d="M10 16V4m-5 5 5-5 5 5"/>}
     {name==='arrow-down'&&<path d="M10 4v12m-5-5 5 5 5-5"/>}
     {name==='tidy'&&<path d="M3.5 5h13M6.5 8.5h10M6.5 12h10M3.5 15.5h13"/>}

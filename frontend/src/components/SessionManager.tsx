@@ -1,22 +1,29 @@
 import {useEffect, useState} from 'react'
 import {api} from '../api'
+import {endSession, reopenSession, type Ended} from '../endedSessions'
 import {completionKey, sessionLabel, useStore} from '../store'
 import {useToasts} from '../toasts'
 import {AgentIcon} from './AgentIcon'
 
 const labels: Record<string,string> = {working:'작업 중',waiting:'입력 대기',idle:'대기',running:'상태 확인 중',completed:'완료',stopped:'종료',disconnected:'연결 끊김'}
 type Attached = {attached?:string[];skipped?:number;live?:number;ok?:boolean}
+const AGENTS: Record<string,string> = {claude:'Claude',codex:'Codex',antigravity:'Antigravity'}
 /** Every session on this computer, kept in the app: opening the manager or 새로고침
  *  attaches each tmux session the app doesn't show yet (started outside it, or
- *  marked ended while it still runs). */
+ *  marked ended while it still runs). 종료함 holds the ended ones, whose agent's
+ *  conversation can be opened again. */
 export function SessionManager({onClose}:{onClose:()=>void}) {
   const state = useStore()
-  const [filter,setFilter] = useState('all')
+  const [filter,setFilter] = useState('shown')
   const [query,setQuery] = useState('')
   const [loading,setLoading] = useState(false)
   const [result,setResult] = useState('')
   const [fresh,setFresh] = useState<string[]>([])
   const [busy,setBusy] = useState<string|null>(null)
+  const [ended,setEnded] = useState<Ended[]|null>(null)
+  const live=Object.keys(state.sessions).join()
+  // Again when a session ends or one is opened, here or on another device.
+  useEffect(()=>{let here=true;void api.ended().then(data=>{if(here)setEnded(data.sessions||[])}).catch(()=>{if(here)setEnded([])});return()=>{here=false}},[live])
   const refresh = async () => {
     setLoading(true);setResult('')
     try {
@@ -33,18 +40,19 @@ export function SessionManager({onClose}:{onClose:()=>void}) {
   const sessions=Object.values(state.sessions)
   const hidden=(id:string)=>state.hiddenSessions.includes(completionKey(state.sessions[id]))
   const matches=(text:string)=>text.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())
-  const selected=sessions.filter(s=>filter==='hidden'?hidden(s.id):filter==='all'||(!hidden(s.id)&&(filter==='running'?s.status==='running':s.status!=='running')))
+  const selected=sessions.filter(s=>filter==='hidden'?hidden(s.id):filter==='shown'&&!hidden(s.id))
     .filter(s=>matches(`${sessionLabel(s,state.titles)} ${s.cwd} ${s.host} ${s.sessionName} ${s.process} ${s.cmd}`))
     .sort((a,b)=>(b.lastActivityAt||b.createdAt)-(a.lastActivityAt||a.createdAt))
+  const past=(ended||[]).filter(e=>matches(`${e.title} ${e.cwd} ${AGENTS[e.agent]||e.agent}`))
   const run=async(id:string,action:()=>Promise<unknown>)=>{if(busy)return;setBusy(id);try{await action()}catch{useToasts.getState().push('처리하지 못했습니다. 연결 상태를 확인해 주세요.')}finally{setBusy(null)}}
   return <div className="session-manager-backdrop" onClick={e=>{if(e.target===e.currentTarget)onClose()}}>
     <section className="session-manager" role="dialog" aria-modal="true" aria-label="세션 관리">
       <div className="session-manager-head"><strong>세션 관리 · {sessions.length}개</strong><button className="btn btn-primary" disabled={loading||state.connection!=='online'} onClick={refresh}>{loading?'찾는 중…':'새로고침'}</button><button className="btn" onClick={onClose} aria-label="세션 관리 닫기">×</button></div>
-      <p>새로고침하면 이 컴퓨터에서 실행 중인데 앱에 보이지 않는 터미널 세션을 찾아 모두 연결합니다. 숨김은 모든 기기의 세션 목록에 함께 반영됩니다.</p>
+      <p>숨긴 세션은 목록에서만 빠지고 계속 실행됩니다. 종료한 에이전트 세션은 종료함에서 대화를 이어서 열 수 있습니다. 새로고침하면 앱 밖에서 시작한 터미널도 찾아 연결합니다.</p>
       {result&&<p role="status">{result}</p>}
       {state.connection!=='online'&&<p role="status">서버 연결이 끊겼습니다. 표시된 상태는 마지막 수신 정보입니다.</p>}
       <input type="search" aria-label="세션 검색" placeholder="작업 이름·폴더·머신 검색" value={query} onChange={e=>setQuery(e.target.value)} />
-      <div className="session-manager-filters">{[['all','전체'],['running','실행 중'],['ended','종료됨'],['hidden','숨김']].map(([key,label])=><button className="btn" aria-pressed={filter===key} key={key} onClick={()=>setFilter(key)}>{label}</button>)}</div>
+      <div className="session-manager-filters">{[['shown','목록에 있는 세션',sessions.filter(s=>!hidden(s.id)).length],['hidden','숨긴 세션',sessions.filter(s=>hidden(s.id)).length],['ended','종료함',ended?.length??0]].map(([key,label,count])=><button className="btn" aria-pressed={filter===key} key={key} onClick={()=>setFilter(String(key))}>{label} {count}</button>)}</div>
       <div className="session-manager-list">
       {selected.map(s=>{
         const status=state.effectiveState(s.id)||'running', name=sessionLabel(s,state.titles), offline=status==='disconnected'
@@ -52,24 +60,23 @@ export function SessionManager({onClose}:{onClose:()=>void}) {
           <div className="session-manager-detail"><strong><AgentIcon session={s}/>{name}</strong><span>{s.hostLabel||s.host} · {s.sessionName}</span><span className="session-manager-path">{s.cwd}</span><small>{s.process||s.cmd||'프로세스 확인 중'} · {labels[status]||status}{hidden(s.id)?' · 숨김':''}{fresh.includes(s.id)?' · 방금 연결':''}</small><small>마지막 출력 변화: {s.lastActivityAt?new Date(s.lastActivityAt*1000).toLocaleString('ko-KR'):'아직 관측 없음'}</small></div>
           <div className="session-manager-actions">
             <button className="btn" onClick={()=>{state.setActive(s.id);state.acknowledgeCompletion(s.id);onClose()}}>열기</button>
-            <button className="btn" onClick={()=>state.setSessionHidden(s.id,!hidden(s.id))}>{hidden(s.id)?'숨김 해제':'숨김'}</button>
-            <button className="btn" disabled={!!busy||offline} onClick={()=>{
-              const live=s.status==='running'
-              if(!window.confirm(live?`“${name}” 세션을 종료할까요?\n${s.host}: ${s.cwd}\n실행 중인 작업이 중단됩니다.`:`“${name}”의 종료 기록을 제거할까요?\n${s.host}: ${s.cwd}\n파일은 유지됩니다.`))return
-              void run(s.id,async()=>{
-                const result=live?await api.kill(s.id):await api.remove(s.id)
-                if(result.ok===false)return
-                // Remote actions are acknowledged by the host over WebSocket.
-                if(s.host==='local') {
-                  if(live)useStore.getState().handleMessage({type:'status',id:s.id,status:'stopped'})
-                  else useStore.getState().removeSession(s.id)
-                }
-              })
-            }}>{busy===s.id?'처리 중…':s.status==='running'?'종료':'기록 제거'}</button>
+            <button className="btn" onClick={()=>state.setSessionHidden(s.id,!hidden(s.id))}>{hidden(s.id)?'다시 보이기':'숨기기'}</button>
+            {s.status==='running'
+              ?<button className="btn" disabled={!!busy||offline} onClick={()=>void run(s.id,()=>endSession(s.id))}>{busy===s.id?'처리 중…':'종료'}</button>
+              :<button className="btn" disabled={!!busy||offline} onClick={()=>void run(s.id,async()=>{
+                const result=await api.remove(s.id)
+                // Another computer answers over the WebSocket.
+                if(result.ok!==false&&s.host==='local')useStore.getState().removeSession(s.id)
+              })}>{busy===s.id?'처리 중…':'목록에서 지우기'}</button>}
           </div>
         </article>
       })}
-      {!selected.length&&<p>해당 세션이 없습니다.</p>}
+      {filter==='ended'&&past.map(e=><article className="session-manager-row" key={e.id}>
+        <div className="session-manager-detail"><strong>{e.title}</strong><span className="session-manager-path">{e.cwd}</span><small>{AGENTS[e.agent]||e.agent} · {new Date(e.endedAt*1000).toLocaleString('ko-KR')}에 종료</small></div>
+        <div className="session-manager-actions"><button className="btn" disabled={!!busy||state.connection!=='online'} onClick={()=>void run(e.id,async()=>{if(await reopenSession(e.id))onClose()})}>{busy===e.id?'여는 중…':'이어서 열기'}</button></div>
+      </article>)}
+      {filter==='ended'?!past.length&&<p>{ended?query?'일치하는 세션이 없습니다.':'아직 종료한 세션이 없습니다. 일반 터미널은 여기에 남지 않습니다.':'불러오는 중…'}</p>
+        :!selected.length&&<p>해당 세션이 없습니다.</p>}
       </div>
     </section>
   </div>

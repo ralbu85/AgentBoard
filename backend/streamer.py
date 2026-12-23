@@ -16,7 +16,7 @@ import os
 from typing import Callable
 
 from .terminal_geometry import viewports, frame_meta, stable, FrameText
-from . import tmux, config
+from . import tmux, config, ended
 from .logger import log
 from .state_detector import detect_state, has_busy_indicator, activity_signature, completion_signature
 
@@ -518,6 +518,11 @@ async def _poll_background():
                     s.status = "completed"
                     s.ai_state = None
                     broadcast({"type": "status", "id": id, "status": "completed"})
+                # Its shell was left (`exit`). Asked for by name on the next round: one
+                # `list-sessions` that failed must not take every session out of the app.
+                elif not await tmux.is_alive(s.session_name):
+                    await stop_stream(id, s.session_name)
+                    ended.let_go(store, broadcast, s, s.conversation)
                 continue
 
             if id in get_active_session_ids():

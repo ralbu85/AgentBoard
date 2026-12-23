@@ -27,6 +27,7 @@ class Session:
     auto_title: str = ""
     pane_pid: int = 0
     task_summary: dict = field(default_factory=dict)
+    conversation: dict | None = None   # its agent's conversation, as last seen (ended.describe)
     completion_id: str = ""
     submission_id: str = ""
     last_activity_at: float = 0

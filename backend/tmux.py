@@ -23,6 +23,12 @@ class TmuxSpawnError(RuntimeError):
     pass
 
 
+def exactly(session_name: str) -> str:
+    """The session of this very name, for `-t`. A bare name also finds the one session
+    that starts with it, so what was meant for an ended `term-4` reached `term-48`."""
+    return f"={session_name}:"
+
+
 async def tmux_run(args: list[str], timeout: float = TMUX_TIMEOUT, *,
                    input_data: bytes | None = None, check: bool = False) -> str:
     proc = await asyncio.create_subprocess_exec(
@@ -49,7 +55,7 @@ async def tmux_run(args: list[str], timeout: float = TMUX_TIMEOUT, *,
 
 async def is_alive(session_name: str) -> bool:
     proc = await asyncio.create_subprocess_exec(
-        "tmux", "has-session", "-t", session_name,
+        "tmux", "has-session", "-t", exactly(session_name),
         stdout=asyncio.subprocess.DEVNULL,
         stderr=asyncio.subprocess.DEVNULL,
     )
@@ -62,7 +68,7 @@ async def capture_pane(session_name: str, lines: int = 50, ansi: bool = True,
     # -S -lines: start `lines` rows up in the scrollback. -E <end>: stop at that
     # row (line 0 = top of the visible screen, negatives = history). `end=-1`
     # captures history ONLY (everything above the current screen).
-    args = ["capture-pane", "-t", session_name, "-p", "-S", f"-{lines}"]
+    args = ["capture-pane", "-t", exactly(session_name), "-p", "-S", f"-{lines}"]
     if end is not None:
         args += ["-E", str(end)]
     if ansi:
@@ -131,12 +137,12 @@ async def capture_with_cursor(session_name: str, ansi: bool = True, lines: int =
     """
     # Snapshot history and cursor must come from the same tmux command queue,
     # too. Reading the cursor before a second history capture races new output.
-    args = ["capture-pane", "-t", session_name, "-p", "-S", f"-{lines}"]
+    args = ["capture-pane", "-t", exactly(session_name), "-p", "-S", f"-{lines}"]
     if ansi:
         args.append("-e")
-    args += [";", "display-message", "-t", session_name, "-p", _JOINED_SENTINEL.rstrip('\n'),
-             ";", "capture-pane", "-t", session_name, "-p", "-J", "-S", f"-{lines}",
-             ";", "display-message", "-t", session_name, "-p",
+    args += [";", "display-message", "-t", exactly(session_name), "-p", _JOINED_SENTINEL.rstrip('\n'),
+             ";", "capture-pane", "-t", exactly(session_name), "-p", "-J", "-S", f"-{lines}",
+             ";", "display-message", "-t", exactly(session_name), "-p",
              _CURSOR_SENTINEL + "#{cursor_x};#{cursor_y};#{cursor_flag};#{pane_width}"]
     raw = await tmux_run(args)
     body, sep, tail = raw.rpartition(_CURSOR_SENTINEL)
@@ -157,7 +163,7 @@ async def capture_with_cursor(session_name: str, ansi: bool = True, lines: int =
 async def history_info(session_name: str) -> tuple[int, int]:
     """(lines currently in the pane's scrollback, pane's scrollback capacity)."""
     raw = (await tmux_run([
-        "display-message", "-t", session_name, "-p", "#{history_size}|#{history_limit}"
+        "display-message", "-t", exactly(session_name), "-p", "#{history_size}|#{history_limit}"
     ])).strip()
     parts = raw.split("|")
     size = int(parts[0]) if parts and parts[0].isdigit() else 0
@@ -166,7 +172,7 @@ async def history_info(session_name: str) -> tuple[int, int]:
 
 
 async def send_keys(session_name: str, keys: str, literal: bool = False) -> None:
-    args = ["send-keys", "-t", session_name]
+    args = ["send-keys", "-t", exactly(session_name)]
     if literal:
         args.append("-l")
     # End tmux options: literal '--' must be sent, and '--help' is text.
@@ -176,12 +182,12 @@ async def send_keys(session_name: str, keys: str, literal: bool = False) -> None
 
 
 async def resize_window(session_name: str, cols: int, rows: int) -> None:
-    await tmux_run(["resize-window", "-t", session_name, "-x", str(cols), "-y", str(rows)])
+    await tmux_run(["resize-window", "-t", exactly(session_name), "-x", str(cols), "-y", str(rows)])
 
 
 async def resize_window_height(session_name: str, rows: int) -> None:
     """Resize only height — safe, no scrollback reflow."""
-    await tmux_run(["resize-window", "-t", session_name, "-y", str(rows)])
+    await tmux_run(["resize-window", "-t", exactly(session_name), "-y", str(rows)])
 
 
 def clean_pane_title(title: str) -> str:
@@ -193,7 +199,7 @@ def clean_pane_title(title: str) -> str:
 
 async def display_info(session_name: str) -> dict:
     raw = await tmux_run([
-        "display-message", "-t", session_name, "-p",
+        "display-message", "-t", exactly(session_name), "-p",
         "#{pane_current_path}|#{pane_current_command}|#{session_created}|#{pane_pid}|#{alternate_on}|#{pane_title}"
     ])
     parts = raw.strip().split("|", 5)
@@ -222,11 +228,11 @@ async def list_sessions() -> list[dict]:
 
 async def pipe_pane_start(session_name: str, fifo_path: str) -> None:
     # tmux runs the pipe-pane command via /bin/sh -c, so the path must be shell-quoted.
-    await tmux_run(["pipe-pane", "-t", session_name, f"cat > {shlex.quote(fifo_path)}"])
+    await tmux_run(["pipe-pane", "-t", exactly(session_name), f"cat > {shlex.quote(fifo_path)}"])
 
 
 async def pipe_pane_stop(session_name: str) -> None:
-    await tmux_run(["pipe-pane", "-t", session_name])
+    await tmux_run(["pipe-pane", "-t", exactly(session_name)])
 
 
 def _global_option_cmds() -> list[list[str]]:
@@ -253,12 +259,12 @@ async def allow_alt_screen_exit(session_name: str) -> None:
     # (no scrollback accumulates). While a pane is in the alt-screen, a
     # window-LOCAL `on` lets the app's eventual exit be honored; the streamer
     # removes it again once the pane leaves (clear_alt_screen_override).
-    await tmux_run(["set-option", "-w", "-t", session_name, "alternate-screen", "on"])
+    await tmux_run(["set-option", "-w", "-t", exactly(session_name), "alternate-screen", "on"])
 
 
 async def clear_alt_screen_override(session_name: str) -> None:
     """Drop the window-local override → back to the global `off` (blocks re-entry)."""
-    await tmux_run(["set-option", "-w", "-t", session_name, "-u", "alternate-screen"])
+    await tmux_run(["set-option", "-w", "-t", exactly(session_name), "-u", "alternate-screen"])
 
 
 GUARD_BIN = Path(__file__).resolve().parent / "bin"
@@ -298,7 +304,7 @@ async def new_session(session_name: str, cwd: str, cmd: str, cols: int = 80, row
 
 
 async def kill_session(session_name: str) -> None:
-    await tmux_run(["kill-session", "-t", session_name])
+    await tmux_run(["kill-session", "-t", exactly(session_name)])
 
 
 async def paste_text(session_name: str, text: str) -> None:
@@ -310,14 +316,14 @@ async def paste_text(session_name: str, text: str) -> None:
         await tmux_run(['load-buffer', '-b', buffer, '-'], input_data=text.encode('utf-8'), check=True)
         # Default paste-buffer converts LF to CR (submit). -r preserves LF;
         # -p brackets the block when the application requests bracketed paste.
-        await tmux_run(['paste-buffer', '-b', buffer, '-t', session_name, '-d', '-p', '-r'], check=True)
+        await tmux_run(['paste-buffer', '-b', buffer, '-t', exactly(session_name), '-d', '-p', '-r'], check=True)
     except BaseException:
         await tmux_run(['delete-buffer', '-b', buffer])
         raise
 
 
 async def pane_size(session_name: str) -> tuple[int, int] | None:
-    raw = await tmux_run(['display-message', '-p', '-t', session_name, '#{pane_width};#{pane_height}'])
+    raw = await tmux_run(['display-message', '-p', '-t', exactly(session_name), '#{pane_width};#{pane_height}'])
     try:
         cols, rows = raw.strip().split(';')
         return int(cols), int(rows)

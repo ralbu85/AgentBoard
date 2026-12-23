@@ -185,6 +185,8 @@ agent/start-agent.sh
 | `POST` | `/api/spawn` | `{cwd, cmd}` |
 | `POST` | `/api/kill` | `{id}` |
 | `POST` | `/api/remove` | `{id}` |
+| `GET`  | `/api/ended` | 이어서 열 수 있는 종료한 세션 |
+| `POST` | `/api/ended/open` | `{id}` 이어서 열기 |
 | `POST` | `/api/input` | `{id, text}` |
 | `POST` | `/api/key` | `{id, key}` |
 | `GET`  | `/api/browse?path=` | 디렉토리 목록 |

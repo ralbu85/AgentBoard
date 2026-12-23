@@ -17,8 +17,8 @@ export function Toaster() {
         </div>
       )}
       {toasts.map((t) => (
-        <div key={t.id} className={`toast toast-${t.type}`} onClick={() => dismiss(t.id)}>
-          {t.message}
+        <div key={t.id} className={`toast toast-${t.type}${t.action ? ' with-action' : ''}`} onClick={() => dismiss(t.id)}>
+          {t.action ? <><span>{t.message}</span><button onClick={t.action.run}>{t.action.label}</button></> : t.message}
         </div>
       ))}
     </div>

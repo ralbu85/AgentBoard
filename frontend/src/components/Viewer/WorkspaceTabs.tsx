@@ -6,6 +6,7 @@ import { useStore, sessionLabel, type ViewerTab } from '../../store'
 import { AgentIcon } from '../AgentIcon'
 import { WorkbenchIcon } from '../WorkbenchIcon'
 import { SessionStatusBadge } from '../SessionStatusBadge'
+import { SessionMenuButton, sessionMenuAt } from '../SessionMenu'
 import { sessionStatus } from '../../sessionStatus'
 
 const isFile = (tab: ViewerTab) => tab.type !== 'terminal'
@@ -42,8 +43,8 @@ export function WorkspaceTabs({tabs, paneIds, activeId, onSelect, onClose, onDro
   const input = useRef<HTMLInputElement>(null)
   const paneTabs = paneIds.map(id => tabs.find(t => t.id === id)).filter((t):t is ViewerTab => !!t)
   // Sessions stand first, in a group of their own that doesn't scroll away and has
-  // no ×: among file tabs one was closed by mistake, and a closed session is hidden
-  // everywhere. Files share the rest, narrowing before they scroll.
+  // no ×: among file tabs one was closed by mistake. What can be done with one is in
+  // its menu, in words. Files share the rest, narrowing before they scroll.
   const sessionTabs = paneTabs.filter(t => !isFile(t)), fileTabs = paneTabs.filter(isFile)
   const shown = [...sessionTabs, ...fileTabs]
   const title = (tab: ViewerTab) => tab.type === 'terminal' && tab.sessionId && sessions[tab.sessionId] ? sessionLabel(sessions[tab.sessionId], titles) : tab.name
@@ -88,7 +89,7 @@ export function WorkspaceTabs({tabs, paneIds, activeId, onSelect, onClose, onDro
       setPosition({top:rect.bottom+6,left:Math.max(8,Math.min(rect.right-width,window.innerWidth-width-8)),width})
     }
     place();input.current?.focus()
-    const outside=(event:PointerEvent)=>{if(!popup.current?.contains(event.target as Node)&&!trigger.current?.contains(event.target as Node))setOpen(false)}
+    const outside=(event:PointerEvent)=>{const at=event.target as Element;if(!popup.current?.contains(at)&&!trigger.current?.contains(at)&&!at.closest?.('.session-menu'))setOpen(false)}
     const escape=(event:KeyboardEvent)=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();closeMenu()}}
     document.addEventListener('pointerdown',outside)
     document.addEventListener('keydown',escape,true)
@@ -103,7 +104,8 @@ export function WorkspaceTabs({tabs, paneIds, activeId, onSelect, onClose, onDro
     return <div key={t.id} data-tab-id={t.id} className={`vtab ${session?'vtab-session':''} ${t.id===activeId?'active':''} ${dragTarget===t.id?'tab-drop-target':''}`}
       role="tab" aria-selected={t.id===activeId} aria-label={`${title(t)}${status?` · ${status.label}`:''}${t.dirty?' · 수정 중':''}`} tabIndex={t.id===activeId?0:-1} draggable
       title={`${title(t)}${status?` · ${status.label}`:''}\n${detail(t)}`} onClick={()=>onSelect(t.id)}
-      // The wheel button closes a file, as in a browser; a session is never closed from its tab.
+      onContextMenu={session&&t.sessionId?sessionMenuAt(t.sessionId):undefined}
+      // The wheel button closes a file, as in a browser, never a session.
       onMouseDown={e=>{if(e.button===1)e.preventDefault()}}
       onAuxClick={e=>{if(e.button===1&&!session){e.preventDefault();onClose(t.id)}}}
       onKeyDown={e=>{
@@ -121,6 +123,7 @@ export function WorkspaceTabs({tabs, paneIds, activeId, onSelect, onClose, onDro
       {icon(t)}<span className="vtab-name">{title(t)}</span>
       {status&&<SessionStatusBadge status={status} />}
       {t.dirty&&<span className="vtab-dirty" title="저장하지 않은 변경" aria-label="수정 중">●</span>}
+      {session&&t.sessionId&&t.id===activeId&&<SessionMenuButton id={t.sessionId} name={title(t)}/>}
       {!session&&<button type="button" className="vtab-close vtab-x" aria-label={`${title(t)} 탭 닫기`} title="탭 닫기" onClick={e=>{e.stopPropagation();onClose(t.id)}}><WorkbenchIcon name="close" /></button>}
     </div>
   }
@@ -152,8 +155,8 @@ export function WorkspaceTabs({tabs, paneIds, activeId, onSelect, onClose, onDro
           </button>
           {isFile(t)
             ? <button className="workspace-tab-dismiss" onClick={()=>onClose(t.id)} aria-label={`${title(t)} 탭 닫기`} title="탭 닫기"><WorkbenchIcon name="close" /></button>
-            // A session isn't closed: it is put out of sight, in words, so it can't be taken for a file's ×.
-            : <button className="workspace-tab-dismiss workspace-tab-hide" onClick={()=>onClose(t.id)} aria-label={`${title(t)} 세션 숨기기`} title="탭과 왼쪽 목록에서 숨깁니다. 실행은 계속되고, 세션 관리에서 다시 꺼냅니다.">숨김</button>}
+            // Never a file's ×: a session's menu says in words what each thing does to it.
+            : t.sessionId&&<SessionMenuButton id={t.sessionId} name={title(t)}/>}
         </div>})}
         {!filtered.length&&<p className="workspace-tabs-empty">일치하는 탭이 없습니다.</p>}
       </div>

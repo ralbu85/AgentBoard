@@ -205,6 +205,8 @@ class Reader:
     def __init__(self):
         self.started_at = time.time()
         self.cursors = {}
+        self.sources = {}         # session -> the conversation it was last seen with
+        self.conversations = []   # those new since the last look, for the session to keep
 
     def read(self, key, path, provider):
         with path.open('rb') as stream:
@@ -253,6 +255,9 @@ class Reader:
         for sid, pid, cwd, created_at in sessions:
             try:
                 source = exact_source(pid, cwd)
+                if source and self.sources.get((sid, created_at)) != source:
+                    self.sources[sid, created_at] = source
+                    self.conversations.append((sid, pid, created_at, source))
                 # Antigravity isn't asked for a task label; its steps aren't JSONL.
                 if not source or source[1] == 'antigravity':
                     continue
@@ -265,6 +270,8 @@ class Reader:
             except (OSError, ValueError):
                 continue  # process/file races are normal; native title remains
         self.cursors = {key: value for key, value in self.cursors.items() if key in active}
+        here = {(sid, created_at) for sid, _, _, created_at in sessions}
+        self.sources = {key: value for key, value in self.sources.items() if key in here}
         return updates
 
 
@@ -272,12 +279,18 @@ async def poll():
     from .sessions import store
     from .streamer import broadcast
     from .logger import log
+    from .ended import describe
     reader = Reader()
     while True:
         sources = [(s.id, s.pane_pid, s.cwd, s.created_at) for s in store.all()
                    if s.status == 'running' and s.pane_pid and s.created_at]
         try:
             updates = await asyncio.to_thread(reader.collect, sources)
+            seen, reader.conversations = reader.conversations, []
+            for sid, pid, created_at, source in seen:
+                current = store.get(sid)
+                if current and (current.pane_pid, current.created_at) == (pid, created_at):
+                    current.conversation = await asyncio.to_thread(describe, source) or current.conversation
             for sid, pid, created_at, summary in updates:
                 current = store.get(sid)
                 if current and (current.pane_pid, current.created_at) == (pid, created_at):

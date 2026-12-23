@@ -94,9 +94,24 @@ it('keeps sessions in a group of their own before the files, with nothing on the
   expect(onClose).not.toHaveBeenCalled()
   act(()=>{host.querySelector('[data-tab-id="saved.py"]')!.dispatchEvent(wheel())})
   expect(onClose.mock.calls).toEqual([['saved.py']])
-  // In the list a session is put out of sight in words, not with a file's ×.
-  const hide=document.querySelector<HTMLButtonElement>('.workspace-tab-hide')!
-  expect(hide.textContent).toBe('숨김')
-  act(()=>hide.click())
-  expect(onClose).toHaveBeenLastCalledWith('terminal:1')
+  // In the list a session has no × either.
+  expect(document.querySelectorAll('.workspace-tab-row .workspace-tab-dismiss')).toHaveLength(3)
+})
+it('offers what can be done with a session on its open tab and in the tab list, and keeps the list open for it',()=>{
+  useStore.setState({_sessionStateRevision:-1,sessions:{},titles:{}})
+  useStore.getState().upsertSession({id:'1',cwd:'/project',cmd:'codex'})
+  const terminal={...tab('terminal:1','terminal'),sessionId:'1'}, all=[terminal,tab('a.py')]
+  const draw=(activeId:string)=>act(()=>root.render(createElement(WorkspaceTabs,{tabs:all,paneIds:all.map(t=>t.id),activeId,onSelect:vi.fn(),onClose:vi.fn(),onDrop:vi.fn(),actions:null})))
+  draw('a.py')
+  expect(host.querySelector('[role=tab] .session-more')).toBeNull()
+  draw('terminal:1')
+  expect(host.querySelectorAll('[role=tab] .session-more')).toHaveLength(1)
+  act(()=>host.querySelector<HTMLButtonElement>('.workspace-tabs-toggle')!.click())
+  const row=document.querySelector<HTMLButtonElement>('.workspace-tab-row .session-more')!
+  act(()=>row.click())
+  expect(row.getAttribute('aria-expanded')).toBe('true')
+  const menu=document.createElement('div');menu.className='session-menu';document.body.append(menu)
+  act(()=>{menu.dispatchEvent(new Event('pointerdown',{bubbles:true}))})
+  expect(document.querySelector('.workspace-tab-row')).not.toBeNull()
+  menu.remove()
 })
