@@ -1,5 +1,6 @@
 import json
 import os
+from urllib.parse import quote
 
 import pytest
 from fastapi import FastAPI
@@ -59,7 +60,8 @@ def test_a_file_lands_in_the_workspaces_folder_and_never_over_another(box):
     client, root = box
     first = put(client, 'Paper_C', '리뷰어 의견.pdf', b'%PDF one')
     assert first.status_code == 200
-    assert first.json() == {'ok': True, 'name': '리뷰어 의견.pdf', 'path': str(root / 'Paper_C/_muse/리뷰어 의견.pdf'), 'size': 8}
+    assert first.json() == {'ok': True, 'name': '리뷰어 의견.pdf', 'path': str(root / 'Paper_C/_muse/리뷰어 의견.pdf'), 'size': 8,
+                            'existed': False}
     again = put(client, str(root / 'Paper_C'), '리뷰어 의견.pdf', b'%PDF two')      # by the briefing's path
     assert again.json()['name'] == '리뷰어 의견 (2).pdf'
     folder = root / 'Paper_C' / '_muse'
@@ -105,3 +107,30 @@ def test_the_folder_is_never_a_link_to_somewhere_else(box):
     assert os.listdir(root / 'elsewhere') == []
     (root / 'Paper_C' / '_muse').write_text('a file of that name')
     assert put(client, 'Paper_C', 'a.txt').status_code == 409
+
+
+def test_the_same_file_sent_again_gets_no_second_name(box):
+    client, root = box
+    folder = root / 'Paper_C' / '_muse'
+    assert put(client, 'Paper_C', 'upload.xlsx', b'PK one').json()['name'] == 'upload.xlsx'
+    again = put(client, 'Paper_C', 'upload.xlsx', b'PK one').json()
+    assert (again['name'], again['existed'], again['path']) == ('upload.xlsx', True, str(folder / 'upload.xlsx'))
+    assert os.listdir(folder) == ['upload.xlsx']
+    # Other bytes under that name are another file; sent again, they are the one beside it.
+    assert put(client, 'Paper_C', 'upload.xlsx', b'PK two').json()['name'] == 'upload (2).xlsx'
+    again = put(client, 'Paper_C', 'upload.xlsx', b'PK two').json()
+    assert (again['name'], again['existed']) == ('upload (2).xlsx', True)
+    assert sorted(os.listdir(folder)) == ['upload (2).xlsx', 'upload.xlsx']
+    assert (folder / 'upload.xlsx').read_bytes() == b'PK one'
+
+
+def test_a_korean_name_arrives_as_written_in_either_encoding(box):
+    client, root = box
+    name = '2026-2학기 출석부.csv'
+    for spelled in (quote(name), quote(name.encode('cp949')), quote(name).replace('%20', '+')):
+        got = client.post(f'/api/drop?workspace=Lecture&name={spelled}', content=spelled.encode(), headers=HEAD)
+        assert got.status_code == 200 and got.json()['name'].startswith('2026-2학기 출석부'), spelled
+    assert sorted(os.listdir(root / 'Lecture' / '_muse')) == ['2026-2학기 출석부 (2).csv', '2026-2학기 출석부 (3).csv', '2026-2학기 출석부.csv']
+    # Bytes that are a name in neither: refused, not kept as marks.
+    assert client.post('/api/drop?workspace=Lecture&name=%FF%FF.csv', content=b'x', headers=HEAD).status_code == 400
+    assert len(os.listdir(root / 'Lecture' / '_muse')) == 3
