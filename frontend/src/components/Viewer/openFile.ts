@@ -1,5 +1,6 @@
+import {createContext} from 'react'
 import {useToasts} from '../../toasts'
-import {useStore, type ViewerTab} from '../../store'
+import {useStore, viewerKey, type ViewerTab} from '../../store'
 
 /** How a file opens in a tab: one place for the file explorer, links in
  *  documents and a LaTeX source's \input. PDFs and pictures open in their
@@ -77,3 +78,23 @@ export async function openPath(path: string, ownerKey: string, size?: number): P
 
 /** Open a page or document a link or an \input names. */
 export const openFileTab = (path: string, ownerKey: string) => void openPath(path, ownerKey)
+
+/** Opens a file a session's conversation names, at a line of it (0: none).
+ *  The workspace gives one that leaves the conversation in view where it can. */
+export const OpenNamed = createContext((_session: string, path: string, _line: number): void => openFileTab(path, viewerKey(useStore.getState())))
+
+const FOLDER = 'agentboard:show-folder'
+let folder = '', asked = 0
+/** Show a folder in the workspace's file explorer, opened down to it. */
+export function openFolder(path: string) {
+  folder = path; asked = Date.now()
+  window.dispatchEvent(new Event(FOLDER))
+}
+/** Hears of a folder to show, also one asked for a moment before the listener was there:
+ *  the explorer opens and each level of it loads first. True from the listener: it is shown. */
+export function onFolder(listener: (path: string) => boolean | void) {
+  const hear = () => { if (folder && Date.now() - asked < 10_000 && listener(folder)) folder = '' }
+  hear()
+  window.addEventListener(FOLDER, hear)
+  return () => window.removeEventListener(FOLDER, hear)
+}

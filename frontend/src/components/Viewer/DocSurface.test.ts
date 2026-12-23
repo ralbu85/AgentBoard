@@ -1,7 +1,7 @@
 import {act, createElement} from 'react'
 import {createRoot, type Root} from 'react-dom/client'
 import {afterEach, beforeEach, expect, it, vi} from 'vitest'
-import {DocSurface} from './DocSurface'
+import {DocSurface, showLineOf} from './DocSurface'
 import {useStore, type ViewerTab} from '../../store'
 import {api} from '../../api'
 import {EditorView} from '@codemirror/view'
@@ -365,4 +365,25 @@ it('lays a LaTeX file out like every other: one toolbar, the same mode order, a 
   expect(localStorage.getItem('agentboard.doc.split.tex')).toBe('0.520')
   act(() => button('원본').click())
   expect(host.querySelector('.doc-divider')).toBeNull()
+})
+
+it('shows a line asked for from elsewhere, in the view the document is in', async () => {
+  const shown: string[] = []
+  HTMLElement.prototype.scrollIntoView = function () { shown.push(this.textContent!.trim()) }
+  Range.prototype.getClientRects = () => [] as unknown as DOMRectList   // CodeMirror measures its text; jsdom has none
+  const elsewhere = (line: number, opens = true) => act(async () => { await showLineOf('/lec/w1.qmd', line, async () => opens) })
+  // Asked before the tab is there; one that didn't open asks nothing later.
+  await elsewhere(1, false)
+  mount()
+  expect(shown).toEqual([])
+  await elsewhere(3)
+  expect(shown).toEqual(['Intro text here.'])
+  act(() => button('원본').click())
+  await elsewhere(6)
+  const {state} = EditorView.findFromDOM(host.querySelector<HTMLElement>('.cm-editor')!)!
+  expect(state.doc.lineAt(state.selection.main.head).number).toBe(6)
+  await elsewhere(99)
+  expect(shown).toHaveLength(1)
+  delete (HTMLElement.prototype as {scrollIntoView?: unknown}).scrollIntoView
+  delete (Range.prototype as {getClientRects?: unknown}).getClientRects
 })

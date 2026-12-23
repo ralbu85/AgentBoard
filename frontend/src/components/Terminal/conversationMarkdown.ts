@@ -1,6 +1,7 @@
 import katex from 'katex'
 import {Marked, type TokenizerAndRendererExtension} from 'marked'
 import {finishHtml} from '../../markdown'
+import {linkedFile} from './fileNames'
 
 /** An agent's message as Markdown, its math as agents write it: `$…$` and `$$…$$`
  *  (Claude, Gemini), `\(…\)` and `\[…\]` (Codex). Math leaves the parse as numbered
@@ -8,7 +9,8 @@ import {finishHtml} from '../../markdown'
  *  cleaned, which takes every style and svg: KaTeX places fractions, scripts and spacing
  *  with inline styles and draws roots and arrows in SVG. A dollar amount is not math
  *  (`$5 and $10`), one tilde is not a strikethrough (`1~3`), and a `|` inside math
- *  doesn't split a table's cells. */
+ *  doesn't split a table's cells. A link to a file keeps the file's name as data:
+ *  the cleaning takes its address (`file:///…`). */
 
 export interface MathPiece {tex: string; display: boolean}
 
@@ -64,9 +66,16 @@ const extensions: TokenizerAndRendererExtension[] = [{
   renderer: token => place(token.tex, true) + '\n',
 }]
 
+const attribute = (text: string) => text.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')
+
 const md = new Marked({breaks: true, gfm: true, extensions, tokenizer: {
   // Agents write ranges with one tilde (1~3, 2~3초); only ~~ strikes out.
   del(src) { return src.startsWith('~~') ? false : undefined },
+}, renderer: {
+  link({href, tokens}) {
+    const file = linkedFile(href)
+    return file ? `<a data-file="${attribute(file.name)}"${file.line ? ` data-line="${file.line}"` : ''}>${this.parser.parseInline(tokens)}</a>` : false
+  },
 }})
 
 const FENCE = /^\s*(`{3,}|~{3,})/

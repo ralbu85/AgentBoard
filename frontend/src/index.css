@@ -1094,6 +1094,9 @@ body {
   transition: background 0.08s;
 }
 .tree-row:hover { background: var(--ghost-hover); }
+/* A folder a conversation named, as it comes into view. */
+.tree-row.shown { animation: tree-shown 1.6s ease-out; }
+@keyframes tree-shown { 0%, 50% { background: var(--selection-bg); } }
 .tree-arrow {
   display: inline-flex; width: 12px; color: var(--text-muted);
   transition: transform 0.12s; flex-shrink: 0;
@@ -2430,6 +2433,13 @@ body.resizing-doc .leaf-pane iframe { pointer-events:none; }
 .conversation-message-body th { background:var(--bg-secondary); }
 .conversation-message-body blockquote { padding-left:12px; border-left:3px solid var(--border-strong); color:var(--text-secondary); }
 .conversation-message-body a { color:var(--accent-text); }
+/* A name that is a file here opens it; a link to one that isn't is only its words. */
+.file-link { cursor:pointer; border-radius:var(--radius-xs); }
+.conversation-message-body .file-link > code { color:inherit; }
+.file-link:hover { text-decoration:underline; text-underline-offset:3px; }
+.conversation-message-body a:not([href], .file-link) { color:inherit; }
+.file-choices { max-width:min(560px, calc(100vw - 16px)); max-height:min(420px, calc(100vh - 16px)); overflow-y:auto; }
+.file-choices .ctx-menu-item { white-space:normal; overflow-wrap:anywhere; }
 /* A display sits in the text's measure and a wide one scrolls inside itself, as code does. */
 .conversation-message-body .katex-display { max-width:var(--measure); margin:.6em 0; padding:.2em 0; overflow-x:auto; overflow-y:hidden; }
 .conversation-tools, .conversation-tool-group { list-style:none; max-width:var(--measure); margin-top:0; margin-bottom:12px; padding:0; }
@@ -2437,12 +2447,20 @@ body.resizing-doc .leaf-pane iframe { pointer-events:none; }
 /* Tool runs outnumber messages and stay quiet: colour marks only one still running or failed. */
 .conversation-tool-line { display:flex; align-items:baseline; gap:8px; width:100%; min-width:0; padding:3px 6px; border:0; border-radius:var(--radius-sm); background:transparent; color:var(--text-muted); font-size:var(--fs-sm); text-align:left; cursor:pointer; }
 .conversation-tool-line:hover { background:var(--bg-hover); color:var(--text-primary); }
+/* The whole row opens the run, except the file it names: that link lies over the row's button. */
+.conversation-tool-row { position:relative; display:flex; align-items:baseline; gap:2px; border-radius:var(--radius-sm); }
+.conversation-tool-row:hover { background:var(--bg-hover); }
+.conversation-tool-row > .conversation-tool-line { flex:0 1 auto; width:auto; }
+.conversation-tool-row > .conversation-tool-line:hover { background:transparent; }
+.conversation-tool-row > .conversation-tool-line::after { content:''; position:absolute; inset:0; }
+.conversation-tool-row > .file-link { position:relative; flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; padding-right:6px; color:var(--text-muted); font-size:var(--fs-sm); }
+.conversation-tool-row > .file-link:hover { color:var(--accent-text); }
 .conversation-tool-line:hover .conversation-tool-name { color:var(--text-primary); }
 .conversation-tool-mark { display:inline-flex; align-self:center; justify-content:center; flex:0 0 1em; }
 .conversation-tool-mark .workbench-icon { width:13px; height:13px; flex-basis:13px; }
-.conversation-tool.running > .conversation-tool-line .conversation-tool-mark { color:var(--st-working); }
+.conversation-tool.running .conversation-tool-mark { color:var(--st-working); }
 .conversation-tool-group.running > .conversation-tool-line .conversation-tool-mark { color:var(--st-working); }
-.conversation-tool.failed > .conversation-tool-line .conversation-tool-mark, .conversation-tool-group.failed > .conversation-tool-line .conversation-tool-mark { color:var(--red); }
+.conversation-tool.failed .conversation-tool-mark, .conversation-tool-group.failed > .conversation-tool-line .conversation-tool-mark { color:var(--red); }
 .conversation-tool-name { flex:0 0 auto; font-weight:600; color:var(--text-secondary); }
 .conversation-tool-summary { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .conversation-tool-detail { margin:4px 0 8px 22px; }

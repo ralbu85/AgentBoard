@@ -5,7 +5,6 @@ import {isEditableFile, useStore, type ViewerTab} from '../../store'
 import {MOD, quietJson, readPref, useDocSync, writePref, type SaveState} from './docSync'
 import {HtmlPreview} from './HtmlPreview'
 import {MarkdownPreview} from './MarkdownPreview'
-import {openFileTab} from './openFile'
 import {KindMark} from '../KindMark'
 import {kindOfTab} from '../../fileKinds'
 import {TexOutline} from './TexOutline'
@@ -14,7 +13,7 @@ import {WorkbenchIcon} from '../WorkbenchIcon'
 import {lintKind} from './lint'
 import {DataTable} from './DataTable'
 import {delimiterOf, parseCsv} from './csv'
-import {langOf} from './openFile'
+import {langOf, openFileTab, openPath} from './openFile'
 import type {DocumentFile} from './documentFile'
 import {clearChanges, marksKey, noteOutside, useChanges} from './changeMarks'
 
@@ -92,8 +91,15 @@ const PROSE_FONTS = [
 const FONT_PREF = 'agentboard.tex.font'
 // A LaTeX source shows its outline unless it was closed; a Markdown document once it is asked for.
 const OUTLINE_PREFS: Partial<Record<Kind, [string, boolean]>> = {tex: ['agentboard.tex.outline', true], markdown: ['agentboard.md.outline', false]}
-// A line of another file of a LaTeX document, shown once its tab opens (a click on the PDF went there).
+// A line to show in a file: a click on the PDF, or a name in a conversation, went there.
 const waitingLine = new Map<string, number>()
+const openSurfaces = new Map<string, () => void>()
+/** Open a file with `open` and show a line of it (0: none), also when its tab is open already. */
+export async function showLineOf(path: string, line: number, open: () => Promise<boolean>) {
+  if (line) waitingLine.set(path, line)
+  if (await open()) openSurfaces.get(path)?.()
+  else waitingLine.delete(path)
+}
 const lineRange = (text: string, line: number) => {
   let from = 0
   for (let k = 1; k < line; k++) {
@@ -255,34 +261,42 @@ export function DocSurface({tab, ownerKey, memos, onContextMenu, onViewChange}: 
       if (range) setReveal(r => ({...range, seq: (r?.seq || 0) + 1}))
     },
   }
-  // ↑ ↓ 바뀐 곳: the previous or next change, where this mode shows it (a PDF, page or table: in the source beside it).
+  // A place in the text, where this mode shows it (a PDF, page or table: in the source beside it).
+  const showAt = (at: number) => {
+    if (kind === 'markdown' && mode !== 'source') setGoTo(g => ({at, seq: (g?.seq || 0) + 1, center: true}))
+    if (kind !== 'markdown' && (mode === 'view' || mode === 'edit')) setMode(writable && modes.includes('split') ? 'split' : 'source')
+    if (kind !== 'markdown' || mode === 'split' || mode === 'source') setReveal(r => ({from: at, to: at, seq: (r?.seq || 0) + 1}))
+  }
+  // ↑ ↓ 바뀐 곳: the previous or next change.
   const showChange = (step: number) => {
     if (!changes.length) return
     const k = stepChange(changeAt, changes.length, step)
     setChangeAt(k)
-    const at = changes[k].from
-    if (kind === 'markdown' && mode !== 'source') setGoTo(g => ({at, seq: (g?.seq || 0) + 1, center: true}))
-    if (kind !== 'markdown' && (mode === 'view' || mode === 'edit')) setMode(writable && modes.includes('split') ? 'split' : 'source')
-    if (kind !== 'markdown' || mode === 'split' || mode === 'source') setReveal(r => ({from: at, to: at, seq: (r?.seq || 0) + 1}))
+    showAt(changes[k].from)
   }
   // A click on the PDF: its line, selected in the source (beside the PDF), or in the file it came from.
   const showLine = (line: number) => {
     const range = lineRange(contentRef.current, line)
     if (!range) return
-    if (mode === 'view') setMode('split')
-    link(line)
-    setReveal(r => ({from: range.from, to: range.from, seq: (r?.seq || 0) + 1}))
+    if (kind === 'tex') link(line)
+    showAt(range.from)
   }
   const onSource = (file: string, line: number) => {
     if (file === tab.path) { showLine(line); return }
-    waitingLine.set(file, line)
-    void openFileTab(file, ownerKey)
+    void showLineOf(file, line, () => openPath(file, ownerKey))
   }
-  useEffect(() => {
+  const takeLine = useRef(() => {})
+  takeLine.current = () => {
     const line = waitingLine.get(tab.path)
     if (line === undefined) return
     waitingLine.delete(tab.path)
     showLine(line)
+  }
+  useEffect(() => {
+    const take = () => takeLine.current()
+    take()
+    openSurfaces.set(tab.path, take)
+    return () => { if (openSurfaces.get(tab.path) === take) openSurfaces.delete(tab.path) }
   }, [tab.path])
   // An \input names a file from the main file's folder, where TeX runs.
   const openInput = async (name: string) => {

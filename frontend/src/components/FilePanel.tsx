@@ -6,7 +6,7 @@ import { api } from '../api'
 import { useStore, viewerKey } from '../store'
 import type { FileEntry } from '../types'
 import { downloadFile, upload, useTransfers } from '../transfers'
-import { openPath } from './Viewer/openFile'
+import { onFolder, openPath } from './Viewer/openFile'
 import { useToasts } from '../toasts'
 
 // ── Tree Node component (VS Code style) ──
@@ -35,12 +35,26 @@ function TreeDir({ dirPath, name, depth, onFileClick, refresh, bump, onUpload, d
   // Reload when a file op elsewhere bumps the shared refresh token.
   useEffect(() => { if (loaded) reload() }, [refresh])
 
+  // A folder named in a conversation: every level down to it opens, with what is new in it, and its row comes into view.
+  const row = useRef<HTMLDivElement>(null)
+  const [shown, setShown] = useState(false)
+  useEffect(() => onFolder(path => {
+    if (path !== dirPath && !path.startsWith(dirPath + '/')) return
+    localStorage.setItem('agentboard.tree:' + dirPath, 'open')
+    setOpen(true)
+    reload()
+    if (path !== dirPath) return
+    row.current?.scrollIntoView?.({ block: 'center' })
+    setShown(true)
+    return true
+  }), [dirPath, reload])
+
   const toggle = () => { localStorage.setItem('agentboard.tree:' + dirPath, open ? 'closed' : 'open'); setOpen(!open); if (!loaded) reload() }
 
   return (
     <>
       {depth > 0 && (
-        <div className={`tree-row tree-dir${dropDir === dirPath ? ' drop-target' : ''}`} data-dir={dirPath} style={{ paddingLeft: depth * 12 + 4 }} onClick={toggle}>
+        <div ref={row} className={`tree-row tree-dir${dropDir === dirPath ? ' drop-target' : ''}${shown ? ' shown' : ''}`} onAnimationEnd={() => setShown(false)} data-dir={dirPath} style={{ paddingLeft: depth * 12 + 4 }} onClick={toggle}>
           <span className={`tree-arrow ${open ? 'open' : ''}`}><WorkbenchIcon name="chevron-right" /></span>
           <span className="tree-icon"><WorkbenchIcon name="folder" /></span>
           <span className="tree-name tree-dirname">{name}</span>

@@ -6,6 +6,7 @@ import { Login } from './components/Login'
 import { Toaster } from './components/Toaster'
 import { Header } from './components/Header'
 import { ExplorerColumn } from './components/Sidebar/ExplorerColumn'
+import { onFolder } from './components/Viewer/openFile'
 import { Sidebar } from './components/Sidebar/Sidebar'
 import { DesktopSplitLayout } from './components/Viewer/DesktopSplitLayout'
 import * as TM from './components/Terminal/TerminalManager'
@@ -34,6 +35,8 @@ export function App() {
     window.addEventListener('resize', resize)
     return () => window.removeEventListener('resize', resize)
   }, [])
+  // A folder named in a conversation shows in the explorer, opened if it was closed.
+  useEffect(() => onFolder(() => setExplorerOpen(true)), [])
   const anyDirty = useStore(s => Object.values(s._viewerState).some(v => v.tabs.some(t => t.dirty)))
   useEffect(() => {
     if (!anyDirty) return

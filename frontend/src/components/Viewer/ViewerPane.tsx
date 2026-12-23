@@ -12,14 +12,14 @@ import { diffKinds } from './diffLines'
 import { PdfViewer } from '../PdfViewer'
 import { WorkbenchIcon } from '../WorkbenchIcon'
 import { ErrorBoundary } from '../ErrorBoundary'
-import { DocSurface } from './DocSurface'
+import { DocSurface, showLineOf } from './DocSurface'
 import { FileView } from './FileView'
-import { OFFICE, extOf } from './openFile'
+import { OFFICE, OpenNamed, extOf, openPath } from './openFile'
 import { documentDirty } from '../../documentFlush'
 import { useFileChanges } from './docSync'
 import { TerminalPane } from '../Terminal/TerminalPane'
 import { InputCard } from '../Terminal/InputCard'
-import { leaves, mapTree, moveTab, newLeaf, readLayout, saveLayout, syncTree, type PaneNode, type TreeNode, type DropZone } from './layout'
+import { besidePane, leaves, mapTree, moveTab, newLeaf, readLayout, saveLayout, syncTree, type PaneNode, type TreeNode, type DropZone } from './layout'
 import { NotebookView } from './NotebookView'
 import { useNotebooks } from './notebookRuntime'
 import { downloadFile, downloadText } from '../../transfers'
@@ -69,6 +69,13 @@ function WorkspaceViewer({workspaceKey, tabs, activeTabId}: {workspaceKey:string
     } else if (state._viewerState[workspaceKey]?.activeTabId!==id) state.setActiveTab(id)
     setTree(prev => leaves(prev).find(p=>p.id===pane)?.activeTabId===id ? prev : mapTree(prev, n=>n.type==='leaf'&&n.id===pane ? {...n,activeTabId:id} : n))
   }
+  // A file named in a conversation. Stable, so a new tab doesn't draw every conversation again.
+  const shown = useRef(displayedTree); shown.current = displayedTree
+  const openNamed = useCallback((session:string, path:string, line:number) => {
+    const from = leaves(shown.current).find(p=>p.tabIds.includes(`terminal:${session}`))
+    if (from) focused.current = besidePane(shown.current, from.id, focused.current)
+    void showLineOf(path, line, () => openPath(path, workspaceKey))
+  }, [workspaceKey])
   const move = (id:string, pane:string, zone:DropZone) => {
     if (compact) return // Mobile tab reordering must not rewrite desktop pane membership.
     setTree(prev => {
@@ -85,7 +92,7 @@ function WorkspaceViewer({workspaceKey, tabs, activeTabId}: {workspaceKey:string
   // Present all tabs in one full-width pane on phones. Only the original tree
   // is persisted, so rotating/resizing back restores the desktop split layout.
   const visibleTree:TreeNode = compact ? {type:'leaf',id:'mobile-view',tabIds:tabs.map(t=>t.id),activeTabId:activeTabId||tabs[0].id} : displayedTree
-  return <div className={`viewer-inner${compact?' compact-viewer':''}`}><RenderNode node={visibleTree} tabs={tabs} activeTabId={activeTabId} onSelect={select} onClose={(_pane,id)=>useStore.getState().closeTab(id,workspaceKey)} onMove={move} onResize={resize} onMerge={merge} split={!compact&&displayedTree.type==='split'} /></div>
+  return <div className={`viewer-inner${compact?' compact-viewer':''}`}><OpenNamed.Provider value={openNamed}><RenderNode node={visibleTree} tabs={tabs} activeTabId={activeTabId} onSelect={select} onClose={(_pane,id)=>useStore.getState().closeTab(id,workspaceKey)} onMove={move} onResize={resize} onMerge={merge} split={!compact&&displayedTree.type==='split'} /></OpenNamed.Provider></div>
 }
 
 interface PaneActions {

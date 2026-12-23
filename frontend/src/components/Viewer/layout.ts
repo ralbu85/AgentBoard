@@ -27,6 +27,12 @@ export function syncTree(tree:TreeNode, ids:string[], active:string|null, focuse
   next=mapTree(next,n=>n.type==='leaf'&&n.id===target.id ? {...n,tabIds:[...n.tabIds,...missing],activeTabId:missing.includes(active||'')?active:n.activeTabId||missing[0]||null} : n)
   return prune(next)||newLeaf([])
 }
+/** Where a file opened from what the pane `from` shows goes: the pane beside it that shows
+ *  a file (the one in use, if several), so what is being read stays in view; else `from`. */
+export function besidePane(tree:TreeNode, from:string, focused:string):string {
+  const others=leaves(tree).filter(p=>p.id!==from&&p.activeTabId&&!p.activeTabId.startsWith('terminal:'))
+  return (others.find(p=>p.id===focused)||others[0])?.id||from
+}
 export function moveTab(tree:TreeNode, tab:string, targetId:string, zone:DropZone):TreeNode {
   const target=leaves(tree).find(p=>p.id===targetId)
   if(!target||!leaves(tree).some(p=>p.tabIds.includes(tab)))return tree

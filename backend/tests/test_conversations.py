@@ -112,7 +112,7 @@ def test_claude_shows_messages_tool_runs_commands_and_compactions_but_never_reas
 
 
 def test_a_tool_line_says_what_the_run_is_for():
-    line = c._summary
+    line = lambda name, value: c._run(name, value)['summary']
     assert line('Bash', {'command': 'cd /w && S=/tmp/x python run.py', 'description': 'Score the held-out\ntables'}) == 'Score the held-out tables'
     assert line('run_command', json.dumps({'CommandLine': 'ls', 'toolSummary': 'List'})) == 'List'
     assert line('Read', {'file_path': '/workspace/BALAB_Prof/paper/sections/ch2.tex', 'limit': 3}) == '…/sections/ch2.tex'
@@ -124,6 +124,14 @@ def test_a_tool_line_says_what_the_run_is_for():
     assert line('memory_read', {'path': ['/repos/a.md', '/repos/one/two/three/b.md']}) == '/repos/a.md …/three/b.md'
     assert line('shell', {'command': ['bash', '-lc', 'ls'], 'workdir': '/w'}) == 'bash -lc ls'
     assert line('memory_list', {}) == line('x', {'a': 1, 'b': [], 'c': None}) == ''
+
+
+def test_a_tool_run_that_names_a_file_carries_its_whole_path():
+    long = '/workspace/BALAB_Prof/paper/sections/ch2.tex'
+    assert c._run('Edit', {'file_path': long, 'old_string': 'a'}) == {'name': 'Edit', 'summary': '…/sections/ch2.tex', 'file': long}
+    assert c._run('edit_file', json.dumps({'Path': long, 'toolSummary': 'Fix the title'})) == {'name': 'edit_file', 'summary': 'Fix the title', 'file': long}
+    assert c._run('Bash', {'command': 'ls'}) == {'name': 'Bash', 'summary': 'ls'}
+    assert 'file' not in c._run('memory_read', {'path': ['/repos/a.md']}) and 'file' not in c._run('x', {'path': ' '})
 
 
 def test_words_typed_while_the_agent_works_stand_where_they_reached_it(tmp_path):

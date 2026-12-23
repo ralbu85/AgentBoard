@@ -166,9 +166,11 @@ NAMES = ('file_path', 'path', 'notebook_path')
 TELLING = ('description', 'toolsummary', 'command', 'cmd', 'commandline', *NAMES, 'pattern', 'query', 'url', 'prompt', 'skill')
 
 
-def _summary(name: str, value):
-    """One line for a tool run: what it is for in the agent's own words when it gave
-    them, else what it acted on (its command, file, query or address)."""
+def _run(name: str, value):
+    """How a tool run shows: its tool and one line, what it is for in the agent's
+    own words when it gave them, else what it acted on (its command, file, query or
+    address). `file` is the whole path of the file it names; the line has only its end."""
+    file = ''
     if isinstance(value, str):
         try:
             value = json.loads(value)
@@ -176,6 +178,7 @@ def _summary(name: str, value):
             pass
     if isinstance(value, dict):
         named = {str(key).lower(): item for key, item in value.items()}
+        file = next((named[key].strip() for key in NAMES if isinstance(named.get(key), str)), '')
         for key in TELLING:
             said = [named[key]] if isinstance(named.get(key), str) else named.get(key)
             if isinstance(said, list) and all(isinstance(part, str) for part in said) and ''.join(said).strip():
@@ -186,7 +189,7 @@ def _summary(name: str, value):
     if isinstance(value, list):
         value = ' '.join(str(part) for part in value)
     text = ' '.join(str(value).split())
-    return text[:200] + ('…' if len(text) > 200 else '')
+    return {'name': name, 'summary': text[:200] + ('…' if len(text) > 200 else ''), **({'file': file} if file else {})}
 
 
 def _user_text(text: str, entry):
@@ -234,7 +237,7 @@ def entries(item, provider: str, offset: int):
             return [entry(kind='message', role='user', text=item['text'])]
         if kind == antigravity.RESPONSE:
             out = [entry(kind='message', role='assistant', text=item['text'])] if item.get('text', '').strip() else []
-            return out + [entry(kind='tool', tool=call['id'], name=call['name'], summary=_summary(call['name'], call['args']))
+            return out + [entry(kind='tool', tool=call['id'], **_run(call['name'], call['args']))
                           for call in item.get('calls', [])]
         # A tool still running has no result yet; its step is read again.
         if kind == antigravity.TOOL and item.get('final') and item['call']['id']:
@@ -260,8 +263,8 @@ def entries(item, provider: str, offset: int):
             return [entry(kind='message', role=role, text=text)]
         if kind in ('function_call', 'custom_tool_call', 'local_shell_call'):
             call = str(body.get('call_id') or body.get('id') or '')
-            return [entry(kind='tool', tool=call, name=str(body.get('name') or 'shell'),
-                          summary=_summary(body.get('name', ''), body.get('arguments', body.get('input', body.get('action', '')))))]
+            return [entry(kind='tool', tool=call, **_run(str(body.get('name') or 'shell'),
+                                                         body.get('arguments', body.get('input', body.get('action', '')))))]
         if kind in ('function_call_output', 'custom_tool_call_output', 'local_shell_call_output'):
             return [entry(kind='result', tool=str(body.get('call_id') or ''), error=False)]
         return []
@@ -296,8 +299,7 @@ def entries(item, provider: str, offset: int):
         elif kind == 'image':
             out.append(entry(kind='message', role=role, text='*(이미지)*'))
         elif kind == 'tool_use':
-            out.append(entry(kind='tool', tool=str(part.get('id', '')), name=str(part.get('name', '')),
-                             summary=_summary(part.get('name', ''), part.get('input'))))
+            out.append(entry(kind='tool', tool=str(part.get('id', '')), **_run(str(part.get('name', '')), part.get('input'))))
         elif kind == 'tool_result':
             out.append(entry(kind='result', tool=str(part.get('tool_use_id', '')), error=bool(part.get('is_error'))))
     return out

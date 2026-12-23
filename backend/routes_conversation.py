@@ -1,10 +1,11 @@
 import asyncio
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from .auth import verify
-from . import conversations, task_titles, tmux
+from . import conversations, mentions, task_titles, tmux
 from .sessions import store
 
 router = APIRouter(prefix='/api/conversations', dependencies=[Depends(verify)])
@@ -74,6 +75,20 @@ async def tool(id: str, at: int = Query(ge=0), tool_id: str = Query(alias='tool'
     if detail is None:
         raise HTTPException(404, '도구 실행 기록을 찾을 수 없습니다.')
     return detail
+
+
+class Names(BaseModel):
+    names: list[Annotated[str, Field(min_length=1, max_length=1000)]] = Field(max_length=400)
+    near: list[Annotated[str, Field(min_length=1, max_length=4096)]] = Field(default=[], max_length=400)
+
+
+@router.post('/{id}/files')
+async def files(id: str, body: Names):
+    """Which of the names an agent wrote are files or folders here."""
+    session = store.get(id)
+    if not session:
+        raise HTTPException(404, '로컬 터미널 세션을 찾을 수 없습니다.')
+    return {'files': await mentions.find(session.cwd, body.names, body.near)}
 
 
 class Bind(BaseModel):

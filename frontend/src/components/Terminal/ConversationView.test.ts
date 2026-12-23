@@ -1,7 +1,9 @@
 import {act,createElement} from 'react'
 import {createRoot,type Root} from 'react-dom/client'
-import {afterEach,beforeEach,expect,it,vi} from 'vitest'
+import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest'
 import {ConversationView,conversationHtml,conversationItems,toolCounts} from './ConversationView'
+import {OpenNamed,onFolder} from '../Viewer/openFile'
+import {useStore} from '../../store'
 
 let container:HTMLDivElement,root:Root
 beforeEach(()=>{
@@ -9,7 +11,7 @@ beforeEach(()=>{
   container=document.createElement('div');document.body.append(container);root=createRoot(container)
   vi.stubGlobal('ResizeObserver',class {observe(){} disconnect(){}})
 })
-afterEach(()=>{act(()=>root.unmount());container.remove();vi.unstubAllGlobals();vi.useRealTimers()})
+afterEach(()=>{act(()=>root.unmount());container.remove();vi.unstubAllGlobals();vi.restoreAllMocks();vi.useRealTimers()})
 it('renders safe Markdown without automatic remote image requests or unsafe links',()=>{
   const html=conversationHtml('![tracking](https://tracker.example/image) [unsafe](file:///root/secret) [safe](https://example.org) <script>bad()</script> <div style="background:url(https://tracker.example)">text</div> <svg><image href="https://tracker.example" /></svg>')
   const el=document.createElement('div');el.innerHTML=html
@@ -112,4 +114,100 @@ it('shows what the agent says between its steps, lists the steps of the turn bei
   await act(async()=>([...container.querySelectorAll('button')].find(b=>b.textContent?.startsWith('앞의'))!).click())
   expect(lines()[7]).toEqual(steps)
   expect(toolCounts([{name:'Read'},{name:'Bash'},{name:'Bash'}])).toBe('Bash 2 · Read 1')
+})
+
+describe('the files a conversation names',()=>{
+  const at=(path:string,folder=false)=>({paths:[path],folder,cut:false})
+  const disk:Record<string,object>={'sections/ch2.tex':at('/w/sections/ch2.tex'),'main.tex':{paths:['/w/a/main.tex','/w/b/main.tex'],folder:false,cut:true},'figures/':at('/w/figures',true),
+    '/w/notes/plan.md':at('/w/notes/plan.md'),'/w/b.py':at('/w/b.py')}
+  const message=(id:number,text:string)=>({id:`${id}:0`,kind:'message',role:'assistant',text,timestamp:''})
+  let pages:object[],asked:{names:string[];near:string[]}[],opened:unknown[][]
+  const page=(entries:object[],end:number)=>({available:true,source:'claude:a',provider:'claude',entries,choices:[],before:null,end})
+  const draw=(id='1')=>act(async()=>root.render(createElement(OpenNamed.Provider,{value:(...call)=>{opened.push(call)}},createElement(ConversationView,{key:id,sessionId:id}))))
+  const pass=(ms:number)=>act(async()=>{await vi.advanceTimersByTimeAsync(ms)})
+  const link=(text:string)=>[...document.querySelectorAll<HTMLElement>('.file-link')].find(a=>a.textContent===text)!
+  beforeEach(()=>{
+    vi.useFakeTimers();asked=[];opened=[]
+    useStore.setState({sessions:{'1':{id:'1',cwd:'/w'}} as never})
+    vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{
+      if(!url.endsWith('/files'))return {ok:true,status:200,json:async()=>pages.length>1?pages.shift():pages[0]}
+      const body=JSON.parse(init!.body as string);asked.push(body)
+      return {ok:true,status:200,json:async()=>({files:Object.fromEntries(body.names.filter((name:string)=>disk[name]).map((name:string)=>[name,disk[name]]))})}
+    }))
+  })
+  it('open where they are named: code, links and the file of a tool run',async()=>{
+    pages=[page([message(0,'`sections/ch2.tex:12`와 `gone.tex`, [계획](file:///w/notes/plan.md#L3), [없는 것](file:///w/none.md)\n\n```py\nx = 1\n```'),
+      {id:'1:0',kind:'tool',tool:'t1',name:'Edit',summary:'/w/b.py',file:'/w/b.py',timestamp:''},{id:'2:0',kind:'result',tool:'t1',timestamp:''},
+      {id:'3:0',kind:'tool',tool:'t2',name:'edit_file',summary:'제목 고치기',file:'/w/b.py',timestamp:''}],100)]
+    await draw()
+    expect(document.querySelectorAll('.file-link')).toHaveLength(0)
+    await pass(100)
+    expect(asked).toEqual([{names:['sections/ch2.tex','gone.tex','/w/notes/plan.md','/w/none.md','/w/b.py'],near:['/w/b.py']}])
+    expect([...document.querySelectorAll('.file-link')].map(a=>a.textContent)).toEqual(['sections/ch2.tex:12','계획','/w/b.py','b.py'])
+    // Drawing the links keeps the message's markup, with the colours set into its code.
+    expect(container.querySelector('pre code .hljs-number')).not.toBeNull()
+    act(()=>{link('sections/ch2.tex:12').click();link('계획').click();link('/w/b.py').click()})
+    act(()=>{link('b.py').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))})
+    expect(opened).toEqual([['1','/w/sections/ch2.tex',12],['1','/w/notes/plan.md',3],['1','/w/b.py',0],['1','/w/b.py',0]])
+    // Selecting the name to copy it opens nothing.
+    const range=document.createRange();range.selectNodeContents(link('계획'));window.getSelection()!.addRange(range)
+    act(()=>link('계획').click())
+    window.getSelection()!.removeAllRanges()
+    expect(opened).toHaveLength(4)
+  })
+  it('are asked for again while they are not there: an agent names a file before it writes it',async()=>{
+    pages=[page([message(0,'`new.md`를 쓰겠습니다.')],100),page([],100),page([message(100,'다 썼습니다: `sections/ch2.tex`')],180),page([],180)]
+    await draw();await pass(100)
+    expect([asked.length,container.querySelectorAll('.file-link').length]).toEqual([1,0])
+    await pass(2000)
+    expect(asked).toHaveLength(1)
+    disk['new.md']=at('/w/new.md')
+    await pass(2100);await pass(100)
+    delete disk['new.md']
+    expect(asked[1].names).toEqual(['new.md','sections/ch2.tex'])
+    expect([...container.querySelectorAll('.file-link')].map(a=>a.textContent)).toEqual(['new.md','sections/ch2.tex'])
+    await pass(6000)
+    expect(asked).toHaveLength(2)
+  })
+  it('that share a name are chosen from a list, and a folder shows in the explorer',async()=>{
+    pages=[page([message(0,'`main.tex`, `figures/`')],100)]
+    await draw();await pass(100)
+    const choices=()=>[...document.querySelectorAll<HTMLElement>('.file-choices .ctx-menu-item')]
+    const field=document.createElement('textarea');container.append(field);field.focus()
+    act(()=>link('main.tex').click())
+    expect(document.activeElement).toBe(choices()[0])
+    expect(choices().map(button=>button.querySelector('span:last-child')!.textContent)).toEqual(['a/main.tex','b/main.tex'])
+    expect(document.querySelector('.file-choices .conversation-notice')!.textContent).toContain('가까운 2개만')
+    act(()=>{document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))})
+    expect([choices().length,document.activeElement]).toEqual([0,field])
+    field.remove()
+    act(()=>link('main.tex').click())
+    act(()=>choices()[1].click())
+    expect([opened,choices().length]).toEqual([[['1','/w/b/main.tex',0]],0])
+    const folders:string[]=[],stop=onFolder(path=>{folders.push(path);return true})
+    act(()=>link('figures/').click())
+    stop()
+    expect([folders,opened.length]).toEqual([['/w/figures'],1])
+  })
+  it('bring the reader back to where they were reading, and only them',async()=>{
+    pages=[page([message(0,'`sections/ch2.tex`')],100)]
+    let height=1000
+    vi.spyOn(HTMLElement.prototype,'scrollHeight','get').mockImplementation(()=>height)
+    vi.spyOn(HTMLElement.prototype,'clientHeight','get').mockReturnValue(200)
+    const area=()=>container.querySelector<HTMLElement>('.conversation-scroll')!
+    const read=(top:number)=>act(()=>{area().scrollTop=top;area().dispatchEvent(new Event('scroll'))})
+    await draw();await pass(100)
+    read(300)
+    act(()=>link('sections/ch2.tex').click())
+    act(()=>root.render(createElement('p')))
+    pages=[page([message(100,'이어진 답')],180)]
+    await draw();await pass(100)
+    expect(vi.mocked(fetch).mock.calls.map(call=>call[0]).filter(url=>!String(url).endsWith('/files'))).toEqual(['/api/conversations/1','/api/conversations/1?after=100&source=claude%3Aa'])
+    expect([area().scrollTop,container.querySelector('.sb-text')!.textContent,container.textContent]).toEqual([300,'새 메시지',expect.stringContaining('이어진 답')])
+    // Left another way, it opens at its latest message as always.
+    read(300)
+    act(()=>root.render(createElement('p')))
+    await draw();await pass(100)
+    expect(area().scrollTop).toBe(1000)
+  })
 })

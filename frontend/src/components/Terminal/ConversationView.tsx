@@ -1,19 +1,29 @@
-import {memo,useEffect,useMemo,useRef,useState} from 'react'
+import {memo,useContext,useEffect,useLayoutEffect,useMemo,useRef,useState,type SyntheticEvent} from 'react'
+import {createPortal} from 'react-dom'
+import {kindOfName} from '../../fileKinds'
+import {useStore} from '../../store'
+import {KindMark} from '../KindMark'
 import {WorkbenchIcon} from '../WorkbenchIcon'
 import {colourCode} from '../Viewer/markdownEnhance'
+import {OpenNamed,openFolder} from '../Viewer/openFile'
 import {conversationMarkdown,putMath} from './conversationMarkdown'
+import {fromWorkspace,linkNames,namesIn,useFiles,whereabouts,type Files,type Found} from './fileNames'
 
 // An agent's conversation from its own transcript: paragraphs, tables and code
 // as written, laid out at this device's width (the terminal only has rows the
 // agent already broke at the session's width).
-interface Entry {id:string;kind:'message'|'note'|'tool'|'result'|'command'|'output'|'notice'|'compact';role?:'user'|'assistant';text?:string;name?:string;summary?:string;tool?:string;error?:boolean;timestamp:string}
+interface Entry {id:string;kind:'message'|'note'|'tool'|'result'|'command'|'output'|'notice'|'compact';role?:'user'|'assistant';text?:string;name?:string;summary?:string;file?:string;tool?:string;error?:boolean;timestamp:string}
 interface Choice {key:string;provider:string;id:string;timestamp:string}
 interface Page {available:boolean;source?:string;binding?:string;provider?:string;entries:Entry[];choices:Choice[];before:number|null;end?:number|null;reset?:boolean;reason?:string;limited?:boolean}
 interface ToolRun extends Entry {result?:Entry}
+interface Names {files:Files;ask:(names:string[])=>void;cwd:string}
+type Detail = (run:ToolRun)=>Promise<{input:string;output:string;error:boolean;done:boolean}>
 type Item = {kind:'entry';entry:Entry} | {kind:'tools';id:string;runs:ToolRun[]}
 
 const POLL = 2000
 const RECENT = 10
+// Where the reader was in a conversation they left by opening a file it names, for when they come back.
+const left = new Map<string,{page:Page;top:number}>()
 const PROVIDERS: Record<string, string> = {claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity'}
 const order=(id:string)=>{const [offset,index]=id.split(':').map(Number);return offset*1000+(index||0)}
 
@@ -41,10 +51,11 @@ export function conversationHtml(text:string){
   return template.innerHTML
 }
 
-const MessageBody=memo(function MessageBody({text}:{text:string}){
+const MessageBody=memo(function MessageBody({text,files,ask,cwd}:{text:string}&Names){
   const html=useMemo(()=>conversationHtml(text),[text])
   const body=useRef<HTMLDivElement>(null)
-  useEffect(()=>{if(body.current)colourCode(body.current)},[html])
+  useEffect(()=>{if(body.current){colourCode(body.current);ask(namesIn(body.current))}},[html,ask])
+  useEffect(()=>{if(body.current)linkNames(body.current,files,cwd)},[html,files,cwd])
   return <div ref={body} className="conversation-message-body" dangerouslySetInnerHTML={{__html:html}} />
 })
 
@@ -77,19 +88,26 @@ export function toolCounts(runs:{name?:string}[]):string{
 
 const mark=(run:ToolRun)=>!run.result?'…':<WorkbenchIcon name={run.result.error?'close':'check'}/>
 
-function ToolLine({run,detail}:{run:ToolRun;detail:(run:ToolRun)=>Promise<{input:string;output:string;error:boolean;done:boolean}>}){
+function ToolLine({run,detail,names:{files,ask,cwd}}:{run:ToolRun;detail:Detail;names:Names}){
   const [open,setOpen]=useState(false),[data,setData]=useState<{input:string;output:string;error:boolean;done:boolean}>(),[error,setError]=useState('')
   const toggle=async()=>{
     setOpen(!open)
     if(open||data)return
     try{setData(await detail(run))}catch(e){setError(e instanceof Error?e.message:'불러오지 못했습니다.')}
   }
+  const file=run.file||'',found=file?files[file]:undefined,ended=!!run.result
+  useEffect(()=>{if(file)ask([file])},[file,ended,ask])   // again when it ends: a file it writes may be new
+  // Without words of the agent's own the line is the file's place, and the place itself is the link.
+  const place=run.summary||'',itself=!!found&&!!place&&file.endsWith(place.replace(/^…/,''))
   return <li className={`conversation-tool ${run.result?.error?'failed':run.result?'':'running'}`}>
-    <button className="conversation-tool-line" aria-expanded={open} onClick={()=>void toggle()}>
-      <span className="conversation-tool-mark" aria-label={!run.result?'실행 중':run.result.error?'실패':'완료'}>{mark(run)}</span>
-      <span className="conversation-tool-name">{run.name}</span>
-      <span className="conversation-tool-summary">{run.summary}</span>
-    </button>
+    <div className="conversation-tool-row">
+      <button className="conversation-tool-line" aria-expanded={open} onClick={()=>void toggle()}>
+        <span className="conversation-tool-mark" aria-label={!run.result?'실행 중':run.result.error?'실패':'완료'}>{mark(run)}</span>
+        <span className="conversation-tool-name">{run.name}</span>
+        {!itself&&<span className="conversation-tool-summary">{place}</span>}
+      </button>
+      {found&&<a className="file-link" role="link" tabIndex={0} data-file={file} title={whereabouts(found,0,cwd)}>{itself?place:file.replace(/\/+$/,'').split('/').pop()}</a>}
+    </div>
     {open&&<div className="conversation-tool-detail">
       {error?<p className="conversation-notice">{error}</p>:!data?<p className="conversation-notice">불러오는 중…</p>:<>
         {data.input&&<pre>{data.input}</pre>}
@@ -99,7 +117,7 @@ function ToolLine({run,detail}:{run:ToolRun;detail:(run:ToolRun)=>Promise<{input
   </li>
 }
 
-function ToolGroup({runs,latest,detail}:{runs:ToolRun[];latest:boolean;detail:(run:ToolRun)=>Promise<{input:string;output:string;error:boolean;done:boolean}>}){
+function ToolGroup({runs,latest,detail,names}:{runs:ToolRun[];latest:boolean;detail:Detail;names:Names}){
   const [open,setOpen]=useState(false)
   const failures=(some:ToolRun[])=>some.filter(run=>run.result?.error).length
   // The turn being read shows its steps; one folded line would name none of them but the last.
@@ -111,7 +129,7 @@ function ToolGroup({runs,latest,detail}:{runs:ToolRun[];latest:boolean;detail:(r
         <span className="conversation-tool-name">앞의 {first}개 더 보기</span>
         <span className="conversation-tool-summary">{missed?`${missed}개 실패`:''}</span>
       </button></li>}
-      {runs.slice(first).map(run=><ToolLine key={run.id} run={run} detail={detail}/>)}
+      {runs.slice(first).map(run=><ToolLine key={run.id} run={run} detail={detail} names={names}/>)}
     </ul>
   }
   const failed=failures(runs),running=runs.some(run=>!run.result)
@@ -121,8 +139,31 @@ function ToolGroup({runs,latest,detail}:{runs:ToolRun[];latest:boolean;detail:(r
       <span className="conversation-tool-name">도구 {runs.length}개</span>
       <span className="conversation-tool-summary">{failed?`${failed}개 실패 · `:''}{toolCounts(runs)}</span>
     </button>
-    {open&&<ul className="conversation-tools">{runs.map(run=><ToolLine key={run.id} run={run} detail={detail}/>)}</ul>}
+    {open&&<ul className="conversation-tools">{runs.map(run=><ToolLine key={run.id} run={run} detail={detail} names={names}/>)}</ul>}
   </div>
+}
+
+interface Choosing {found:Found;line:number;left:number;top:number;bottom:number}
+
+/** A name several files share: which of them to open. */
+function FileChoices({of:{found,left,top,bottom},cwd,onPick,onClose}:{of:Choosing;cwd:string;onPick:(path:string)=>void;onClose:()=>void}){
+  const list=useRef<HTMLDivElement>(null),close=useRef(onClose);close.current=onClose
+  const [at,setAt]=useState({left,top:bottom+4})
+  useLayoutEffect(()=>{
+    const {width,height}=list.current!.getBoundingClientRect(),before=document.activeElement as HTMLElement|null
+    setAt({left:Math.max(8,Math.min(left,window.innerWidth-width-8)),top:bottom+4+height>window.innerHeight-8?Math.max(8,top-height-4):bottom+4})
+    list.current!.querySelector('button')?.focus()
+    const outside=(event:PointerEvent)=>{if(!list.current?.contains(event.target as Node))close.current()}
+    const escape=(event:KeyboardEvent)=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();close.current();before?.focus({preventScroll:true})}}
+    document.addEventListener('pointerdown',outside);document.addEventListener('keydown',escape,true)
+    return()=>{document.removeEventListener('pointerdown',outside);document.removeEventListener('keydown',escape,true)}
+  },[])
+  return createPortal(<div ref={list} className="ctx-menu file-choices" role="menu" aria-label="열 파일 고르기" style={at}>
+    {found.paths.map(path=><button key={path} className="ctx-menu-item" role="menuitem" onClick={()=>onPick(path)}>
+      {found.folder?<WorkbenchIcon name="folder"/>:<KindMark kind={kindOfName(path)}/>}<span>{fromWorkspace(path,cwd)}</span>
+    </button>)}
+    {found.cut&&<p className="conversation-notice">가까운 {found.paths.length}개만 보여 줍니다. 다른 것은 파일 탐색기에서 찾아 주세요.</p>}
+  </div>,document.body)
 }
 
 export function ConversationView({sessionId,onUnavailable}:{sessionId:string;onUnavailable?:()=>void}){
@@ -132,6 +173,24 @@ export function ConversationView({sessionId,onUnavailable}:{sessionId:string;onU
   // A session opens at its latest message and stays there until the reader scrolls up.
   const follow=useRef(true)
   const unavailable=useRef(onUnavailable);unavailable.current=onUnavailable
+  const cwd=useStore(s=>s.sessions[sessionId]?.cwd||''),openNamed=useContext(OpenNamed)
+  const {files,ask}=useFiles(sessionId,()=>(current.current?.entries||[]).flatMap(entry=>entry.file?[entry.file]:[]))
+  const names=useMemo(()=>({files,ask,cwd}),[files,ask,cwd]),[choosing,setChoosing]=useState<Choosing>()
+  const leaving=useRef({top:0,at:0})
+  const show=(path:string,folder:boolean,line:number)=>{
+    setChoosing(undefined)
+    if(folder){openFolder(path);return}
+    leaving.current={top:area.current?.scrollTop||0,at:Date.now()}
+    openNamed(sessionId,path,line)
+  }
+  const openLink=(event:SyntheticEvent)=>{
+    const link=(event.target as Element).closest<HTMLElement>('.file-link'),found=link&&files[link.dataset.file||'']
+    if(!link||!found||event.type==='click'&&window.getSelection()?.isCollapsed===false)return
+    event.preventDefault()
+    const line=Number(link.dataset.line)||0,{left,top,bottom}=link.getBoundingClientRect()
+    if(found.paths.length>1)setChoosing({found,line,left,top,bottom})
+    else show(found.paths[0],found.folder,line)
+  }
   const atBottom=()=>!area.current||area.current.scrollHeight-area.current.clientHeight-area.current.scrollTop<24
   const selecting=()=>{const selection=window.getSelection();return !!(selection&&!selection.isCollapsed&&area.current?.contains(selection.anchorNode))}
   const url=(query='')=>`/api/conversations/${encodeURIComponent(sessionId)}${query}`
@@ -154,7 +213,10 @@ export function ConversationView({sessionId,onUnavailable}:{sessionId:string;onU
   }
   useEffect(()=>{
     const generation=++alive.current,controller=new AbortController()
-    current.current=undefined;setPage(undefined);setLoading(true);setError('');setNewer(false);setAway(false);busy.current=false;follow.current=true
+    // Back from a file this conversation named: at the place it was left, which reads on from there.
+    const back=left.get(sessionId);left.delete(sessionId)
+    current.current=back?.page;setPage(back?.page);setLoading(!back);setError('');setNewer(false);setAway(!!back);busy.current=false;follow.current=!back
+    if(back)requestAnimationFrame(()=>{if(area.current)area.current.scrollTop=back.top})
     const get=async(query:string)=>{
       const response=await fetch(url(query),{credentials:'include',signal:controller.signal,cache:'no-store'})
       const data=await response.json()
@@ -190,7 +252,11 @@ export function ConversationView({sessionId,onUnavailable}:{sessionId:string;onU
     const timer=setInterval(()=>{if(!document.hidden)void read()},POLL)
     const shown=()=>{if(!document.hidden)void read()}
     document.addEventListener('visibilitychange',shown)
-    return()=>{controller.abort();clearInterval(timer);document.removeEventListener('visibilitychange',shown);alive.current++}
+    return()=>{
+      controller.abort();clearInterval(timer);document.removeEventListener('visibilitychange',shown);alive.current++
+      const {top,at}=leaving.current;leaving.current={top:0,at:0}
+      if(Date.now()-at<5000&&!follow.current&&current.current?.available)left.set(sessionId,{page:current.current,top})
+    }
   },[sessionId,revision])
   // The strip below appearing, code colours and diagrams drawn late: heights change
   // after a page is shown, so a view at the bottom is put back there.
@@ -239,18 +305,19 @@ export function ConversationView({sessionId,onUnavailable}:{sessionId:string;onU
       </div>}
     </div>}
     {loading&&!page&&<p className="conversation-notice" role="status">대화를 불러오는 중…</p>}
-    <div className="conversation-scroll" ref={area} onScroll={()=>{const bottom=atBottom();follow.current=bottom;setAway(!bottom);if(bottom)setNewer(false)}}><div className="conversation-column">
+    <div className="conversation-scroll" ref={area} onClick={openLink} onKeyDown={event=>{if(event.key==='Enter')openLink(event)}} onScroll={()=>{const bottom=atBottom();follow.current=bottom;setAway(!bottom);if(bottom)setNewer(false)}}><div className="conversation-column">
       {page?.before!=null&&<button className="btn conversation-previous" disabled={loading} onClick={()=>void previous()}>이전 대화 불러오기</button>}
       {page?.available&&!items.length&&<p className="conversation-notice">아직 표시할 메시지가 없습니다.</p>}
       {items.map((item,i)=>item.kind==='tools'
-        ?<ToolGroup key={item.id} runs={item.runs} latest={i>request} detail={detail}/>
-        :item.entry.kind==='message'?<article key={item.entry.id} className={`conversation-message role-${item.entry.role}`}><MessageBody text={item.entry.text||''}/></article>
-        :item.entry.kind==='note'?<article key={item.entry.id} className="conversation-message note"><MessageBody text={item.entry.text||''}/></article>
+        ?<ToolGroup key={item.id} runs={item.runs} latest={i>request} detail={detail} names={names}/>
+        :item.entry.kind==='message'?<article key={item.entry.id} className={`conversation-message role-${item.entry.role}`}><MessageBody text={item.entry.text||''} {...names}/></article>
+        :item.entry.kind==='note'?<article key={item.entry.id} className="conversation-message note"><MessageBody text={item.entry.text||''} {...names}/></article>
         :item.entry.kind==='command'?<p key={item.entry.id} className="conversation-command"><code>{item.entry.text}</code></p>
         :item.entry.kind==='output'?<pre key={item.entry.id} className="conversation-output">{item.entry.text}</pre>
         :item.entry.kind==='compact'?<p key={item.entry.id} className="conversation-divider">이전 대화를 요약했습니다</p>
         :<p key={item.entry.id} className="conversation-notice">{item.entry.text}</p>)}
     </div></div>
+    {choosing&&<FileChoices of={choosing} cwd={cwd} onPick={path=>show(path,choosing.found.folder,choosing.line)} onClose={()=>setChoosing(undefined)}/>}
     {/* A conversation found automatically can't be swapped by hand, and its line
         only took a row from the text; a chosen one says so and can be swapped. */}
     {page?.available&&page.binding==='manual'&&<div className="conversation-footer">
