@@ -5,6 +5,7 @@ import { CutName } from '../FileName'
 import { SessionStatusBadge } from '../SessionStatusBadge'
 import { SessionMenuButton, sessionMenuAt } from '../SessionMenu'
 import { sessionStatus } from '../../sessionStatus'
+import { progressLine, sessionTip, useProgressShown } from '../../sessionProgress'
 import { useStore, completionKey, sessionLabel, workspaceEntries, type WorkspaceEntry } from '../../store'
 
 interface Props { onSelect?: () => void }
@@ -17,6 +18,7 @@ export function FolderList({ onSelect }: Props) {
   const [dragged, setDragged] = useState<string | null>(null)
   const [dropTarget, setDropTarget] = useState<string | null>(null)
   const [showRemoved, setShowRemoved] = useState(false)
+  const {shown: showProgress, toggle: toggleProgress} = useProgressShown()
   const entries = workspaceEntries(state)
   const statuses = Object.fromEntries(entries.flatMap(e=>e.ids.map(id=>[id,state.effectiveState(id)||'running'])))
   const unreadKeys = new Set(state.unreadCompletions)
@@ -28,7 +30,7 @@ export function FolderList({ onSelect }: Props) {
   }
   const matchesStatus = (id:string) => statusFilter==='all'||(statusFilter==='completed'?isUnread(id):statuses[id]===statusFilter)
   const q = filter.trim().toLowerCase()
-  const visible = entries.filter(e => `${e.cwd} ${e.host} ${e.ids.map(id=>sessionLabel(state.sessions[id],state.titles)).join(' ')}`.toLowerCase().includes(q) && (statusFilter==='all'||e.ids.some(matchesStatus)))
+  const visible = entries.filter(e => `${e.cwd} ${e.host} ${e.ids.map(id=>sessionLabel(state.sessions[id])).join(' ')}`.toLowerCase().includes(q) && (statusFilter==='all'||e.ids.some(matchesStatus)))
   const names = entries.map(e=>e.cwd.split('/').filter(Boolean).pop()||e.cwd)
   const removed = workspaceEntries(state, true).filter(e => state.hiddenWorkspaces.includes(e.key))
 
@@ -70,6 +72,7 @@ export function FolderList({ onSelect }: Props) {
       <div className="folder-list-head">
         <span className="fl-title">워크스페이스 <span className="workspace-total">{entries.length}</span></span>
         <span className="workspace-order-hint" title="요청을 보내거나 작업이 완료되면 맨 위로 이동합니다. 드래그한 순서는 다음 작업까지 유지됩니다.">최근 작업순</span>
+        <button className="fl-add" title={showProgress ? '세션의 진행 내용 숨기기 (화면을 함께 볼 때)' : '세션의 진행 내용 보이기'} aria-label="세션의 진행 내용" aria-pressed={showProgress} onClick={toggleProgress}><WorkbenchIcon name={showProgress ? 'eye' : 'eye-off'} /></button>
         <button className="fl-add" title="워크스페이스 폴더 열기" aria-label="워크스페이스 폴더 열기" onClick={state.openWorkspaceModal}><WorkbenchIcon name="plus" /></button>
       </div>
       <div className="folder-filter-wrap">
@@ -125,15 +128,17 @@ export function FolderList({ onSelect }: Props) {
           const display = sessionStatus(session, status)
           const completed = display.state==='completed'
           const selected = state.activeId === id && active
+          const line = showProgress ? progressLine(session, status, state.progress[id]) : ''
           return <div key={id} className="workspace-session-row" onContextMenu={sessionMenuAt(id)}><button data-state={status} data-unread={pending||undefined} data-completed={completed||undefined} aria-current={state.activeId === id && active ? 'true' : undefined}
-            aria-label={`${selected?'선택됨, ':''}${sessionLabel(session,state.titles)}, ${display.label}${pending?', 미확인 완료':''}`} className={`workspace-session ${selected ? 'selected' : ''} ${pending ? 'has-unread' : ''}`}
-            data-tip={`${sessionLabel(session, state.titles)}${pending?'\n확인하지 않은 완료 결과 · 선택하면 확인 처리':''}\n${session.cmd || session.process || '터미널'}${session.createdAt ? ' · '+new Date(session.createdAt*1000).toLocaleString('ko-KR') : ''}`} onClick={() => { state.setActive(id); state.acknowledgeCompletion(id); onSelect?.() }}>
+            aria-label={`${selected?'선택됨, ':''}${sessionLabel(session)}, ${display.label}${pending?', 미확인 완료':''}`} className={`workspace-session ${selected ? 'selected' : ''} ${pending ? 'has-unread' : ''}`}
+            data-tip={sessionTip(session, status, state.progress[id], pending ? '확인하지 않은 완료 결과' : display.label, showProgress)} onClick={() => { state.setActive(id); state.acknowledgeCompletion(id); onSelect?.() }}>
             <AgentIcon session={session} />
             <span className="tab-terminal-fallback" aria-hidden="true"><WorkbenchIcon name="terminal" /></span>
-            <span className="workspace-session-details"><span className="workspace-session-name">{sessionLabel(session, state.titles)}</span></span>
+            <span className="workspace-session-details"><span className="workspace-session-name">{sessionLabel(session)}</span></span>
             <SessionStatusBadge status={display} className="workspace-session-status" />
             {pending&&<span className="workspace-unread-dot" title="새 완료 결과 · 선택하면 확인됩니다" aria-label="미확인 완료" />}
-          </button><SessionMenuButton id={id} name={sessionLabel(session, state.titles)}/></div>
+            {line && <span className="workspace-session-progress">{line}</span>}
+          </button><SessionMenuButton id={id} name={sessionLabel(session)}/></div>
         })}</div></div>
       })}
       {!visible.length && <div className="folder-empty">{q ? '검색 결과가 없습니다.' : statusFilter==='working' ? '작업 중인 세션이 없습니다.' : statusFilter==='waiting' ? '입력 대기 중인 세션이 없습니다.' : statusFilter==='completed' ? '확인하지 않은 완료 결과가 없습니다.' : '워크스페이스를 추가해 주세요.'}</div>}

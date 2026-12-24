@@ -12,7 +12,7 @@ beforeEach(() => {
   act(() => root.render(createElement('div', null, createElement(HoverTip),
     createElement('div', {id: 'a', 'data-tip': '긴 이름_1217.xlsx\n/w/회의/긴 이름_1217.xlsx'}, createElement('span', {id: 'in'}), createElement('button', {id: 'x', title: '탭 닫기'})),
     createElement('div', {id: 'b', 'data-tip': 'b.md\n/w/b.md'}), createElement('div', {id: 'plain'}),
-    createElement('div', {id: 'row', 'data-tip': '줄인 이름.md', 'data-tip-cut': true, onClick: opened}, createElement('span', {className: 'cut-name'}, createElement('span', {id: 'head'}))))))
+    createElement('div', {id: 'row', 'data-tip': '줄인 이름.md', 'data-tip-cut': true, onClick: opened}, createElement('span', {id: 'head', className: 'cut-name'})))))
 })
 afterEach(() => { act(() => root.unmount()); host.remove(); vi.useRealTimers() })
 const fire = (id: string, type: string, more: object = {}) => act(() => { host.querySelector('#' + id)!.dispatchEvent(Object.assign(new Event(type, {bubbles: true, cancelable: true}), {pointerType: 'mouse', relatedTarget: null, ...more})) })
@@ -57,7 +57,7 @@ it('stays away while a list is turned under the pointer', () => {
   expect(tip()).toEqual(['b.md', '/w/b.md'])
 })
 
-const cut = () => Object.defineProperty(host.querySelector('#head')!, 'scrollWidth', {value: 90})
+const cut = () => host.querySelector('#head')!.setAttribute('data-cut', '줄…름.md')
 const finger = {pointerType: 'touch', clientX: 10, clientY: 10}
 const lift = () => { fire('row', 'pointerup', finger); fire('row', 'pointerout', finger); fire('row', 'click') }
 

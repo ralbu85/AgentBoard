@@ -23,7 +23,7 @@ beforeEach(() => {
   ;(globalThis as any).IS_REACT_ACT_ENVIRONMENT = true
   localStorage.clear(); name = '/w/b.py'; line = 0
   vi.stubGlobal('matchMedia', () => ({matches: false, addEventListener() {}, removeEventListener() {}}))
-  vi.stubGlobal('ResizeObserver', class {observe() {} disconnect() {}})
+  vi.stubGlobal('ResizeObserver', class {observe() {} unobserve(){} disconnect() {}})
   Range.prototype.getClientRects = () => [] as unknown as DOMRectList   // CodeMirror measures its text; jsdom has none
   vi.stubGlobal('fetch', vi.fn(async (url: string) => String(url).startsWith('/api/file?')
     ? new Response(JSON.stringify({content: 'x\ny\nz\n', version: 'v', encoding: 'utf-8'})) : new Response('{}', {status: 404})))

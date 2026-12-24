@@ -1,5 +1,6 @@
 import {useState} from 'react'
 import {endSessions, type Use} from '../endedSessions'
+import {progressLine, useProgressShown} from '../sessionProgress'
 import {completionKey, sessionLabel, useStore} from '../store'
 import type {Session} from '../types'
 import {AgentIcon} from './AgentIcon'
@@ -21,7 +22,8 @@ export function UnusedSessions({use, days, setDays, matches, onOpen, onDone}: {
   use: Record<string, Use>; days: number; setDays: (days: number) => void
   matches: (session: Session) => boolean; onOpen: (id: string) => void; onDone: () => void
 }) {
-  const sessions = useStore(s => s.sessions), titles = useStore(s => s.titles), hidden = useStore(s => s.hiddenSessions)
+  const sessions = useStore(s => s.sessions), hidden = useStore(s => s.hiddenSessions)
+  const progress = useStore(s => s.progress), shown = useProgressShown(s => s.shown)
   const offline = useStore(s => s.connection !== 'online')
   const [chosen, setChosen] = useState<Record<string, boolean>>({}), [step, setStep] = useState(0)
   const rows = unused(use, days).filter(id => sessions[id] && matches(sessions[id])).sort((a, b) => use[a].usedAt - use[b].usedAt)
@@ -47,11 +49,12 @@ export function UnusedSessions({use, days, setDays, matches, onOpen, onDone}: {
       {[...groups].map(([cwd, ids]) => <section className="unused-group" key={cwd}>
         <label className="unused-workspace" title={cwd}>{all(ids, `${cwd} 모두 고르기`)}<strong>{cwd.split('/').filter(Boolean).pop() || cwd}</strong><small>{ids.length}개</small></label>
         {ids.map(id => {
-          const session = sessions[id], {usedAt, asks, job} = use[id], name = sessionLabel(session, titles)
+          const session = sessions[id], {usedAt, asks, job} = use[id], name = sessionLabel(session)
           return <div className="unused-row" key={id}>
             <label>
               <input type="checkbox" disabled={!!step} checked={picked(id)} onChange={event => pick([id], event.target.checked)} />
               <span className="unused-name"><span><AgentIcon session={session} />{name}</span>
+                {shown && <small>{progressLine(session, 'idle', progress[id])}</small>}
                 {!!asks.length && <small className="unused-cost">{asks.map(why => why === 'job' ? `뒤에서 실행 중: ${job}` : COST[why] || why).join(' · ')}</small>}</span>
             </label>
             {hidden.includes(completionKey(session)) && <small>숨김</small>}

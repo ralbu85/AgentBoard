@@ -148,15 +148,7 @@ async def handle_ws(ws: WebSocket):
         from .routes_session_view import get_state
         await ws.send_text(json.dumps({'type':'session-view', **(await get_state())}))
 
-        titles = store.titles
-        if titles:
-            await ws.send_text(json.dumps({"type": "titles", "titles": titles}))
-
-        # Replay remote sessions from connected agents (mirror) so a browser
-        # connecting after an agent sees its sessions. ids are already prefixed.
-        remote_titles = registry.mirror_titles()
-        if remote_titles:
-            await ws.send_text(json.dumps({"type": "titles", "titles": remote_titles}))
+        await ws.send_text(json.dumps({"type": "progress", "progress": {**store.progress(), **registry.mirror_progress()}}))
     except Exception as e:
         log.debug("ws initial state send failed: %s", e)
 

@@ -29,7 +29,7 @@ QUEUE_MAX = 2000
 # Only transient `screen` (visible-area overwrite, replaced by the next poll) is
 # safe to shed.
 _DURABLE = {"spawned", "removed", "status", "snapshot", "aiState",
-            "cwd", "info", "title", "titles", "pong"}
+            "cwd", "info", "task-summary", "progress", "pong"}
 
 
 class AgentClient:
@@ -138,16 +138,10 @@ class AgentClient:
             if s.cwd:
                 await ws.send(json.dumps({"type": "cwd", "id": s.id, "cwd": s.cwd}))
             if s.process or s.created_at:
-                await ws.send(json.dumps({
-                    "type": "info", "id": s.id,
-                    "process": s.process, "createdAt": s.created_at, "memKB": s.mem_kb,
-                    "altScreen": s.alt_screen, "autoTitle": s.auto_title,
-                }))
+                await ws.send(json.dumps(s.info()))
             if s.last_activity_at:
                 await ws.send(json.dumps({"type": "activity", "id": s.id, "lastActivityAt": s.last_activity_at}))
-        titles = store.titles
-        if titles:
-            await ws.send(json.dumps({"type": "titles", "titles": titles}))
+        await ws.send(json.dumps({"type": "progress", "progress": store.progress()}))
 
     async def _reader(self, ws):
         async for raw in ws:

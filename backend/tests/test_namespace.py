@@ -37,9 +37,9 @@ def test_prefix_msg_tags_and_prefixes():
     assert msg["id"] == "3" and "host" not in msg
 
 
-def test_prefix_msg_titles_keys():
-    out = prefix_msg("office", "o", {"type": "titles", "titles": {"1": "a", "2": "b"}})
-    assert out["titles"] == {"office:1": "a", "office:2": "b"}
+def test_prefix_msg_progress_keys():
+    out = prefix_msg("office", "o", {"type": "progress", "progress": {"1": {"said": "a"}, "2": {"said": "b"}}})
+    assert out["progress"] == {"office:1": {"said": "a"}, "office:2": {"said": "b"}}
 
 
 def test_prefix_msg_non_string_id_untouched():

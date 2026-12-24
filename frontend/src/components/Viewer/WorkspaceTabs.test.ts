@@ -10,7 +10,7 @@ const tab=(id:string,type:ViewerTab['type']='code',dirty=false):ViewerTab=>({id,
 const tabs=[tab('current.py'),tab('saved.py'),tab('draft.py','code',true),tab('terminal:1','terminal')]
 beforeEach(()=>{
   ;(globalThis as any).IS_REACT_ACT_ENVIRONMENT=true
-  vi.stubGlobal('ResizeObserver',class {observe(){} disconnect(){}})
+  vi.stubGlobal('ResizeObserver',class {observe(){} unobserve(){} disconnect(){}})
   host=document.createElement('div');document.body.append(host);root=createRoot(host)
 })
 afterEach(()=>{act(()=>root.unmount());host.remove();vi.unstubAllGlobals()})
@@ -21,7 +21,7 @@ function mount() {
   return {onSelect,onClose}
 }
 it('updates existing terminal tabs from shared task summaries without reopening tabs',()=>{
-  useStore.setState({_sessionStateRevision:-1,sessions:{},titles:{}})
+  useStore.setState({_sessionStateRevision:-1,sessions:{},progress:{}})
   useStore.getState().upsertSession({id:'1',cwd:'/project',cmd:'codex'})
   const session={...useStore.getState().sessions['1'],taskTitle:'첫 작업',autoTitle:'오래된 제목'}
   useStore.getState().applySessionState({type:'session-state',revision:1,sessions:[session]})
@@ -37,7 +37,7 @@ it('updates existing terminal tabs from shared task summaries without reopening 
 })
 
 it('shows the same activity on tabs and their menu while keeping selection and unread independent',()=>{
-  useStore.setState({_sessionStateRevision:-1,sessions:{},titles:{},connection:'online'})
+  useStore.setState({_sessionStateRevision:-1,sessions:{},progress:{},connection:'online'})
   useStore.getState().upsertSession({id:'1',cwd:'/project',cmd:'codex'})
   const session={...useStore.getState().sessions['1'],aiState:'working',completionEvent:'previous',completionUnread:true}
   useStore.getState().applySessionState({type:'session-state',revision:1,sessions:[session]})
@@ -98,7 +98,7 @@ it('keeps sessions in a group of their own before the files, with nothing on the
   expect(document.querySelectorAll('.workspace-tab-row .workspace-tab-dismiss')).toHaveLength(3)
 })
 it('offers what can be done with a session on its open tab and in the tab list, and keeps the list open for it',()=>{
-  useStore.setState({_sessionStateRevision:-1,sessions:{},titles:{}})
+  useStore.setState({_sessionStateRevision:-1,sessions:{},progress:{}})
   useStore.getState().upsertSession({id:'1',cwd:'/project',cmd:'codex'})
   const terminal={...tab('terminal:1','terminal'),sessionId:'1'}, all=[terminal,tab('a.py')]
   const draw=(activeId:string)=>act(()=>root.render(createElement(WorkspaceTabs,{tabs:all,paneIds:all.map(t=>t.id),activeId,onSelect:vi.fn(),onClose:vi.fn(),onDrop:vi.fn(),actions:null})))
@@ -119,7 +119,7 @@ it('says a file whole in the tab list, and under it only its folder',()=>{
   const name='축계_FMEA 연계_rev.1.0_1217.xlsx', long:ViewerTab={...tab(name),path:'/project/회의/12월/'+name}
   useStore.setState({workspaceCwd:'/project'})
   act(()=>root.render(createElement(WorkspaceTabs,{tabs:[long,tab('main.tex')],paneIds:[long.id],activeId:long.id,onSelect:vi.fn(),onClose:vi.fn(),onDrop:vi.fn(),actions:null})))
-  expect(host.querySelector('[role=tab] .cut-end')!.textContent).toBe('v.1.0_1217')
+  expect(host.querySelector('[role=tab] .cut-name')!.textContent).toBe(name)
   act(()=>host.querySelector<HTMLButtonElement>('.workspace-tabs-toggle')!.click())
   const lines=Array.from(document.querySelectorAll('.workspace-tab-label')).map(l=>Array.from(l.children).map(c=>c.textContent))
   expect(lines).toEqual([[name,'코드 · 회의/12월'],['main.tex','코드']])

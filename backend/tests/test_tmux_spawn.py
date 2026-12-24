@@ -31,7 +31,6 @@ def isolated_tmux(monkeypatch):
             return await original(*prefix, *args, env=env, **kwargs)
 
         monkeypatch.setattr(tmux.asyncio, 'create_subprocess_exec', isolated)
-        monkeypatch.setattr(sessions.config, 'TITLES_FILE', root/'titles.json')
         try:
             yield root
         finally:

@@ -11,7 +11,7 @@ let root:Root, host:HTMLDivElement
 beforeEach(()=>{
   ;(globalThis as any).IS_REACT_ACT_ENVIRONMENT=true
   const session:Session={id:'1',host:'local',cwd:'/project',sessionName:'one',cmd:'codex',status:'running',aiState:'working',process:'codex',createdAt:1,memKB:0,completionEvent:'previous'}
-  useStore.setState({sessions:{'1':session},titles:{},connection:'online',activeId:'1',workspaceHost:'local',hiddenSessions:[],profiles:[],unreadCompletions:[completionKey(session)]})
+  useStore.setState({sessions:{'1':session},progress:{},connection:'online',activeId:'1',workspaceHost:'local',hiddenSessions:[],profiles:[],unreadCompletions:[completionKey(session)]})
   host=document.createElement('div');document.body.append(host);root=createRoot(host)
   act(()=>root.render(createElement(SessionTabs,{wsCwd:'/project'})))
 })

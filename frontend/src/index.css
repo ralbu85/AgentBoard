@@ -1169,11 +1169,11 @@ body {
   .tree-row:hover .tree-size { visibility: visible; }
 }
 /* A name on one line (tabs, a tool's file, a workspace): its middle goes, its end stays. */
-.cut-name { display: flex; min-width: 0; overflow: hidden; white-space: pre; }
-.cut-name > span:first-child { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.cut-name.split > span:first-child { min-width: 2.6em; }
-.cut-end { display: flex; justify-content: flex-end; flex: 0 1 auto; min-width: 0; overflow: hidden; }
-.cut-extension { flex: none; }
+.cut-name { position: relative; display: block; min-width: 0; overflow: hidden; white-space: pre; }
+/* The whole name stays where it is, unseen, and keeps the room it wants; what fits is
+   drawn over it, one text around one … (FileName measures it). */
+.cut-name[data-cut] { -webkit-text-fill-color: transparent; }
+.cut-name[data-cut]::after { content: attr(data-cut); position: absolute; top: 0; left: 0; -webkit-text-fill-color: currentColor; }
 /* A list of files (.roomy: the explorer, the open files, the tab list) gives a name the
    lines it takes on a large screen only. On a laptop or a phone, names of two and three
    lines each made the list hard to read: there one line each, and the whole name over
@@ -2018,6 +2018,7 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 .agent-icon-claude { color:#e8b299; background:#3c2c27; }
 .agent-icon-antigravity { color:#a8c7fa; background:#233047; }
 .session-manager-detail strong .agent-icon { margin-right:6px; }
+.session-manager-detail .session-manager-progress { color:var(--text-primary); font-size:var(--fs-sm); }
 .nb-interactive { min-width:0; }
 .nb-runtime-bar { display:flex; align-items:center; flex-wrap:wrap; gap:6px; padding:10px; background:var(--bg-primary); border-bottom:1px solid var(--line); position:sticky; top:0; z-index:3; font-size:var(--fs-sm); }
 .nb-interactive button { color:var(--text-primary); background:var(--soft-fill); border:1px solid transparent; border-radius:var(--radius-sm); padding:5px 9px; font-weight:500; cursor:pointer; }
@@ -2296,6 +2297,9 @@ body.resizing-doc .leaf-pane iframe { pointer-events:none; }
 .workspace-session-details { display:flex; flex-direction:column; flex:1; min-width:0; }
 .workspace-session-details .workspace-session-name { font-size:var(--fs-base); line-height:20px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; overflow-wrap:normal; }
 .workspace-session-status { max-width:none; white-space:nowrap; font-size:var(--fs-xs); line-height:20px; }
+/* Under the name and its state, over the row's whole width: what the session is doing (sessionProgress.ts) */
+.workspace-session-group .workspace-session:has(> .workspace-session-progress) { flex-wrap:wrap; row-gap:0; }
+.workspace-session-progress { flex:0 0 100%; box-sizing:border-box; min-width:0; padding-left:26px; overflow:hidden; text-align:left; text-overflow:ellipsis; white-space:nowrap; font-size:var(--fs-xs); line-height:18px; color:var(--text-muted); }
 .workspace-picker-select:focus-visible { outline:1px solid var(--selection); outline-offset:-1px; }
 @media(max-width:768px){
  .workspace-picker-list .fl-add { height:36px; flex-basis:36px; }
@@ -2337,9 +2341,6 @@ body.resizing-doc .leaf-pane iframe { pointer-events:none; }
 /* Keep workspace tab navigation independent from the pinned pane tools. */
 .vtab-bar { overflow:visible; min-width:0; position:relative; align-items:stretch; padding:0 2px; }
 .vtab-scroll-region { flex:1; min-width:0; position:relative; overflow:hidden; }
-.vtab-scroll-region.has-left::before,.vtab-scroll-region.has-right::after { content:''; position:absolute; top:0; bottom:0; width:16px; z-index:1; pointer-events:none; }
-.vtab-scroll-region.has-left::before { left:0; background:linear-gradient(90deg,var(--frame),transparent); }
-.vtab-scroll-region.has-right::after { right:0; background:linear-gradient(270deg,var(--frame),transparent); }
 .vtab-scroll { display:flex; align-items:center; gap:4px; height:100%; min-height:40px; padding:4px 0; overflow-x:auto; overflow-y:hidden; scrollbar-width:thin; overscroll-behavior-x:contain; }
 /* Sessions first, in a group that stays put; files share the rest and narrow before they scroll. */
 .vtab-tabs { display:flex; flex:1; min-width:0; align-items:stretch; }
@@ -2478,14 +2479,10 @@ body.resizing-doc .leaf-pane iframe { pointer-events:none; }
 .session-menu-item .workbench-icon { margin-top:2px; }
 .session-menu-item small { display:block; color:var(--text-muted); font-size:var(--fs-xs); }
 .session-menu-item:disabled { opacity:.5; cursor:default; }
-.session-menu-name { display:grid; grid-template-columns:1fr auto; gap:6px; padding:6px; }
-.session-menu-name input { min-width:0; padding:6px 8px; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--bg-primary); color:var(--text-primary); font:inherit; font-size:var(--fs-base); }
-.session-menu-name small { grid-column:1 / -1; color:var(--text-muted); font-size:var(--fs-xs); }
 @media(hover:none){
  .workspace-session-row > .session-more { opacity:1; }
  .workspace-session-group .workspace-session-row > .workspace-session { padding-right:42px; }
  .session-more { flex-basis:36px; width:36px; height:36px; }
- .session-menu-name input { font-size:16px; }
 }
 .workspace-unread-dot { width:7px; height:7px; border-radius:50%; background:var(--st-done); box-shadow:0 0 0 2px var(--st-done-bg); flex:0 0 7px; }
 .workspace-state-filter:focus-visible { outline:1px solid var(--accent); outline-offset:1px; }

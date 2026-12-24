@@ -6,6 +6,7 @@ import { notifyActive } from '../../ws'
 import { CLEAN_TERMINAL, spawnAndFocus } from '../../spawn'
 import { SessionStatusBadge } from '../SessionStatusBadge'
 import { sessionStatus } from '../../sessionStatus'
+import { sessionTip, useProgressShown } from '../../sessionProgress'
 
 // Tabs for the sessions in the current workspace folder + a "+ | ▾" launcher.
 // "+" runs the default profile; "▾" opens the profile menu (Claude variants,
@@ -13,7 +14,6 @@ import { sessionStatus } from '../../sessionStatus'
 export function SessionTabs({ wsCwd }: { wsCwd: string }) {
   const connection = useStore(s => s.connection)
   const sessions = useStore((s) => s.sessions)
-  const titles = useStore((s) => s.titles)
   const activeId = useStore((s) => s.activeId)
   const effectiveState = useStore((s) => s.effectiveState)
   const setActive = useStore((s) => s.setActive)
@@ -24,6 +24,7 @@ export function SessionTabs({ wsCwd }: { wsCwd: string }) {
   const [menuOpen, setMenuOpen] = useState(false)
 
   const workspaceHost = useStore(s => s.workspaceHost)
+  const progress = useStore(s => s.progress), progressShown = useProgressShown(s => s.shown)
   const hiddenSessions=useStore(s=>s.hiddenSessions)
   const ids = Object.keys(sessions).filter((id) => (sessions[id].cwd || '~') === wsCwd && (sessions[id].host || 'local') === workspaceHost && !hiddenSessions.includes(completionKey(sessions[id])))
   const host = workspaceHost
@@ -43,12 +44,12 @@ export function SessionTabs({ wsCwd }: { wsCwd: string }) {
         {ids.map((id) => {
           const s = sessions[id]
           const status = sessionStatus(s, connection === 'online' ? effectiveState(id) : 'disconnected')
-          const title = sessionLabel(s,titles)
+          const title = sessionLabel(s)
           const hostTag = s.host && s.host !== 'local' ? (s.hostLabel || s.host) : ''
           return (
             <div key={id} className={`session-tab ${id === activeId ? 'active' : ''}`}
               role="tab" aria-selected={id===activeId} tabIndex={id===activeId?0:-1}
-              aria-label={`${title}, ${status.label}`} title={`${title}${hostTag?` · ${hostTag}`:''} · ${status.label}`} onClick={() => select(id)}
+              aria-label={`${title}, ${status.label}`} data-tip={sessionTip(s,effectiveState(id),progress[id],[hostTag,status.label].filter(Boolean).join(' · '),progressShown)} onClick={() => select(id)}
               onKeyDown={e=>{
                 if(e.target!==e.currentTarget)return
                 if(e.key==='Enter'||e.key===' '){e.preventDefault();select(id)}

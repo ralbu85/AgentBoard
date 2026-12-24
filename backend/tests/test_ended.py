@@ -20,7 +20,6 @@ ID = '11111111-2222-4333-8444-555555555555'
 def app(tmp_path, monkeypatch):
     """A store with one Claude session whose conversation is a file here, and no tmux."""
     monkeypatch.setattr(ended, 'FILE', tmp_path / 'ended.json')
-    monkeypatch.setattr(sessions.config, 'TITLES_FILE', tmp_path / 'titles.json')
     work = tmp_path / 'work'; work.mkdir()
     log = tmp_path / f'{ID}.jsonl'; log.write_text('{}\n')
     proc = tmp_path / 'proc'; (proc / '70').mkdir(parents=True)
@@ -59,7 +58,7 @@ def test_ending_takes_the_session_out_and_its_conversation_opens_again(app):
     assert record['until'] == int(app.log.stat().st_mtime) + 30 * 86400
     opened = app.client.post('/api/ended/open', json={'id': record['id']}).json()
     assert app.started == [(str(app.work), f'claude --resume {ID} --dangerously-skip-permissions --model opus; exec bash')]
-    assert app.store.titles == {opened['id']: '표 정리'}
+    assert list(app.store.sessions) == [opened['id']]
     assert app.client.get('/api/ended').json() == {'sessions': []}
     assert app.client.post('/api/ended/open', json={'id': record['id']}).status_code == 409
 

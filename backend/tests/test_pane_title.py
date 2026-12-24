@@ -19,6 +19,12 @@ def test_display_info_accepts_missing_title(monkeypatch):
     assert asyncio.run(tmux.display_info('term-test'))['auto_title'] == ''
 
 
+def test_a_terminal_nothing_has_titled_has_no_title():
+    # tmux gives a new pane the machine's name; agy never writes over it, and every one of its sessions was called that.
+    assert tmux.clean_pane_title(tmux.HOST) == ''
+    assert tmux.clean_pane_title(f'{tmux.HOST} 점검') == f'{tmux.HOST} 점검'
+
+
 def test_state_decoration_is_not_a_conversation_title():
     assert tmux.clean_pane_title('[ . ] Action Required | Research | project') == 'Research | project'
     assert tmux.clean_pane_title('[ ! ] Action Required | Current task') == 'Current task'

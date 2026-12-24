@@ -412,6 +412,39 @@ def transcript(path: Path, provider: str, before: int | None = None, limit: int 
             'version': version, 'sourceBytes': size, 'limited': scan_start >= end and start > 0}
 
 
+SPANS = (256 * 1024, 1024 * 1024, CHUNK)   # how far back a request is looked for
+
+
+def asked(entry):
+    """Whether this is the reader's request."""
+    return entry['kind'] == 'command' or entry['kind'] == 'message' and entry.get('role') == 'user'
+
+
+def last_turn(path: Path, provider: str):
+    """The last request and what followed it (without a request, all that was
+    read), and where the next read starts."""
+    if provider == 'antigravity':
+        page = transcript(path, provider)
+        found, end = page['entries'], page['end']
+    else:
+        for span in SPANS:
+            found = []
+            with path.open('rb') as stream:
+                size = os.fstat(stream.fileno()).st_size
+                start = max(0, size - span)
+                stream.seek(start)
+                if start:
+                    stream.readline(span)   # the rest of the record `start` fell into
+                end = stream.tell()
+                for offset, item in _records(stream, size):
+                    found += entries(item, provider, offset)
+                    end = stream.tell()
+            if start == 0 or any(map(asked, found)):
+                break
+    at = next((i for i in range(len(found) - 1, -1, -1) if asked(found[i])), 0)
+    return found[at:], end
+
+
 def tool_detail(path: Path, provider: str, offset: int, tool: str, size_limit: int = 40000):
     """A tool run's input and output, read when someone opens it."""
     found = {'input': '', 'output': '', 'error': False, 'done': False}

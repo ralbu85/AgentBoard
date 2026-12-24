@@ -163,10 +163,6 @@ async def apply_command(store, streamer, tmux, msg: dict,
                 await _reply({'type':'snapshot', 'id':mid, 'data':output, **frame_meta(s, output)})
         return None
 
-    if mtype == "title":
-        store.set_title(mid, msg.get("title"))
-        return None
-
     if mtype == "key":
         s = store.get(mid)
         if s:

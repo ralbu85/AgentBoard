@@ -87,12 +87,11 @@ WHISPER_PYTHON = os.getenv("AGENTBOARD_WHISPER_PYTHON", "")
 WHISPER_MODEL = os.getenv("AGENTBOARD_WHISPER_MODEL", "large-v3-turbo")
 WHISPER_LANGUAGE = os.getenv("AGENTBOARD_WHISPER_LANGUAGE", "ko")   # empty = detect
 
-# Where mutable state lives (session titles, push subscriptions, VAPID keypair,
+# Where mutable state lives (ended sessions, push subscriptions, VAPID keypair,
 # spawn profiles). Defaults to the repo root — containers point this at a
 # volume so state survives image rebuilds.
 STATE_DIR = Path(os.getenv("AGENTBOARD_STATE_DIR", str(PROJECT_ROOT))).resolve()
 STATE_DIR.mkdir(parents=True, exist_ok=True)
-TITLES_FILE = STATE_DIR / ".session-titles.json"
 
 _default_roots = [str(Path.home()), "/workspace"]
 ALLOWED_ROOTS: list[Path] = [

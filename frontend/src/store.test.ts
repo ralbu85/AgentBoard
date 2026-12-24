@@ -151,29 +151,27 @@ it('remembers file position after closing and reopening the tab', () => {
   expect(useStore.getState()._viewerState[viewerKey(useStore.getState())].tabs[0].viewState).toEqual({editorScroll:900, cursor:4})
 })
 
-it('uses agent titles instead of legacy numbered command labels', () => {
+it('calls a session by the title its agent gave', () => {
   const s = useStore.getState(); s.upsertSession({id:'1', cwd:'/project', cmd:'claude'})
   const session = {...useStore.getState().sessions['1'], autoTitle:'문서 구조 개선'}
-  expect(sessionLabel(session, {'1':'claude #1'})).toBe('문서 구조 개선')
-  expect(sessionLabel(session, {'1':'내가 지정한 제목'})).toBe('내가 지정한 제목')
-  expect(sessionLabel({...session, autoTitle:''}, {})).toBe('claude · 제목 대기')
+  expect(sessionLabel(session)).toBe('문서 구조 개선')
+  expect(sessionLabel({...session, autoTitle:''})).toBe('claude · 제목 대기')
+  expect(sessionLabel({...session, autoTitle:'', process:'bash'})).toBe('터미널')   // the agent has left its shell
 })
 
-it('uses the shared task summary, preserving deliberate names and rejecting stale snapshots', () => {
+it('uses the shared task summary and rejects stale snapshots', () => {
   const s = useStore.getState(); s.upsertSession({id:'1', cwd:'/project', cmd:'codex'})
   const session = {...useStore.getState().sessions['1'], createdAt:10, autoTitle:'오래된 에이전트 제목', taskTitle:'입력창 단축키 개선'}
   s.applySessionState({type:'session-state', revision:2, sessions:[session]})
-  expect(sessionLabel(useStore.getState().sessions['1'], {})).toBe('입력창 단축키 개선')
-  expect(sessionLabel(session, {'1':'내가 지정한 이름'})).toBe('내가 지정한 이름')
-  expect(sessionLabel(session, {'1':'codex #1'})).toBe('입력창 단축키 개선')
+  expect(sessionLabel(useStore.getState().sessions['1'])).toBe('입력창 단축키 개선')
   s.applySessionState({type:'session-state', revision:1, sessions:[{...session, taskTitle:'이전 요청'}]})
-  expect(sessionLabel(useStore.getState().sessions['1'], {})).toBe('입력창 단축키 개선')
+  expect(sessionLabel(useStore.getState().sessions['1'])).toBe('입력창 단축키 개선')
 })
 
 it('ignores legacy raw prompt titles from an older server', () => {
   const s = useStore.getState(); s.upsertSession({id:'1', cwd:'/project', cmd:'codex'})
   const legacy = {...useStore.getState().sessions['1'], autoTitle:'모바일 출력 개선', requestTitle:'계속해'}
-  expect(sessionLabel(legacy, {})).toBe('모바일 출력 개선')
+  expect(sessionLabel(legacy)).toBe('모바일 출력 개선')
 })
 
 it('moves workspaces for shared request/completion times but not clicks, output or acknowledgements', () => {

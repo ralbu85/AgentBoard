@@ -1,5 +1,7 @@
 import type { Session } from './types'
 
+export const isShell = (process?: string) => /^(?:bash|zsh|sh|dash|fish)$/.test(process || '')
+
 const statuses = {
   working: {label:'작업 중', icon:''},
   waiting: {label:'입력 대기', icon:'◆'},

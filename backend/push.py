@@ -155,25 +155,12 @@ async def notify(title: str, body: str, tag: str, url: str):
 # ── State-change hook (called from ws.broadcast) ──
 
 def _display_name(sid: str) -> str:
-    from .sessions import store
-    title = store.titles.get(sid)
-    if title:
-        return title
-    s = store.get(sid)
-    if s:
-        return f"#{sid} {s.cmd}".strip()
-    # remote session
-    from .agents import registry
-    host, local = split_id(sid)
-    conn = registry.get(host)
-    if conn:
-        t = conn.titles.get(local)
-        if t:
-            return f"{conn.label}: {t}"
-        sess = conn.sessions.get(local)
-        if sess and sess.get("cmd"):
-            return f"{conn.label}: {sess['cmd']}"
-    return sid
+    from . import session_activity, session_state
+    s = next((s for s in session_state.sessions() if s["id"] == sid), None)
+    if not s:
+        return sid
+    name = session_activity.title(s) or f"#{split_id(sid)[1]} {s.get('cmd', '')}".strip()
+    return f"{s['hostLabel']}: {name}" if s.get("hostLabel") else name
 
 
 def maybe_push(msg: dict):

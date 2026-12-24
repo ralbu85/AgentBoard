@@ -197,8 +197,8 @@ agent/start-agent.sh
 
 ### WebSocket `/ws`
 
-- **Client → Server:** `resize`, `active`, `resync`, `title`, `key`, `terminal-input`, `input`
-- **Server → Client:** `spawned`, `snapshot`, `screen`, `stream`, `status`, `cwd`, `aiState`, `info`, `title`, `titles`
+- **Client → Server:** `resize`, `active`, `resync`, `key`, `terminal-input`, `input`
+- **Server → Client:** `spawned`, `snapshot`, `screen`, `stream`, `status`, `cwd`, `aiState`, `info`, `progress`
 
 ## 프로젝트 구조
 

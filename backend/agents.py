@@ -42,8 +42,8 @@ class AgentConn:
         # local_id -> merged browser-facing session dict (metadata only, no
         # terminal buffers — those flow on demand via active/resync).
         self.sessions: dict[str, dict] = {}
-        # local_id -> title (mirrored so late-joining browsers see remote titles).
-        self.titles: dict[str, str] = {}
+        # local_id -> what it is doing (mirrored so late-joining browsers see it).
+        self.progress: dict[str, dict] = {}
 
     def update_from(self, msg: dict):
         """Fold an ingested agent message into the per-session mirror."""
@@ -71,19 +71,11 @@ class AgentConn:
             }
         elif mtype == "removed":
             self.sessions.pop(mid, None)
-            self.titles.pop(mid, None)
-        elif mtype == "title":
-            title = msg.get("title", "")
-            if title:
-                self.titles[mid] = title
-            else:
-                self.titles.pop(mid, None)
-        elif mtype == "titles":
-            incoming = msg.get("titles", {})
+            self.progress.pop(mid, None)
+        elif mtype == "progress":
+            incoming = msg.get("progress")
             if isinstance(incoming, dict):
-                for k, v in incoming.items():
-                    if v:
-                        self.titles[str(k)] = v
+                self.progress.update({k: v for k, v in incoming.items() if k in self.sessions and isinstance(v, dict)})
         elif mid in self.sessions:
             s = self.sessions[mid]
             if mtype == "activity":
@@ -147,13 +139,10 @@ class AgentRegistry:
                 out.append(d)
         return out
 
-    def mirror_titles(self) -> dict[str, str]:
-        """All known remote session titles, keyed by prefixed id."""
-        out: dict[str, str] = {}
-        for c in self._agents.values():
-            for local_id, title in c.titles.items():
-                out[prefix_id(c.host, local_id)] = title
-        return out
+    def mirror_progress(self) -> dict[str, dict]:
+        """What every remote session is doing, keyed by prefixed id."""
+        return {prefix_id(c.host, local_id): progress
+                for c in self._agents.values() for local_id, progress in c.progress.items()}
 
     async def send(self, host: str, msg: dict) -> bool:
         conn = self._agents.get(host)

@@ -18,7 +18,7 @@ class FakeStore:
     def __init__(self, sessions=None, fail_spawn=False):
         self.sessions = sessions or {}
         self.fail_spawn = fail_spawn
-        self.killed, self.removed_ids, self.titles = [], [], {}
+        self.killed, self.removed_ids = [], []
 
     def get(self, id):
         return self.sessions.get(id)
@@ -36,9 +36,6 @@ class FakeStore:
 
     def remove(self, id):
         self.removed_ids.append(id)
-
-    def set_title(self, id, title):
-        self.titles[id] = title
 
 
 class FakeStreamer:
@@ -224,12 +221,6 @@ def test_active_sets_and_replies_snapshot():
 def test_active_empty_deactivates():
     _, _, streamer, _ = run({"type": "active", "id": ""})
     assert streamer.actives == [(None, 0)]
-
-
-def test_title_stored():
-    s = make_session("1")
-    _, store, _, _ = run({"type": "title", "id": "1", "title": "학습"}, {"1": s})
-    assert store.titles == {"1": "학습"}
 
 
 def test_unknown_type_is_noop():

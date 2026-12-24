@@ -1,11 +1,9 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import os
 import time
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Callable, Optional
 
 from . import config, tmux
@@ -24,9 +22,11 @@ class Session:
     cmd: str
     status: str = "running"      # running | stopped | completed
     ai_state: str | None = None  # idle | working | waiting
-    auto_title: str = ""
+    auto_title: str = ""         # the terminal's title, where Claude and Codex write the conversation's
+    agent_title: str = ""        # what an agent that writes none there calls it (Antigravity)
     pane_pid: int = 0
     task_summary: dict = field(default_factory=dict)
+    progress: dict = field(default_factory=dict)   # its agent's last turn in a few words (progress.Turn)
     conversation: dict | None = None   # its agent's conversation, as last seen (ended.describe)
     completion_id: str = ""
     submission_id: str = ""
@@ -45,6 +45,10 @@ class Session:
     display_rows: int = CANONICAL_ROWS
     display_cols: int = CANONICAL_COLS   # authoritative source grid, independent of browser viewport
 
+    def info(self) -> dict:
+        return {"type": "info", "id": self.id, "process": self.process, "createdAt": self.created_at, "memKB": self.mem_kb,
+                "altScreen": self.alt_screen, "autoTitle": self.agent_title or self.auto_title}
+
     def to_dict(self) -> dict:
         return {
             "id": self.id,
@@ -57,7 +61,7 @@ class Session:
             "lastActivityAt": self.last_activity_at,
             "online": True,
             "process": self.process,
-            "autoTitle": self.auto_title,
+            "autoTitle": self.agent_title or self.auto_title,
             "taskSummary": self.task_summary,
             "createdAt": self.created_at,
             "memKB": self.mem_kb,
@@ -69,10 +73,7 @@ class SessionStore:
     def __init__(self):
         self.sessions: dict[str, Session] = {}
         self._next_id = 1
-        self._titles: dict[str, str] = {}
-        self._title_owners: dict[str, list] = {}
         self._broadcast: Callable | None = None
-        self._load_titles()
 
     def set_broadcast(self, fn: Callable):
         self._broadcast = fn
@@ -81,66 +82,8 @@ class SessionStore:
         if self._broadcast:
             self._broadcast(msg)
 
-    # ── Titles ──
-
-    def _load_titles(self):
-        if not config.TITLES_FILE.exists():
-            return
-        try:
-            data = json.loads(config.TITLES_FILE.read_text())
-            if data.get('version') == 2 and isinstance(data.get('titles'), dict):
-                self._titles = data['titles']
-                self._title_owners = data.get('owners', {})
-            else:
-                # Preserve legacy labels, but their numeric IDs cannot prove
-                # which tmux incarnation they belonged to.
-                self._titles = data
-        except Exception as e:
-            # Don't silently overwrite an unreadable file — a save right after
-            # would erase the (likely truncated) JSON for good. Move it aside
-            # so the operator can recover anything salvageable, then start fresh.
-            backup = config.TITLES_FILE.with_name(
-                f"{config.TITLES_FILE.name}.corrupt-{int(time.time())}"
-            )
-            try:
-                config.TITLES_FILE.rename(backup)
-                log.warning("titles file unreadable, moved to %s: %s", backup, e)
-            except Exception as backup_err:
-                log.warning("titles file unreadable AND backup failed: %s / %s", e, backup_err)
-            self._titles = {}
-
-    def _save_titles(self):
-        # Atomic write: a SIGTERM mid-write used to truncate the file, which
-        # then failed to parse on next start and got reset to {}. write to a
-        # sibling tmp + os.replace() keeps the original intact until the new
-        # contents are fully on disk.
-        try:
-            tmp = config.TITLES_FILE.with_name(config.TITLES_FILE.name + ".tmp")
-            tmp.write_text(json.dumps({'version': 2, 'titles': self._titles, 'owners': self._title_owners}))
-            os.replace(tmp, config.TITLES_FILE)
-        except Exception as e:
-            log.warning("titles file save failed: %s", e)
-
-    def _title_identity(self, session):
-        return [session.session_name, session.cwd, session.created_at]
-
-    def set_title(self, id: str, title: str | None):
-        session = self.get(id)
-        if not session:
-            return
-        if title:
-            self._title_owners[id] = self._title_identity(session)
-            self._titles[id] = title
-        else:
-            self._titles.pop(id, None)
-            self._title_owners.pop(id, None)
-        self._save_titles()
-        self.broadcast({"type": "title", "id": id, "title": title or ""})
-
-    @property
-    def titles(self) -> dict:
-        return {id: self._titles.get(id, '') if self._title_owners.get(id) == self._title_identity(s) else ''
-                for id, s in self.sessions.items()}
+    def progress(self) -> dict[str, dict]:
+        return {id: s.progress for id, s in self.sessions.items() if s.progress}
 
     # ── Session CRUD ──
 
@@ -159,9 +102,6 @@ class SessionStore:
 
     def remove(self, id: str):
         self.sessions.pop(id, None)
-        self._titles.pop(id, None)
-        self._title_owners.pop(id, None)
-        self._save_titles()
 
     async def spawn(self, cwd: str, cmd: str = "", req_id: str | None = None) -> Session:
         cmd = cmd or config.DEFAULT_COMMAND

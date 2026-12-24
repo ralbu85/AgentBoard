@@ -590,18 +590,11 @@ def _update_info(id: str, s, info: dict):
     # Re-broadcast info when process/uptime OR alt-screen state changes (the
     # latter drives the "full-screen — no scrollback" badge).
     if process != s.process or created_at != s.created_at or alt_screen != s.alt_screen or auto_title != getattr(s, "auto_title", ""):
-        identity_changed = s.created_at != created_at
         s.auto_title = auto_title
         s.process = process
         s.created_at = created_at
         s.alt_screen = alt_screen
-        if identity_changed:
-            from .sessions import store
-            broadcast({"type": "title", "id": id, "title": store.titles.get(id, "")})
-        broadcast({
-            "type": "info", "id": id, "process": process,
-            "createdAt": created_at, "memKB": s.mem_kb, "altScreen": alt_screen, "autoTitle": auto_title,
-        })
+        broadcast(s.info())
 
 
 _state_samples: dict[str, tuple[str, float]] = {}

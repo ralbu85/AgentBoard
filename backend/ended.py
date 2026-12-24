@@ -14,7 +14,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import config, conversations, task_titles
+from . import config, conversations, session_activity, task_titles
 from .logger import log
 
 FILE = config.STATE_DIR / '.ended-sessions.json'
@@ -57,9 +57,6 @@ def describe(source) -> dict | None:
         args = []
     return {'agent': provider, 'conversation': identity, 'path': str(path),
             'options': options([arg.decode(errors='replace') for arg in args[1:] if arg])}
-
-
-SHELLS = {'bash', 'zsh', 'sh', 'dash', 'fish'}
 
 
 def _children(pid) -> list[int]:
@@ -108,7 +105,7 @@ def job(pid: int, agents) -> str:
             # An agent runs a command through a shell. Its other children are the tool
             # servers it starts with; Claude Code starts those again later on, while a
             # shell of the others may have become the one command it was given.
-            if os.path.basename(args[0]) in SHELLS and len(args) > 1 and re.match(r'-\w*c', args[1]):
+            if os.path.basename(args[0]) in session_activity.SHELLS and len(args) > 1 and re.match(r'-\w*c', args[1]):
                 return _command(args)
             if provider != 'claude' and not conversations.provider_of(args[0]) and provider not in args[0] \
                     and _started(child) - _started(agent) > 60:
@@ -175,8 +172,7 @@ def let_go(store, broadcast, session, conversation: dict | None) -> dict | None:
     """Take an ended session out of the app, its conversation into the list."""
     record = None
     if conversation:
-        title = (store.titles.get(session.id) or (session.task_summary or {}).get('title') or session.auto_title
-                 or os.path.basename(session.cwd))
+        title = session_activity.title(session.to_dict()) or os.path.basename(session.cwd)
         record = {**conversation, 'id': uuid.uuid4().hex, 'title': title[:200], 'cwd': session.cwd, 'endedAt': int(time.time())}
         try:
             _write([record] + [old for old in _read() if old.get('conversation') != record['conversation']])
@@ -242,6 +238,5 @@ async def reopen(store, spawn, identity: str) -> str:
             raise Gone('세션을 시작하지 못했습니다. 잠시 후 다시 시도해 주세요.')
         session = store.get(new)
         session.conversation = {key: record[key] for key in ('agent', 'conversation', 'path', 'options')}
-        store.set_title(new, record['title'])
         _write([one for one in _read() if one.get('id') != identity])
         return new

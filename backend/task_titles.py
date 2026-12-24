@@ -13,9 +13,11 @@ import json
 import os
 from pathlib import Path
 import re
+import sqlite3
 import time
 
 from . import antigravity, conversations
+from .progress import Turns
 from .session_activity import request_hash
 
 MAX_READ = 256 * 1024
@@ -207,6 +209,8 @@ class Reader:
         self.cursors = {}
         self.sources = {}         # session -> the conversation it was last seen with
         self.conversations = []   # those new since the last look, for the session to keep
+        self.turns = Turns()
+        self.now = {}             # session -> what agy calls it, and what its agent is doing
 
     def read(self, key, path, provider):
         with path.open('rb') as stream:
@@ -250,11 +254,21 @@ class Reader:
                               'requestHash': cursor.fingerprint}
         return result
 
+    def look(self, source):
+        """What its agent calls the conversation where the terminal doesn't say, and its last turn."""
+        if not source:
+            return '', {}
+        path, provider, _ = source
+        return (antigravity.title(path) or '새 대화' if provider == 'antigravity' else ''), self.turns.read(path, provider)
+
     def collect(self, sessions):
-        updates, active = [], set()
+        updates, active, paths, self.now = [], set(), set(), {}
         for sid, pid, cwd, created_at in sessions:
             try:
                 source = exact_source(pid, cwd)
+                self.now[sid, created_at] = self.look(source)
+                if source:
+                    paths.add(str(source[0]))
                 if source and self.sources.get((sid, created_at)) != source:
                     self.sources[sid, created_at] = source
                     self.conversations.append((sid, pid, created_at, source))
@@ -267,8 +281,9 @@ class Reader:
                 summary = self.read(key, path, provider)
                 if summary and exact_source(pid, cwd) == source:
                     updates.append((sid, pid, created_at, summary))
-            except (OSError, ValueError):
-                continue  # process/file races are normal; native title remains
+            except (OSError, ValueError, sqlite3.Error):
+                continue  # process/file races are normal; what was last seen remains
+        self.turns.keep(paths)
         self.cursors = {key: value for key, value in self.cursors.items() if key in active}
         here = {(sid, created_at) for sid, _, _, created_at in sessions}
         self.sources = {key: value for key, value in self.sources.items() if key in here}
@@ -291,6 +306,18 @@ async def poll():
                 current = store.get(sid)
                 if current and (current.pane_pid, current.created_at) == (pid, created_at):
                     current.conversation = await asyncio.to_thread(describe, source) or current.conversation
+            moved = {}
+            for (sid, created_at), (title, progress) in reader.now.items():
+                current = store.get(sid)
+                if not current or current.created_at != created_at:
+                    continue
+                if progress != current.progress:
+                    current.progress = moved[sid] = progress
+                if title != current.agent_title:
+                    current.agent_title = title
+                    broadcast(current.info())
+            if moved:
+                broadcast({'type': 'progress', 'progress': moved})
             for sid, pid, created_at, summary in updates:
                 current = store.get(sid)
                 if current and (current.pane_pid, current.created_at) == (pid, created_at):

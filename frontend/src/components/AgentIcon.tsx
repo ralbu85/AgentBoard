@@ -1,7 +1,9 @@
+import {isShell} from '../sessionStatus'
+
 type AgentSession = {cmd?: string; process?: string}
 
 export function AgentIcon({session}: {session?: AgentSession}) {
-  const kind = [session?.process, session?.cmd].map(value => {
+  const kind = [session?.process, isShell(session?.process) ? '' : session?.cmd].map(value => {
     const command = value || ''
     if (/(?:^|[/\\\s"'])codex(?:\.exe)?(?=$|[\s"'])/i.test(command)) return 'codex'
     if (/(?:^|[/\\\s"'])claude(?:\.exe)?(?=$|[\s"'])/i.test(command)) return 'claude'

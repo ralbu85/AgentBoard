@@ -4,6 +4,7 @@ import asyncio
 import os
 import shlex
 import re
+import socket
 import sys
 import uuid
 from pathlib import Path
@@ -190,7 +191,12 @@ async def resize_window_height(session_name: str, rows: int) -> None:
     await tmux_run(["resize-window", "-t", exactly(session_name), "-y", str(rows)])
 
 
+HOST = socket.gethostname()   # tmux titles a pane with it until a program writes a title
+
+
 def clean_pane_title(title: str) -> str:
+    if title.strip() == HOST:
+        return ""
     # OSC titles can carry animated state, not part of the conversation name.
     title = re.sub(r"^[\s✳✻✽✶✢·●]+", "", title.strip())
     title = re.sub(r"^\[\s*[.!•*…]\s*\]\s*(?:(?:Action Required|Working|Thinking|Idle|Done)\s*\|\s*)?", "", title, flags=re.I)

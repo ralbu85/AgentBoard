@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import {api} from '../../api'
 import { FolderList } from './FolderList'
 import { useStore, completionKey, workspaceId } from '../../store'
-import type { Session } from '../../types'
+import type { Progress, Session } from '../../types'
 
 let root:Root, host:HTMLDivElement
 let revision=0
@@ -21,7 +21,7 @@ beforeEach(()=>{
   revision=0
   vi.spyOn(api,'acknowledgeCompletion').mockImplementation(async(id)=>serverState(Object.values(useStore.getState().sessions).filter(s=>s.completionUnread&&s.id!==id).map(s=>s.id)))
   const work=session('1','working'),idle=session('2','idle'),waiting=session('3','waiting','/second')
-  useStore.setState({_sessionStateRevision:-1,workspaceActivity:{},workspaceOrderBaseline:{},activityError:'',connection:'online',sessions:{'1':work,'2':idle,'3':waiting},titles:{},activeId:null,workspaceCwd:'/project',workspaceHost:'local',workspaceFolders:[],workspaceOrder:[],hiddenWorkspaces:[],hiddenSessions:[],unreadCompletions:[completionKey(work)],_sessionViewReady:false,_viewerState:{},_restoredWorkspaces:{}})
+  useStore.setState({_sessionStateRevision:-1,workspaceActivity:{},workspaceOrderBaseline:{},activityError:'',connection:'online',sessions:{'1':work,'2':idle,'3':waiting},progress:{},activeId:null,workspaceCwd:'/project',workspaceHost:'local',workspaceFolders:[],workspaceOrder:[],hiddenWorkspaces:[],hiddenSessions:[],unreadCompletions:[completionKey(work)],_sessionViewReady:false,_viewerState:{},_restoredWorkspaces:{}})
   markUnread(['1'])
   host=document.createElement('div');document.body.append(host);root=createRoot(host)
   act(()=>root.render(createElement(FolderList)))
@@ -34,6 +34,20 @@ it('shows the task summary inline and reorders existing workspaces without a sep
   expect(host.querySelector('.workspace-session-name')?.textContent).toBe('노트북 셀 편집 개선')
   expect(host.querySelector('.recent-work')).toBeNull()
   expect(host.textContent).toContain('최근 작업순')
+})
+it('says under each name what its session is doing, and can put that away',async()=>{
+  const lines=()=>[...host.querySelectorAll('.workspace-session')].map(row=>row.querySelector('.workspace-session-progress')?.textContent)
+  const receive=(progress:Record<string,Progress>)=>act(()=>useStore.getState().handleMessage({type:'progress',progress}))
+  receive({'1':{request:'표를 고쳐줘',said:'',doing:'Read the table'},'2':{request:'어때',said:'계산이 끝났습니다.',doing:'',at:'2026-12-24T01:00:00Z'},'3':{request:'배포해줘',said:'배포하겠습니다.',doing:'./deploy.sh'}})
+  expect(lines()).toEqual(['Read the table','계산이 끝났습니다.','./deploy.sh'])
+  receive({'1':{request:'다시 해줘'}})
+  expect(lines()).toEqual(['요청: 다시 해줘','계산이 끝났습니다.','./deploy.sh'])
+  const tip=()=>host.querySelectorAll<HTMLElement>('.workspace-session')[1].dataset.tip!.split('\n')
+  expect(tip().slice(0,3)).toEqual(['Session 2','요청: 어때','계산이 끝났습니다.'])
+  await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="세션의 진행 내용"]')!.click())
+  expect([lines(),tip().length,localStorage.getItem('agentboard.sessions.progress')]).toEqual([[undefined,undefined,undefined],2,'off'])
+  await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="세션의 진행 내용"]')!.click())
+  expect(lines()[1]).toBe('계산이 끝났습니다.')
 })
 it('shows working independently of unread news and acknowledges news on selection',async()=>{
   const row=host.querySelector<HTMLButtonElement>('[data-state=working]')!

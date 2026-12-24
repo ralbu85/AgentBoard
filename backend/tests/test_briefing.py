@@ -126,7 +126,7 @@ def test_a_tool_with_nothing_after_it_is_what_runs_or_waits(tmp_path):
 
 
 def test_a_request_far_above_the_end_is_still_found(tmp_path, monkeypatch):
-    monkeypatch.setattr(b, 'SPANS', (400, 4000, 1 << 22))
+    monkeypatch.setattr(b.conversations, 'SPANS', (400, 4000, 1 << 22))
     path = rows(tmp_path / 't.jsonl', [user('긴 작업 시작')] + [agent(text(f'{i}단계를 마쳤습니다. ' + '가' * 40)) for i in range(12)])
     turn = b.last_turn(path, 'claude')
     assert turn['request'] == '긴 작업 시작' and turn['reply'].startswith('11단계')
@@ -149,7 +149,7 @@ def test_the_briefing_follows_what_the_app_shows(monkeypatch):
     hidden = json.dumps(['local', 'term-5', '/w/Old'], separators=(',', ':'))
     monkeypatch.setattr(routes_session_view, 'read_state', lambda: {'visibility': {hidden: True}})
     live = {s['id']: SimpleNamespace(status='running', pane_pid=100 + int(s['id'])) for s in listed}
-    monkeypatch.setattr(sessions, 'store', SimpleNamespace(get=live.get, titles={'1': '논문 B'}))
+    monkeypatch.setattr(sessions, 'store', SimpleNamespace(get=live.get))
     turns = {101: ({'request': '서론 줄여줘', 'request_at': now - 600, 'reply': '줄였습니다. 확인해 주세요.', 'reply_at': now - 300,
                     'pending': ''}, 'claude')}
     monkeypatch.setattr(b, 'turn_of', lambda pid, cwd: turns.get(pid, ({}, '')))
@@ -162,7 +162,7 @@ def test_the_briefing_follows_what_the_app_shows(monkeypatch):
     assert [s['id'] for s in out['sessions']] == ['1', '2', '3', '4']      # most recent first, the unknown last
     assert out['hidden'] == 1 and out['counts'] == {'sessions': 4, 'working': 1, 'waiting': 1, 'unread': 1}
     first = out['sessions'][0]
-    assert (first['workspace'], first['name'], first['task'], first['agent'], first['state']) == ('Paper_B', '논문 B', '서론 수정', 'claude', 'waiting')
+    assert (first['workspace'], first['task'], first['agent'], first['state']) == ('Paper_B', '서론 수정', 'claude', 'waiting')
     assert (first['last_request'], first['last_reply'], first['changed_files'], first['minutes_ago']) == ('서론 줄여줘', '줄였습니다. 확인해 주세요.', 2, 5)
     assert first['active_at'].endswith('Z')
     # A day's briefing keeps what is running, waiting or unchecked, and drops what went quiet.

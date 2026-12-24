@@ -8,7 +8,6 @@ import { useDrafts } from '../Terminal/drafts'
  *  request carried the earlier ones again. Text files and PDFs. */
 export function MemoChatButton({ ownerKey, count, disabled, compose, onPut }: { ownerKey: string; count: number; disabled?: boolean; compose: () => string; onPut: () => void }) {
   const sessions = useStore(s => s.sessions)
-  const titles = useStore(s => s.titles)
   const activeId = useStore(s => s.activeId)
   const [chosen, choose] = useState('')
   const running = Object.values(sessions).filter(s => JSON.stringify([s.host || 'local', s.cwd || '~']) === ownerKey && s.status === 'running' && s.online !== false)
@@ -24,7 +23,7 @@ export function MemoChatButton({ ownerKey, count, disabled, compose, onPut }: { 
   return <>
     <select className="memo-target-select" aria-label="메모를 받을 세션" value={target} onChange={e => choose(e.target.value)}>
       <option value="">대상 세션 선택</option>
-      {running.map(s => <option key={s.id} value={s.id}>{sessionLabel(s, titles)}</option>)}
+      {running.map(s => <option key={s.id} value={s.id}>{sessionLabel(s)}</option>)}
     </select>
     <button className="vtab-action vtab-send" disabled={disabled || !target || !count} onClick={put} title="메모를 세션의 입력에 넣고 이 목록에서 지웁니다. 전송 전 내용을 확인하세요.">채팅에 넣기 · {count}</button>
   </>

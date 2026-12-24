@@ -1,6 +1,7 @@
 import {useEffect, useState} from 'react'
 import {api} from '../api'
 import {endSession, reopenSession, type Ended, type Use} from '../endedSessions'
+import {progressLine, useProgressShown} from '../sessionProgress'
 import {completionKey, sessionLabel, useStore} from '../store'
 import {useToasts} from '../toasts'
 import type {Session} from '../types'
@@ -17,6 +18,7 @@ const AGENTS: Record<string,string> = {claude:'Claude',codex:'Codex',antigravity
 export function SessionManager({onClose}:{onClose:()=>void}) {
   const state = useStore()
   const [filter,setFilter] = useState('shown')
+  const shown=useProgressShown(s=>s.shown)
   const [query,setQuery] = useState('')
   const [loading,setLoading] = useState(false)
   const [result,setResult] = useState('')
@@ -46,7 +48,7 @@ export function SessionManager({onClose}:{onClose:()=>void}) {
   const sessions=Object.values(state.sessions)
   const hidden=(id:string)=>state.hiddenSessions.includes(completionKey(state.sessions[id]))
   const matches=(text:string)=>text.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())
-  const found=(s:Session)=>matches(`${sessionLabel(s,state.titles)} ${s.cwd} ${s.host} ${s.sessionName} ${s.process} ${s.cmd}`)
+  const found=(s:Session)=>matches(`${sessionLabel(s)} ${s.cwd} ${s.host} ${s.sessionName} ${s.process} ${s.cmd}`)
   const used=(s:Session)=>use?.[s.id]?.usedAt||s.lastActivityAt||s.createdAt
   const selected=sessions.filter(s=>filter==='hidden'?hidden(s.id):filter==='shown'&&!hidden(s.id)).filter(found).sort((a,b)=>used(b)-used(a))
   const open=(id:string)=>{state.setActive(id);state.acknowledgeCompletion(id);onClose()}
@@ -63,9 +65,9 @@ export function SessionManager({onClose}:{onClose:()=>void}) {
       {filter==='unused'?use?<UnusedSessions use={use} days={days} setDays={setDays} matches={found} onOpen={open} onDone={()=>void readUse()}/>:<p>불러오는 중…</p>
       :<div className="session-manager-list">
       {selected.map(s=>{
-        const status=state.effectiveState(s.id)||'running', name=sessionLabel(s,state.titles), offline=status==='disconnected'
+        const status=state.effectiveState(s.id)||'running', name=sessionLabel(s), offline=status==='disconnected'
         return <article className="session-manager-row" key={s.id}>
-          <div className="session-manager-detail"><strong><AgentIcon session={s}/>{name}</strong><span>{s.hostLabel||s.host} · {s.sessionName}</span><span className="session-manager-path">{s.cwd}</span><small>{s.process||s.cmd||'프로세스 확인 중'} · {labels[status]||status}{hidden(s.id)?' · 숨김':''}{fresh.includes(s.id)?' · 방금 연결':''}</small>{use?.[s.id]&&<small title={new Date(use[s.id].usedAt*1000).toLocaleString('ko-KR')}>마지막 사용: {ago(use[s.id].usedAt)}</small>}</div>
+          <div className="session-manager-detail"><strong><AgentIcon session={s}/>{name}</strong>{shown&&<span className="session-manager-progress">{progressLine(s,status,state.progress[s.id])}</span>}<span>{s.hostLabel||s.host} · {s.sessionName}</span><span className="session-manager-path">{s.cwd}</span><small>{s.process||s.cmd||'프로세스 확인 중'} · {labels[status]||status}{hidden(s.id)?' · 숨김':''}{fresh.includes(s.id)?' · 방금 연결':''}</small>{use?.[s.id]&&<small title={new Date(use[s.id].usedAt*1000).toLocaleString('ko-KR')}>마지막 사용: {ago(use[s.id].usedAt)}</small>}</div>
           <div className="session-manager-actions">
             <button className="btn" onClick={()=>open(s.id)}>열기</button>
             <button className="btn" onClick={()=>state.setSessionHidden(s.id,!hidden(s.id))}>{hidden(s.id)?'다시 보이기':'숨기기'}</button>

@@ -1,7 +1,8 @@
 import { noteClosed } from './closedFiles'
 import {uiId} from './uiId'
 import { create } from 'zustand'
-import type { Session, WsMessage, SpawnProfile, SessionStateSnapshot } from './types'
+import type { Progress, Session, WsMessage, SpawnProfile, SessionStateSnapshot } from './types'
+import { isShell } from './sessionStatus'
 import { useToasts } from './toasts'
 import { api, type SaveResult } from './api'
 import { flushDocument } from './documentFlush'
@@ -54,7 +55,7 @@ interface AppState {
   setSessionHidden: (id: string, hidden: boolean) => void
   sessions: Record<string, Session>
   activeId: string | null
-  titles: Record<string, string>
+  progress: Record<string, Progress>
   tunnelUrl: string | null
 
   // Viewer tabs per workspace (host + root path)
@@ -174,13 +175,11 @@ function readWorkspaceBaseline(): Record<string, number> {
   } catch { return {} }
 }
 
-export function sessionLabel(session: Session, titles: Record<string, string>): string {
-  const manual = titles[session.id]?.trim()
-  const generic = /^(?:(?:claude|codex|agy|terminal|bash|zsh)\s*[·# ]*\d+|#\d+\s*(?:claude|codex|agy|terminal|bash|zsh))$/i
-  if (manual && !generic.test(manual)) return manual
-  if (session.taskTitle?.trim()) return session.taskTitle.trim()
-  if (session.autoTitle?.trim()) return session.autoTitle.trim()
-  if (/^(bash(?: --noprofile --norc)?|zsh)$/.test(session.cmd)) return '터미널'
+/** What a session is called, everywhere: by its agent, for the work. */
+export function sessionLabel(session: Session): string {
+  const title = session.taskTitle?.trim() || session.autoTitle?.trim()
+  if (title) return title
+  if (isShell(session.process) || /^(bash(?: --noprofile --norc)?|zsh)$/.test(session.cmd)) return '터미널'
   return `${session.cmd || session.process || '터미널'} · 제목 대기`
 }
 
@@ -409,7 +408,7 @@ export const useStore = create<AppState>((set, get) => ({
   },
   sessions: {},
   activeId: null,
-  titles: {},
+  progress: {},
   tunnelUrl: null,
   _viewerState: {},
   _restoredWorkspaces: {},
@@ -532,7 +531,7 @@ export const useStore = create<AppState>((set, get) => ({
     if (hidden.length !== state.hiddenWorkspaces.length) { persistList('agentboard.hiddenWorkspaces', hidden); publishSessionView({action: 'workspace-restore', key}) }
     const current = state._viewerState[key] || { tabs: [], activeTabId: null }
     const tabId = `terminal:${id}`
-    const tab: ViewerTab = { id: tabId, path: tabId, name: sessionLabel(session, state.titles), content: '', type: 'terminal', lang: '', sessionId: id! }
+    const tab: ViewerTab = { id: tabId, path: tabId, name: sessionLabel(session), content: '', type: 'terminal', lang: '', sessionId: id! }
     const tabs = current.tabs.some(t => t.id === tabId) ? current.tabs : [...current.tabs, tab]
     if (state._restoredWorkspaces[key]) persistViewer(key, { tabs, activeTabId: tabId })
     if (current.activeTabId !== tabId || state.activeId !== id) publishSelection(key, tabId)
@@ -690,7 +689,7 @@ export const useStore = create<AppState>((set, get) => ({
     const terminal = (id: string, sessionId?: string): ViewerTab | null => {
       const session = sessionId ? get().sessions[sessionId] : undefined
       if (!session || get().hiddenSessions.includes(completionKey(session)) || workspaceId(session.cwd || '~', session.host || 'local') !== key) return null
-      return {id, path: id, name: sessionLabel(session, get().titles), type: 'terminal', content: '', lang: '', sessionId}
+      return {id, path: id, name: sessionLabel(session), type: 'terminal', content: '', lang: '', sessionId}
     }
     let onHub = false
     try { onHub = JSON.parse(key)[0] === 'local' } catch { /* not a workspace key */ }
@@ -739,7 +738,7 @@ export const useStore = create<AppState>((set, get) => ({
     const missing = Object.values(state.sessions).filter(session => !state.hiddenSessions.includes(completionKey(session)) && workspaceId(session.cwd || '~', session.host || 'local') === key && !tabs.some(tab => tab.sessionId === session.id))
     const order=state._sessionOrders[key]||[]
     if (!missing.length && tabs.length === current.tabs.length && !order.length) return {}
-    const added: ViewerTab[] = missing.map(session => ({id:`terminal:${session.id}`,path:`terminal:${session.id}`,name:sessionLabel(session,state.titles),type:'terminal',content:'',lang:'',sessionId:session.id}))
+    const added: ViewerTab[] = missing.map(session => ({id:`terminal:${session.id}`,path:`terminal:${session.id}`,name:sessionLabel(session),type:'terminal',content:'',lang:'',sessionId:session.id}))
     const nextTabs = [...tabs,...added]
     const terminals=nextTabs.filter(t=>t.type==='terminal').sort((a,b)=>{
       const rank=(t:ViewerTab)=>{const session=state.sessions[t.sessionId||''];const i=session?order.indexOf(completionKey(session)):-1;return i<0?Number.MAX_SAFE_INTEGER:i}
@@ -940,12 +939,8 @@ export const useStore = create<AppState>((set, get) => ({
         break
       }
 
-      case 'title':
-        set({ titles: { ...state.titles, [msg.id]: msg.title } })
-        break
-
-      case 'titles':
-        set({ titles: { ...state.titles, ...msg.titles } })
+      case 'progress':
+        set({ progress: { ...state.progress, ...msg.progress } })
         break
 
       case 'tunnel':

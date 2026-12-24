@@ -4,7 +4,12 @@ AgentBoard uses native agent terminal titles and short task labels in ordinary
 assistant responses. It never starts a model, calls a summarization API, submits
 a synthetic prompt, or executes a title-setting tool.
 
-- Manual names take precedence.
+- Nobody names a session by hand: the title is its agent's own, everywhere.
+- Claude Code and Codex write it as the terminal's title. Antigravity doesn't,
+  so its title is read from its own list (`conversation_summaries.db`), and a
+  conversation it hasn't named yet is `새 대화`. The machine's name, which tmux
+  gives a pane nobody has titled, is no title.
+- A shell its agent has left is `터미널` again.
 - The initial native title is available immediately. A changed native title or
   a verified new response label updates the shared task title.
 - Sending input changes workspace recency, but does not copy any prompt into
@@ -32,6 +37,11 @@ per eligible transcript per cycle, and keeps byte cursors for unchanged files.
 There are no extra model requests. Native CLI title generation may itself cost
 tokens; the board does not control that. The optional response convention adds
 a short instruction and a short output line when the task changes.
+
+The same round reads what each session is doing (`backend/progress.py`): the
+last request, the opening line of what the agent said since, the tool run under
+way and when. All three agents' transcripts are read, and go to the browser as
+`progress` frames; nothing of it is stored.
 
 ## Enable the response convention
 

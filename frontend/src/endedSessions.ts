@@ -23,7 +23,7 @@ const reason = (why: string, job: string) => why === 'job' ? `뒤에서 명령�
 export async function endSession(id: string): Promise<boolean> {
   const state = useStore.getState(), session = state.sessions[id]
   if (!session) return false
-  const name = sessionLabel(session, state.titles), local = (session.host || 'local') === 'local'
+  const name = sessionLabel(session), local = (session.host || 'local') === 'local'
   const sure = (reasons: string[]) => window.confirm(`“${name}”\n\n${reasons.join('\n')}\n\n종료할까요?`)
   // Another computer's session is not in this one's list to open again.
   if (!local && !sure([`${session.hostLabel || session.host}의 세션입니다. 종료하면 앱에서 이어서 열 수 없습니다.`])) return false
@@ -43,7 +43,7 @@ export async function endSession(id: string): Promise<boolean> {
  *  One that would cost more by now than when it was picked is left running. */
 export async function endSessions(picked: {id: string; use: Use}[], step: (done: number) => void): Promise<void> {
   const state = useStore.getState(), costly = picked.filter(one => one.use.asks.length)
-  const name = (id: string) => sessionLabel(state.sessions[id], state.titles)
+  const name = (id: string) => sessionLabel(state.sessions[id])
   if (!window.confirm([`세션 ${picked.length}개를 종료할까요?`,
     picked.length > costly.length && `${picked.length - costly.length}개는 종료함에서 대화를 이어서 열 수 있습니다.`,
     costly.length && `종료하면 잃는 것이 있는 세션 ${costly.length}개:\n${costly.map(one => `· ${name(one.id)}\n   ${one.use.asks.map(why => reason(why, one.use.job)).join('\n   ')}`).join('\n')}`,

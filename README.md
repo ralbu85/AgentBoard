@@ -196,8 +196,8 @@ the token grants shell access, so don't send it in plaintext.
 
 ### WebSocket `/ws`
 
-- **Client → server:** `resize`, `active`, `resync`, `title`, `key`, `terminal-input`, `input`
-- **Server → client:** `spawned`, `snapshot`, `screen`, `stream`, `status`, `cwd`, `aiState`, `info`, `title`, `titles`
+- **Client → server:** `resize`, `active`, `resync`, `key`, `terminal-input`, `input`
+- **Server → client:** `spawned`, `snapshot`, `screen`, `stream`, `status`, `cwd`, `aiState`, `info`, `progress`
 
 ## Project layout
 

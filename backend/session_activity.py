@@ -41,6 +41,18 @@ def summary_record(raw):
     return raw if raw['userAt'] <= raw['at'] else {}
 
 
+SHELLS = {'bash', 'zsh', 'sh', 'dash', 'fish'}
+
+
+def title(session):
+    """What a session is called everywhere: by its agent. A shell its agent has left has no name."""
+    try:
+        named = state.decorate([session])['sessions'][0]['taskTitle']
+    except (OSError, ValueError):
+        named = ''
+    return named or label(session.get('autoTitle'))
+
+
 def workspace_key(session):
     return json.dumps([session.get('host') or 'local', session.get('cwd') or '~'],
                       ensure_ascii=False, separators=(',', ':'))
@@ -100,6 +112,10 @@ class SessionActivity:
             native = label(session.get('autoTitle'))
             if native and native != record.get('nativeTitle'):
                 record.update(nativeTitle=native, taskTitle=native, titleSource='native')
+            elif not native and session.get('process') in SHELLS:
+                # The agent has left, and took its title off the terminal: the shell isn't its work.
+                for key in ('nativeTitle', 'taskTitle', 'titleSource'):
+                    record.pop(key, None)
             summary = summary_record(session.get('taskSummary'))
             if (summary.get('at', 0) > record.get('summaryAt', 0)
                     and summary.get('at', 0) >= record.get('requestAt', 0)

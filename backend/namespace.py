@@ -39,8 +39,8 @@ def prefix_msg(host: str, label: str, msg: dict) -> dict:
     out = dict(msg)
     if isinstance(out.get("id"), str):
         out["id"] = prefix_id(host, out["id"])
-    if out.get("type") == "titles" and isinstance(out.get("titles"), dict):
-        out["titles"] = {prefix_id(host, k): v for k, v in out["titles"].items()}
+    if out.get("type") == "progress" and isinstance(out.get("progress"), dict):
+        out["progress"] = {prefix_id(host, k): v for k, v in out["progress"].items()}
     out["host"] = host
     out["hostLabel"] = label
     return out

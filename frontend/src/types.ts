@@ -24,6 +24,14 @@ export interface Session {
   hostLabel?: string      // human-friendly machine name
 }
 
+/** Its agent's last turn in a few words (backend/progress.py). */
+export interface Progress {
+  request?: string   // the reader's last request
+  said?: string      // the opening line of what the agent said since
+  doing?: string     // the run it is on, or waits to be allowed
+  at?: string
+}
+
 export interface HostInfo {
   host: string
   label: string
@@ -70,7 +78,6 @@ export type WsMessage =
   | ({ type:'session-view' } & SharedView)
   | { type: 'aiState'; id: string; state: string; completionId?: string | null }
   | { type: 'info'; id: string; process: string; createdAt: number; memKB: number; altScreen?: boolean; autoTitle?: string }
-  | { type: 'title'; id: string; title: string }
-  | { type: 'titles'; titles: Record<string, string> }
+  | { type: 'progress'; progress: Record<string, Progress> }
   | { type: 'spawn-error'; reqId: string; error: string; host?: string; hostLabel?: string }
   | { type: 'tunnel'; url: string }

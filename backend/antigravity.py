@@ -110,6 +110,23 @@ def current(process: Path, presence: Path):
     return found.pop() if len(found) == 1 else None
 
 
+_titles: tuple[tuple, dict[str, str]] = ((), {})
+
+
+def title(path: Path):
+    """What agy calls the conversation, in its own list of them; '' until it has a name."""
+    global _titles
+    summaries = path.parent.parent / 'conversation_summaries.db'
+    now = (str(summaries), *version(summaries))
+    if _titles[0] != now:
+        try:
+            with connect(summaries) as db:
+                _titles = now, dict(db.execute("select conversation_id, title from conversation_summaries where title != ''"))
+        except sqlite3.Error:   # not there, or being written: what it was called a moment ago
+            return _titles[1].get(path.stem, '') if _titles[0][:1] == now[:1] else ''
+    return _titles[1].get(path.stem, '')
+
+
 def version(path: Path):
     """Bytes on disk and the latest write, the log included."""
     size = latest = 0

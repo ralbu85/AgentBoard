@@ -9,6 +9,7 @@ import { WorkbenchIcon } from '../WorkbenchIcon'
 import { SessionStatusBadge } from '../SessionStatusBadge'
 import { SessionMenuButton, sessionMenuAt } from '../SessionMenu'
 import { sessionStatus } from '../../sessionStatus'
+import { sessionTip, useProgressShown } from '../../sessionProgress'
 import { fromWorkspace } from '../Terminal/fileNames'
 import { ClosedFiles, closable } from '../Sidebar/OpenFiles'
 import { useInView } from './inView'
@@ -30,14 +31,13 @@ interface Props {
 
 export function WorkspaceTabs({tabs, paneIds, activeId, onSelect, onClose, onDrop, actions}: Props) {
   const sessions = useStore(s => s.sessions)
-  const titles = useStore(s => s.titles)
+  const progress = useStore(s => s.progress), progressShown = useProgressShown(s => s.shown)
   const connection = useStore(s => s.connection)
   const effectiveState = useStore(s => s.effectiveState)
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState('all')
   const [dragTarget, setDragTarget] = useState<string|null>(null)
-  const [overflow, setOverflow] = useState({left:false,right:false})
   const [crowded, setCrowded] = useState(false)
   const [position, setPosition] = useState({top:0,left:0,width:360})
   const list = useRef<HTMLDivElement>(null)
@@ -51,13 +51,15 @@ export function WorkspaceTabs({tabs, paneIds, activeId, onSelect, onClose, onDro
   // its menu, in words. Files share the rest, narrowing before they scroll.
   const sessionTabs = paneTabs.filter(t => !isFile(t)), fileTabs = paneTabs.filter(isFile)
   const shown = [...sessionTabs, ...fileTabs]
-  const title = (tab: ViewerTab) => tab.type === 'terminal' && tab.sessionId && sessions[tab.sessionId] ? sessionLabel(sessions[tab.sessionId], titles) : tab.name
+  const title = (tab: ViewerTab) => tab.type === 'terminal' && tab.sessionId && sessions[tab.sessionId] ? sessionLabel(sessions[tab.sessionId]) : tab.name
   const detail = (tab: ViewerTab) => tab.type === 'terminal' && tab.sessionId ? sessions[tab.sessionId]?.sessionName || '터미널 세션' : tab.path
   // In the list the name stands whole, so its line below says only the folder, from the workspace.
   const cwd = useStore(s => s.workspaceCwd)
   const place = (tab: ViewerTab) => isFile(tab) ? fromWorkspace(tab.path, cwd || '').split('/').slice(0, -1).join('/') : detail(tab)
   const activity = (tab: ViewerTab) => tab.type==='terminal' && tab.sessionId
     ? sessionStatus(sessions[tab.sessionId], connection==='online'?effectiveState(tab.sessionId):'disconnected') : null
+  const tip = (tab: ViewerTab, state: string) => tab.sessionId && sessions[tab.sessionId]
+    ? sessionTip(sessions[tab.sessionId], effectiveState(tab.sessionId), progress[tab.sessionId], state, progressShown) : `${title(tab)}\n${detail(tab)}`
   const icon = (tab: ViewerTab) => tab.type === 'terminal'
     ? <><AgentIcon session={sessions[tab.sessionId || '']}/><span className="tab-terminal-fallback" aria-hidden="true"><WorkbenchIcon name="terminal" /></span></>
     : <KindMark kind={kindOfTab(tab)}/>
@@ -65,7 +67,6 @@ export function WorkspaceTabs({tabs, paneIds, activeId, onSelect, onClose, onDro
   const measure = () => {
     const el=strip.current
     if(!el)return
-    setOverflow({left:el.scrollLeft>2,right:el.scrollWidth-el.clientWidth-el.scrollLeft>2})
     // Narrowed tabs keep the × for the open one only, and the rest give its room to their names.
     // Counted from the room each has, not from their widths, which the × itself changes.
     setCrowded(el.clientWidth>0&&fileTabs.length>0&&el.clientWidth/fileTabs.length<CROWDED)
@@ -110,7 +111,7 @@ export function WorkspaceTabs({tabs, paneIds, activeId, onSelect, onClose, onDro
     const status=activity(t), session=!isFile(t)
     return <div key={t.id} data-tab-id={t.id} className={`vtab ${session?'vtab-session':''} ${t.id===activeId?'active':''} ${dragTarget===t.id?'tab-drop-target':''}`}
       role="tab" aria-selected={t.id===activeId} aria-label={`${title(t)}${status?` · ${status.label}`:''}${t.dirty?' · 수정 중':''}`} tabIndex={t.id===activeId?0:-1} draggable
-      data-tip={`${title(t)}\n${[status?.label,detail(t)].filter(Boolean).join(' · ')}`} onClick={()=>onSelect(t.id)}
+      data-tip={tip(t,status?.label||'')} onClick={()=>onSelect(t.id)}
       onContextMenu={session&&t.sessionId?sessionMenuAt(t.sessionId):undefined}
       // The wheel button closes a file, as in a browser, never a session.
       onMouseDown={e=>{if(e.button===1)e.preventDefault()}}
@@ -138,8 +139,8 @@ export function WorkspaceTabs({tabs, paneIds, activeId, onSelect, onClose, onDro
   return <div className="vtab-bar">
     <div ref={list} className="vtab-tabs" role="tablist" aria-label="작업 탭">
       {sessionTabs.length>0&&<div className={`vtab-sessions ${fileTabs.length?'with-files':''}`}>{sessionTabs.map(tabOf)}</div>}
-      <div className={`vtab-scroll-region ${overflow.left?'has-left':''} ${overflow.right?'has-right':''}`}>
-        <div ref={strip} className={`vtab-scroll ${crowded?'crowded':''}`} onScroll={measure}
+      <div className="vtab-scroll-region">
+        <div ref={strip} className={`vtab-scroll ${crowded?'crowded':''}`}
           onWheel={e=>{const el=strip.current;if(el&&el.scrollWidth>el.clientWidth&&Math.abs(e.deltaY)>Math.abs(e.deltaX)){el.scrollLeft+=e.deltaY}}}>
           {fileTabs.map(tabOf)}
         </div>
@@ -155,7 +156,7 @@ export function WorkspaceTabs({tabs, paneIds, activeId, onSelect, onClose, onDro
       </div>
       <div className="workspace-tabs-list">
         {filtered.map(t=>{const status=activity(t);return <div key={t.id} className={`workspace-tab-row ${t.id===activeId?'selected':''}`}>
-          <button className="workspace-tab-select" data-tip={`${title(t)}\n${detail(t)}`} onClick={()=>{onSelect(t.id);setOpen(false)}} aria-current={t.id===activeId?'true':undefined}>
+          <button className="workspace-tab-select" data-tip={tip(t,activity(t)?.label||'')} onClick={()=>{onSelect(t.id);setOpen(false)}} aria-current={t.id===activeId?'true':undefined}>
             {icon(t)}<span className="workspace-tab-label"><span className={isFile(t)?'name-line':undefined}>{isFile(t)?<FileName name={title(t)}/>:title(t)}{t.dirty&&<span className="vtab-dirty"> ● 수정 중</span>}</span><small>{[kinds[t.type],place(t)].filter(Boolean).join(' · ')}</small></span>
             {status&&<SessionStatusBadge status={status} />}
             {t.id===activeId&&<span className="tab-selected-label">선택됨</span>}

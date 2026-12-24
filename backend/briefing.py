@@ -17,11 +17,11 @@ from fastapi import HTTPException, Request
 
 from . import antigravity, config, conversations, session_state, task_titles
 from .logger import log
+from .redact import MASK, one_line, redact  # noqa: F401
 
 KEY_FILE = config.STATE_DIR / '.briefing.key'
 REQUEST_LIMIT = 200
 REPLY_LIMIT = 800
-SPANS = (256 * 1024, 1024 * 1024, conversations.CHUNK)   # how far back a request is looked for
 
 
 def admit(request: Request, file: Path, header: str):
@@ -41,31 +41,6 @@ def authorize(request: Request):
     admit(request, KEY_FILE, 'x-briefing-key')
 
 
-# A net under the two pieces of text that leave, not a promise: what is shaped
-# like a credential goes out masked.
-MASK = '•••'
-NAMED = re.compile(r'(?i)\b(password|passwd|pwd|secret|token|api[_-]?key|authorization)(\s*[:=]\s*)(\S+)')
-SPOKEN = re.compile(r'(비밀번호|비번|암호|패스워드|토큰)([은는이가]?\s*[:=]?\s*)([!-~]{6,})')
-SHAPED = re.compile(r'\b(?:sk-[\w-]{16,}|gh[pousr]_\w{20,}|github_pat_\w{20,}|xox[abprs]-[\w-]{10,}|AKIA[0-9A-Z]{16}'
-                    r'|eyJ[\w-]{10,}\.[\w.-]+|Bearer\s+[\w.~+/=-]{16,})')
-PRIVATE = re.compile(r'-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)', re.S)
-OPAQUE = re.compile(r'(?<![\w-])[\w-]{32,}(?![\w-])', re.A)
-
-
-def redact(text: str):
-    text = PRIVATE.sub(MASK, text)
-    text = SHAPED.sub(MASK, text)
-    text = NAMED.sub(lambda m: m[1] + m[2] + MASK, text)
-    text = SPOKEN.sub(lambda m: m[1] + m[2] + MASK, text)
-    # A long run with letters and digits both: a key or a hash, not a word.
-    return OPAQUE.sub(lambda m: MASK if re.search(r'\d', m[0]) and re.search(r'[A-Za-z]', m[0]) else m[0], text)
-
-
-def one_line(text: str, limit: int):
-    text = ' '.join(redact(text).split())
-    return text if len(text) <= limit else text[:limit].rstrip() + '…'
-
-
 def ends(text: str, limit: int = REPLY_LIMIT):
     """An answer as the briefing carries it: whole when short, else how it
     opens and the paragraphs it closes with."""
@@ -83,42 +58,16 @@ def ends(text: str, limit: int = REPLY_LIMIT):
     return opening + '\n(중략)\n' + ('\n\n'.join(closing) or '…' + text[-room:].lstrip())
 
 
-def _read(path: Path, provider: str, span: int):
-    """What a transcript's last `span` bytes show, and whether that is all of it."""
-    if provider == 'antigravity':
-        return conversations.transcript(path, provider)['entries'], True
-    found = []
-    with path.open('rb') as stream:
-        size = os.fstat(stream.fileno()).st_size
-        start = max(0, size - span)
-        stream.seek(start)
-        if start:
-            stream.readline(span)   # the rest of the record `start` fell into
-        for offset, item in conversations._records(stream, size):
-            found += conversations.entries(item, provider, offset)
-    return found, start == 0
-
-
-def _asked(entry):
-    if entry['kind'] == 'command':
-        return True
-    return entry['kind'] == 'message' and entry.get('role') == 'user'
-
-
 def last_turn(path: Path, provider: str):
     """The last request of a transcript, and what the agent said and started after it."""
-    for span in SPANS:
-        found, whole = _read(path, provider, span)
-        at = next((i for i in range(len(found) - 1, -1, -1) if _asked(found[i])), None)
-        if at is not None or whole:
-            break
-    since = found[at + 1:] if at is not None else found
+    since, _ = conversations.last_turn(path, provider)
+    request = since[0] if since and conversations.asked(since[0]) else None
     said = [e for e in since if e['kind'] == 'message' and e.get('role') == 'assistant']
     # A tool run with nothing after it is the one running, or the one waiting to be allowed.
     pending = since[-1] if since and since[-1]['kind'] == 'tool' else None
     return {
-        'request': one_line(found[at]['text'], REQUEST_LIMIT) if at is not None else '',
-        'request_at': task_titles.timestamp(found[at]['timestamp']) if at is not None else 0,
+        'request': one_line(request['text'], REQUEST_LIMIT) if request else '',
+        'request_at': task_titles.timestamp(request['timestamp']) if request else 0,
         'reply': ends(said[-1]['text']) if said else '',
         'reply_at': task_titles.timestamp(said[-1]['timestamp']) if said else 0,
         'pending': one_line(f"{pending['name']}: {pending['summary']}", REQUEST_LIMIT) if pending else '',
@@ -203,7 +152,7 @@ def shown(sessions: list[dict]):
     return [s for s in sessions if not hidden.get(_view_key(s))]
 
 
-async def _brief(session: dict, names: dict, changes: dict, now: float):
+async def _brief(session: dict, changes: dict, now: float):
     from .sessions import store
     cwd = session.get('cwd') or ''
     turn, provider = {}, ''
@@ -224,7 +173,6 @@ async def _brief(session: dict, names: dict, changes: dict, now: float):
         'workspace': os.path.basename(cwd.rstrip('/')) or cwd,
         'path': cwd,
         'host': session.get('hostLabel') or session.get('host') or 'local',
-        'name': names.get(session['id'], ''),
         'task': session.get('taskTitle') or session.get('autoTitle') or '',
         'agent': provider,
         'state': state,
@@ -242,7 +190,6 @@ async def _brief(session: dict, names: dict, changes: dict, now: float):
 
 async def collect(workspace: str | None = None, hours: int | None = None):
     from .sessions import store
-    from .agents import registry
     try:
         sessions = session_state.snapshot()['sessions']
     except (OSError, ValueError):
@@ -252,11 +199,10 @@ async def collect(workspace: str | None = None, hours: int | None = None):
     if workspace:
         listed = [s for s in listed if workspace.casefold() in (s.get('cwd') or '').casefold()]
     now = time.time()
-    names = {**store.titles, **registry.mirror_titles()}
     # One `git status` per folder, however many sessions work in it.
     folders = sorted({s['cwd'] for s in listed if s.get('cwd') and not s.get('host')})
     changes = dict(zip(folders, await asyncio.gather(*(changed_files(folder) for folder in folders))))
-    briefs = await asyncio.gather(*(_brief(s, names, changes, now) for s in listed))
+    briefs = await asyncio.gather(*(_brief(s, changes, now) for s in listed))
     counts = {'sessions': len(briefs), **{state: sum(b['state'] == state for b in briefs) for state in ('working', 'waiting')},
               'unread': sum(b['unread'] for b in briefs)}
     if hours:

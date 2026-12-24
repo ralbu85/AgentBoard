@@ -5,7 +5,6 @@ import {api} from '../api'
 import {completionKey, useStore} from '../store'
 import {useToasts} from '../toasts'
 import type {Session} from '../types'
-import * as ws from '../ws'
 import {FolderList} from './Sidebar/FolderList'
 import {SessionManager} from './SessionManager'
 import {SessionMenu} from './SessionMenu'
@@ -20,7 +19,7 @@ beforeEach(() => {
   vi.spyOn(api, 'changeSessionView').mockResolvedValue({ok: false})
   vi.spyOn(api, 'attachAll').mockResolvedValue({attached: [], live: 2})
   useToasts.setState({toasts: []})
-  useStore.setState({connection: 'online', sessions: {'1': session('1'), '2': session('2')}, titles: {}, hiddenSessions: [], hiddenWorkspaces: [], workspaceFolders: [], workspaceOrder: [], unreadCompletions: [], activeId: null, _viewerState: {}})
+  useStore.setState({connection: 'online', sessions: {'1': session('1'), '2': session('2')}, progress:{}, hiddenSessions: [], hiddenWorkspaces: [], workspaceFolders: [], workspaceOrder: [], unreadCompletions: [], activeId: null, _viewerState: {}})
   host = document.createElement('div'); document.body.append(host); root = createRoot(host)
 })
 afterEach(() => { act(() => root.unmount()); host.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
@@ -55,19 +54,6 @@ it('asks first when the server says something would be lost, and leaves the sess
   await open('일 1'); await click(item('종료'))
   expect([kill.mock.lastCall, names()]).toEqual([['1', true], ['일 2']])
   expect(item('이어서 열기')).toBeUndefined()   // a plain terminal has nothing to open again
-})
-
-it('renames a session, and an empty name gives the automatic one back', async () => {
-  const send = vi.spyOn(ws, 'send').mockImplementation(() => {})
-  await draw()
-  for (const name of ['표 고치기 ', '']) {
-    await open('일 1'); await click(item('이름 바꾸기'))
-    const input = document.querySelector<HTMLInputElement>('.session-menu-name input')!
-    expect(document.activeElement).toBe(input)
-    input.value = name
-    await click(document.querySelector('.session-menu-name button'))
-  }
-  expect(send.mock.calls.map(([m]) => m)).toEqual([{type: 'title', id: '1', title: '표 고치기'}, {type: 'title', id: '1', title: ''}])
 })
 
 it('hides one and shows it again from the manager, which also lists the ended ones', async () => {

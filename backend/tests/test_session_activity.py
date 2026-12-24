@@ -30,6 +30,16 @@ def test_semantic_titles_survive_restart_and_numeric_id_changes_without_storing_
     assert state.sync([session(id='0', sessionName='pane-0', createdAt=99, autoTitle='')])['sessions'][0]['taskTitle'] == ''
 
 
+def test_a_shell_its_agent_has_left_has_no_title(tmp_path):
+    state = SessionActivity(tmp_path / 'activity.json')
+    title = lambda **changes: state.sync([session(**changes)])['sessions'][0]['taskTitle']
+    assert title(process='claude') == 'Old task'
+    assert title(process='claude', autoTitle='') == 'Old task'      # not read yet, or gone for a moment
+    assert title(process='', autoTitle='') == 'Old task'            # the server has just started
+    assert title(process='bash', autoTitle='') == ''
+    assert title(process='claude', autoTitle='Old task') == 'Old task'
+
+
 def test_only_requests_and_new_completions_advance_workspace_recency(tmp_path):
     state = SessionActivity(tmp_path / 'activity.json')
     a, b = session(), session(id='2', sessionName='second', cwd='/other')

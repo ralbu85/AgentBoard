@@ -7,7 +7,6 @@ from backend.models import AttachRequest
 
 
 def test_recovery_preserves_running_pane_dimensions_without_resizing(tmp_path, monkeypatch):
-    monkeypatch.setattr(sessions.config, 'TITLES_FILE', tmp_path / 'titles.json')
     store = SessionStore()
     monkeypatch.setattr(sessions.tmux, 'apply_global_options', AsyncMock())
     monkeypatch.setattr(sessions.tmux, 'list_sessions', AsyncMock(return_value=[
@@ -60,7 +59,7 @@ def test_remote_replay_keeps_completion_and_activity_metadata(monkeypatch):
     session = Session(id='1', session_name='fake', cwd='/project', cmd='codex',
                       ai_state='idle', completion_id='turn-a', last_activity_at=123,
                       process='codex', auto_title='Research')
-    monkeypatch.setattr(client, 'store', SimpleNamespace(all=lambda:[session], titles={}))
+    monkeypatch.setattr(client, 'store', SimpleNamespace(all=lambda:[session], progress=dict))
     ws = SimpleNamespace(send=AsyncMock())
     asyncio.run(client.AgentClient()._replay(ws))
     events = [json.loads(call.args[0]) for call in ws.send.await_args_list]
@@ -86,30 +85,7 @@ def test_remote_completion_during_inventory_replay_is_buffered(monkeypatch):
     assert agent._ws is None
 
 
-def test_saved_titles_are_bound_to_session_incarnation(tmp_path, monkeypatch):
-    import json
-    path = tmp_path / 'titles.json'
-    path.write_text(json.dumps({'12':'Old unrelated title'}))
-    monkeypatch.setattr(sessions.config, 'TITLES_FILE', path)
-    store = SessionStore()
-    session = Session(id='12', session_name='term-12', cwd='/project', cmd='codex', created_at=100)
-    store.sessions['12'] = session
-    assert store.titles['12'] == ''
-    assert store._titles['12'] == 'Old unrelated title'
-    store.set_title('12', 'My deliberate title')
-    restored = SessionStore()
-    restored.sessions['12'] = session
-    assert restored.titles['12'] == 'My deliberate title'
-    session.created_at = 200
-    assert restored.titles['12'] == ''
-    restored.set_title('12', 'New session title')
-    assert restored.titles['12'] == 'New session title'
-    restored.set_title('12', '')
-    assert restored.titles['12'] == ''
-
-
 def test_attach_all_adopts_outside_sessions_and_revives_ended_records(tmp_path, monkeypatch):
-    monkeypatch.setattr(sessions.config, 'TITLES_FILE', tmp_path / 'titles.json')
     store = SessionStore()
     store.sessions = {'1': Session(id='1', session_name='term-1', cwd='/a', cmd='claude'),
                       '2': Session(id='2', session_name='work', cwd='/b', cmd='bash', status='stopped'),

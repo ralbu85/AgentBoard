@@ -109,7 +109,7 @@ export function TerminalPane({ sessionId }: { sessionId?: string }) {
       return
     }
     const state = useStore.getState()
-    const title = state.sessions[activeId] ? sessionLabel(state.sessions[activeId], state.titles) : '터미널'
+    const title = state.sessions[activeId] ? sessionLabel(state.sessions[activeId]) : '터미널'
     useStore.getState().openLogTab(activeId, `${title} 로그`, res.text)
   }
 

@@ -20,7 +20,7 @@ beforeEach(async () => {
   vi.spyOn(api, 'sessionUse').mockResolvedValue({sessions: {
     '1': use(9), '2': use(20), '3': use(40, ['terminal']), '4': use(10, ['job'], 'python train.py'), '5': use(1), '6': use(100)}})
   useToasts.setState({toasts: []})
-  useStore.setState({connection: 'online', titles: {}, hiddenSessions: [], unreadCompletions: [], activeId: null, _viewerState: {},
+  useStore.setState({connection: 'online', progress:{}, hiddenSessions: [], unreadCompletions: [], activeId: null, _viewerState: {},
     sessions: Object.fromEntries(['1', '2', '3', '4', '5', '6'].map(id => [id, session(id, +id % 2 ? '/w/odd' : '/w/even')]))})
   host = document.createElement('div'); document.body.append(host); root = createRoot(host)
   await act(async () => root.render(createElement(SessionManager, {onClose: () => {}})))
