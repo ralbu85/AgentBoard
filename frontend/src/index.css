@@ -1182,6 +1182,7 @@ body {
   .cut-name.roomy, .cut-name.roomy > span { display: inline; white-space: normal; }
 }
 @media (max-width: 1799.98px) {
+  .cut-name wbr { display: none; }   /* it breaks a line even where white-space is pre */
   .name-line { display: flex; min-width: 0; }
   .name-line > .vtab-dirty { white-space: pre; }
   .name-line + small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
