@@ -1,8 +1,9 @@
 import {Fragment} from 'react'
 
 // What tells one file from the next, a version or a date, stands at the end of its
-// name, and there an ordinary cut (…) falls. Where there is room a name is shown
-// whole, on more lines (WholeName); on a single line its middle goes (CutName).
+// name, and there an ordinary cut (…) falls. On a single line its middle goes
+// instead (CutName); a list of files (FileName) shows names whole, on more lines,
+// where the screen is large, and on one line where it isn't (`.cut-name.roomy`).
 
 const segmenter = typeof Intl !== 'undefined' && 'Segmenter' in Intl
   ? new (Intl as unknown as {Segmenter: new (locale: string) => {segment(text: string): Iterable<{segment: string}>}}).Segmenter('ko') : null
@@ -24,10 +25,17 @@ export function nameParts(name: string): [string, string, string] {
   return [head.join(''), end.join(''), name.slice(split)]
 }
 
-export function CutName({name}: {name: string}) {
-  const [head, end, extension] = nameParts(name)
-  return <span className={`cut-name${end ? ' split' : ''}`}><span>{head}</span><span className="cut-end">{end}</span><span className="cut-extension">{extension}</span></span>
+export function CutName({name, roomy}: {name: string; roomy?: boolean}) {
+  const [head, end, extension] = nameParts(name), text = (part: string) => roomy ? <WholeName name={part} /> : part
+  return <span className={`cut-name${end ? ' split' : ''}${roomy ? ' roomy' : ''}`}><span>{text(head)}</span><span className="cut-end"><span>{text(end)}</span></span><span className="cut-extension">{extension}</span></span>
 }
+
+/** A name in a list of files. The styles alone decide how it stands, so a window made larger shows it whole at once. */
+export const FileName = ({name}: {name: string}) => <CutName name={name} roomy />
+
+/** Whether a name inside is short of its middle right now. */
+export const isCut = (element: HTMLElement) =>
+  Array.from(element.querySelectorAll<HTMLElement>('.cut-name > :first-child')).some(head => head.scrollWidth > head.clientWidth)
 
 /** The line may break after a _ - or . as well as where the browser would. */
 export const WholeName = ({name}: {name: string}) =>

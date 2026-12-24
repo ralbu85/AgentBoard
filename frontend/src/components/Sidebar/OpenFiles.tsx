@@ -2,7 +2,7 @@ import {useEffect, useRef, useState} from 'react'
 import {useClosedFiles} from '../../closedFiles'
 import {kindOfName, kindOfTab} from '../../fileKinds'
 import {useStore, viewerKey, type ViewerTab} from '../../store'
-import {WholeName} from '../FileName'
+import {FileName} from '../FileName'
 import {KindMark} from '../KindMark'
 import {fromWorkspace} from '../Terminal/fileNames'
 import {showBeside, useInView} from '../Viewer/inView'
@@ -16,9 +16,9 @@ const folderOf = (path: string, cwd: string) => fromWorkspace(path, cwd).split('
 export const closable = (tabs: ViewerTab[], activeId: string | null, inView: string[]) =>
   tabs.filter(tab => tab.type !== 'terminal' && !tab.dirty && tab.id !== activeId && !inView.includes(tab.id))
 
-/** The workspace's open files, down the side where there is room for all of them
- *  and their whole names: a pane's strip holds two or three. In the strip's order,
- *  so a file stays where it was; what the panes show is marked. */
+/** The workspace's open files, down the side where there is room for all of them:
+ *  a pane's strip holds two or three. In the strip's order, so a file stays where
+ *  it was; what the panes show is marked. */
 export function OpenFiles({onPick}: {onPick: () => void}) {
   const key = useStore(viewerKey), cwd = useStore(s => s.workspaceCwd) || ''
   const tabs = useStore(s => s._viewerState[key]?.tabs) || NO_TABS, activeId = useStore(s => s._viewerState[key]?.activeTabId) || null
@@ -43,7 +43,7 @@ export function OpenFiles({onPick}: {onPick: () => void}) {
         onMouseDown={event => { if (event.button === 1) event.preventDefault() }} onAuxClick={event => { if (event.button === 1) closeTab(tab.id) }}>
         <button className="open-file-name" aria-current={tab.id === activeId} data-tip={`${tab.name}\n${tab.path}`} onClick={() => { setActiveTab(tab.id); onPick() }}>
           <KindMark kind={kindOfTab(tab)} />
-          <span><WholeName name={tab.name} />{tab.dirty && <span className="vtab-dirty" aria-label="수정 중"> ●</span>}{twice(tab.name) && <small>{folderOf(tab.path, cwd) || '워크스페이스 폴더'}</small>}</span>
+          <span><span className="name-line"><FileName name={tab.name} />{tab.dirty && <span className="vtab-dirty" aria-label="수정 중"> ●</span>}</span>{twice(tab.name) && <small>{folderOf(tab.path, cwd) || '워크스페이스 폴더'}</small>}</span>
         </button>
         {!inView.includes(tab.id) && inView.length > 0 && <button className="open-file-act open-file-beside" title="지금 보는 것 옆에 나란히 보기" aria-label={`${tab.name} 옆에 보기`} onClick={() => showBeside(tab.id)}><WorkbenchIcon name="split-right" /></button>}
         <button className="open-file-act" title="닫기" aria-label={`${tab.name} 닫기`} onClick={() => closeTab(tab.id)}><WorkbenchIcon name="close" /></button>
@@ -62,7 +62,7 @@ export function ClosedFiles({onPick}: {onPick: () => void}) {
   return <div className="closed-files">
     <button className="open-files-fold" aria-expanded={open} onClick={() => setOpen(!open)}><span className={`tree-arrow ${open ? 'open' : ''}`}><WorkbenchIcon name="chevron-right" /></span>최근에 닫은 파일 <span>{closed.length}</span></button>
     {open && closed.map(file => <div className="open-file" key={file.path}><button className="open-file-name" data-tip={`${file.name}\n${file.path}`} onClick={() => void openPath(file.path, key).then(opened => { if (opened) onPick() })}>
-      <KindMark kind={kindOfName(file.name)} /><span><WholeName name={file.name} />{folderOf(file.path, cwd) && <small>{folderOf(file.path, cwd)}</small>}</span>
+      <KindMark kind={kindOfName(file.name)} /><span><span className="name-line"><FileName name={file.name} /></span>{folderOf(file.path, cwd) && <small>{folderOf(file.path, cwd)}</small>}</span>
     </button></div>)}
   </div>
 }

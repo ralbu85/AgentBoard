@@ -1,5 +1,5 @@
 import { KindMark } from '../KindMark'
-import { CutName, WholeName } from '../FileName'
+import { CutName, FileName } from '../FileName'
 import { kindOfTab } from '../../fileKinds'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
@@ -155,8 +155,8 @@ export function WorkspaceTabs({tabs, paneIds, activeId, onSelect, onClose, onDro
       </div>
       <div className="workspace-tabs-list">
         {filtered.map(t=>{const status=activity(t);return <div key={t.id} className={`workspace-tab-row ${t.id===activeId?'selected':''}`}>
-          <button className="workspace-tab-select" title={detail(t)} onClick={()=>{onSelect(t.id);setOpen(false)}} aria-current={t.id===activeId?'true':undefined}>
-            {icon(t)}<span className="workspace-tab-label"><span>{isFile(t)?<WholeName name={title(t)}/>:title(t)}{t.dirty&&<span className="vtab-dirty"> ● 수정 중</span>}</span><small>{[kinds[t.type],place(t)].filter(Boolean).join(' · ')}</small></span>
+          <button className="workspace-tab-select" data-tip={`${title(t)}\n${detail(t)}`} onClick={()=>{onSelect(t.id);setOpen(false)}} aria-current={t.id===activeId?'true':undefined}>
+            {icon(t)}<span className="workspace-tab-label"><span className={isFile(t)?'name-line':undefined}>{isFile(t)?<FileName name={title(t)}/>:title(t)}{t.dirty&&<span className="vtab-dirty"> ● 수정 중</span>}</span><small>{[kinds[t.type],place(t)].filter(Boolean).join(' · ')}</small></span>
             {status&&<SessionStatusBadge status={status} />}
             {t.id===activeId&&<span className="tab-selected-label">선택됨</span>}
           </button>

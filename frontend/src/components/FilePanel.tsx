@@ -1,5 +1,5 @@
 import { KindMark } from './KindMark'
-import { WholeName } from './FileName'
+import { FileName } from './FileName'
 import { WorkbenchIcon } from './WorkbenchIcon'
 import { kindOfName } from '../fileKinds'
 import { useState, useEffect, useRef, useCallback } from 'react'
@@ -55,10 +55,10 @@ function TreeDir({ dirPath, name, depth, onFileClick, refresh, bump, onUpload, d
   return (
     <>
       {depth > 0 && (
-        <div ref={row} className={`tree-row tree-dir${dropDir === dirPath ? ' drop-target' : ''}${shown ? ' shown' : ''}`} onAnimationEnd={() => setShown(false)} data-dir={dirPath} style={{ paddingLeft: depth * 12 + 4 }} onClick={toggle}>
+        <div ref={row} className={`tree-row tree-dir${dropDir === dirPath ? ' drop-target' : ''}${shown ? ' shown' : ''}`} onAnimationEnd={() => setShown(false)} data-dir={dirPath} data-tip={name} data-tip-cut style={{ paddingLeft: depth * 12 + 4 }} onClick={toggle}>
           <span className={`tree-arrow ${open ? 'open' : ''}`}><WorkbenchIcon name="chevron-right" /></span>
           <span className="tree-icon"><WorkbenchIcon name="folder" /></span>
-          <span className="tree-label"><span className="tree-name tree-dirname"><WholeName name={name}/></span></span>
+          <span className="tree-label"><span className="tree-name tree-dirname"><FileName name={name}/></span></span>
           <RowActions>
             <button title="이 폴더에 파일 올리기" aria-label="이 폴더에 파일 올리기" onClick={() => onUpload(dirPath)}><WorkbenchIcon name="upload" /></button>
             <button title="새 폴더" aria-label="새 폴더" onClick={() => doMkdir(dirPath, bump)}><WorkbenchIcon name="folder-plus" /></button>
@@ -73,12 +73,12 @@ function TreeDir({ dirPath, name, depth, onFileClick, refresh, bump, onUpload, d
           return <TreeDir key={entry.name} dirPath={full} name={entry.name} depth={depth + 1} onFileClick={onFileClick} refresh={refresh} bump={bump} onUpload={onUpload} dropDir={dropDir} />
         }
         return (
-          <div key={entry.name} className="tree-row tree-file" data-dir={dirPath} style={{ paddingLeft: (depth + 1) * 12 + 4 }}
+          <div key={entry.name} className="tree-row tree-file" data-dir={dirPath} data-tip={`${entry.name}\n${fmtSize(entry.size)}`} data-tip-cut style={{ paddingLeft: (depth + 1) * 12 + 4 }}
             onClick={() => onFileClick(full, entry)}>
             <span className="tree-arrow-space" />
             <KindMark kind={kindOfName(entry.name)}/>
-            {/* The size stands at the right of the first line; the lines after it have the whole width. */}
-            <span className="tree-label"><span className="tree-size">{fmtSize(entry.size)}</span><span className="tree-name"><WholeName name={entry.name}/></span></span>
+            {/* The size stands at the right of the first line, the lines after it have the whole width; a name on one line leaves it out where both don't fit. */}
+            <span className="tree-label"><span className="tree-size">{fmtSize(entry.size)}</span><span className="tree-name"><FileName name={entry.name}/></span></span>
             <RowActions>
               <button title="다운로드" aria-label="다운로드" onClick={() => downloadFile(full)}><WorkbenchIcon name="download" /></button>
               <button title="이름 변경" aria-label="이름 변경" onClick={() => doRename(full, entry.name, bump)}><WorkbenchIcon name="pencil" /></button>
