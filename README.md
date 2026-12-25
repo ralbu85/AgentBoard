@@ -62,7 +62,7 @@ Modern coding agents are most useful when they run for **minutes or hours**, not
 - **Just works on mobile.** Real touch scroll with momentum, no broken gestures, no pinch traps. Built and tuned on actual devices, not emulators.
 - **Knows what each agent is doing.** Each session shows an `idle` / `working` / `waiting` badge derived from its terminal output.
 - **Refuses to lose state.** Sessions live in `tmux` — they survive page reloads, server restarts, and flaky networks.
-- **Is honestly fast.** 80 ms screen refresh on the session you're looking at, 2 s on the rest. Adaptive, never wasteful.
+- **Is honestly fast.** 80 ms screen refresh on the session you're looking at, 1 s on the rest. Adaptive, never wasteful.
 
 ## Built for these moments
 
@@ -80,7 +80,7 @@ Modern coding agents are most useful when they run for **minutes or hours**, not
 | **Mobile-first UI** | Custom touch handlers — momentum scroll, scroll-to-bottom, on-screen keys (PgUp/PgDn, ⌫), keyboard-friendly input |
 | **Live state detection** | Per-session badges: `idle`, `working`, `waiting-for-input` |
 | **Push notifications** | Web Push fires an OS notification when a session goes `waiting` or `completed` — even on iOS (installed PWA) |
-| **Adaptive polling** | 80 ms on the active session, 2 s on background sessions |
+| **Adaptive polling** | 80 ms on the active session, 1 s on background sessions |
 | **File browser & editor** | CodeMirror 6 for 40+ languages in the app's own colours: completion, multiple cursors, the file's own indentation and encoding (UTF-8, UTF-16, CP949), one-click formatting for Python and JSON, an outline for LaTeX and Markdown, plus a git-diff view |
 | **See what an agent changed** | When an agent rewrites a Markdown, LaTeX, code or Word file you have open, its new lines and words are marked where you read, with what they replaced shown beside them. In Word the marks are drawn over the pages, never written into the document. Each new request starts them again, so you see what that answer changed. Step through them, put one back, or mark them all as seen |
 | **Office files, tables & media** | Open a Hangul, Word, Excel or PowerPoint file and edit it right in the tab, Google Docs style: Hangul (.hwp, .hwpx) in rhwp, the engine and editor IeumOffice uses; Word, Excel and PowerPoint in BetterOffice's editors. Edits save themselves, an agent's rewrite loads in, and the original is kept before the first save. Old formats (.doc, .ppt, .xls) open read-only; CSV is a table; audio and video play; anything else offers a download instead of opening as garbage |

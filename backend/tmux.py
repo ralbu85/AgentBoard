@@ -31,7 +31,7 @@ def exactly(session_name: str) -> str:
 
 
 async def tmux_run(args: list[str], timeout: float = TMUX_TIMEOUT, *,
-                   input_data: bytes | None = None, check: bool = False) -> str:
+                   input_data: bytes | None = None, check: bool = False, partial: bool = False) -> str:
     proc = await asyncio.create_subprocess_exec(
         "tmux", *args,
         stdin=asyncio.subprocess.PIPE if input_data is not None else asyncio.subprocess.DEVNULL,
@@ -42,7 +42,7 @@ async def tmux_run(args: list[str], timeout: float = TMUX_TIMEOUT, *,
         stdout, _ = await asyncio.wait_for(proc.communicate(input_data), timeout=timeout)
         if check and proc.returncode != 0:
             raise TmuxInputError('터미널에 입력을 전달하지 못했습니다. 연결 상태를 확인해 주세요.')
-        return stdout.decode("utf-8", errors="replace") if proc.returncode == 0 else ""
+        return stdout.decode("utf-8", errors="replace") if partial or proc.returncode == 0 else ""
     except asyncio.TimeoutError:
         try:
             proc.kill()
@@ -78,10 +78,26 @@ async def capture_pane(session_name: str, lines: int = 50, ansi: bool = True,
 
 
 # Separates capture text from the cursor line in capture_with_cursor's chained
-# output. Pane content never contains C0 controls (tmux stores printable cells).
+# output, and one pane's rows from the next one's in `tails`. Pane content never contains C0 controls (tmux stores printable cells).
 _CURSOR_SENTINEL = "\x01"
 _JOINED_SENTINEL = "\x02\n"
 _ANSI_CAPTURE = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]|\x1b[()][0-2A-Z]')
+
+
+async def tails(names: list[str], lines: int = 20) -> dict[str, str]:
+    """What `capture_pane` gives for each of many sessions, by name: one tmux command for
+    40 of them (tmux takes 16 KB of arguments). It stops at a session that is gone, which
+    is left out, and goes on after it."""
+    rows: dict[str, str] = {}
+    while names:
+        some, args = names[:40], []
+        for session_name in some:
+            args += ["capture-pane", "-t", exactly(session_name), "-p", "-S", f"-{lines}", "-e", ";",
+                     "display-message", "-t", exactly(session_name), "-p", _CURSOR_SENTINEL, ";"]
+        found = (await tmux_run(args[:-1], partial=True)).split(_CURSOR_SENTINEL + "\n")[:-1]
+        rows.update(zip(some, found))
+        names = names[len(found) + (len(found) < len(some)):]
+    return rows
 
 
 def _with_soft_wraps(body: str, joined: str, cols: int) -> FrameText:
@@ -203,11 +219,20 @@ def clean_pane_title(title: str) -> str:
     return title.strip()[:256]
 
 
+_INFO = "#{pane_current_path}|#{pane_current_command}|#{session_created}|#{pane_pid}|#{alternate_on}|#{pane_title}"
+
+
 async def display_info(session_name: str) -> dict:
-    raw = await tmux_run([
-        "display-message", "-t", exactly(session_name), "-p",
-        "#{pane_current_path}|#{pane_current_command}|#{session_created}|#{pane_pid}|#{alternate_on}|#{pane_title}"
-    ])
+    return _info(await tmux_run(["display-message", "-t", exactly(session_name), "-p", _INFO]))
+
+
+async def every_info() -> dict[str, dict]:
+    """`display_info` of every live session, by name, in one tmux command. Nothing: the server is down."""
+    raw = await tmux_run(["list-sessions", "-F", "#{session_name}|" + _INFO])
+    return {name: _info(info) for name, _, info in (line.partition("|") for line in raw.split("\n")) if info}
+
+
+def _info(raw: str) -> dict:
     parts = raw.strip().split("|", 5)
     process = parts[1] if len(parts) > 1 else ""
     return {

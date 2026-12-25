@@ -9,7 +9,7 @@ Under it: a browser dashboard for AI agents in tmux sessions, on one machine or 
 **Backend**: FastAPI + uvicorn (Python 3.12)
 **Frontend**: React 19 + xterm.js 5.5 + Zustand + Vite + CodeMirror 6
 **Proxy**: nginx on port 12019 → backend on port 3002
-**Terminal**: tmux sessions, capture-pane polling (80 ms active, 2 s background)
+**Terminal**: tmux sessions, capture-pane polling (80 ms active, 1 s background)
 
 ### Multi-machine (Hub + Agent)
 AgentBoard aggregates tmux sessions from several PCs in one dashboard. The existing
@@ -134,7 +134,7 @@ cd frontend && npm run dev
 - `writeStream` (pipe-pane FIFO) — **disabled on client** because raw escape sequences destroy scrollback
 - `writeSnapshot` (capture-pane -S -2000) — one-time on session switch, **applied atomically** (single `terminal.write` of full payload)
 - When user scrolls up: writeScreen still runs but **preserves scroll position** via saved scrollTop
-- Adaptive cadence: active session = 80 ms, background sessions = 2 s
+- Adaptive cadence: active session = 80 ms, background sessions = 1 s, all of them in two tmux commands
 
 ### Mobile (CRITICAL)
 - Mobile uses a native text/scroll document; desktop retains xterm.
@@ -190,7 +190,7 @@ cd frontend && npm run dev
 - **Repair history a resize already damaged on display, not in tmux.** `fitHistoryTables` (desktop) and `reflowFrame` (phone, narrow panes) rejoin soft-wrapped box tables, cut the redraw seam (`splitRedrawSeam`) and rejoin rows broken at the old width (`brokenTableRows`). `tmux._with_soft_wraps` must accept a wide glyph pushed off the last column and an empty continuation row, or every wrap in the frame is lost.
 - **Keep re-wrapping cheap; it runs on every snapshot.** Parse each SGR sequence once, don't split rows that fit, keep 5000 wrapped rows (`wrapText`).
 - **Claim the new-session width from recent input, never from `document.hasFocus()` or heartbeats.** A browser left open elsewhere still reports focus, and two machines fought every 5 s. A claim sets only the width new sessions start at.
-- **Check liveness with one `list-sessions`, not a `has-session` per session.** An empty set means the server is down.
+- **Read every session in one tmux command, never a command for each (`tmux.every_info`, `tmux.tails`).** Two for each of 20 sessions were 40 processes a second and most of the server's CPU (304 ms a round against 20). An empty `every_info` means the server is down; tmux stops a command line at a session that is gone, and `tails` goes on after it.
 - **Name a tmux session exactly (`tmux.exactly`, `=term-4:`).** A bare `-t term-4` also finds the only session that starts with it: with `term-4` gone, its keys were typed into `term-48`, and ending it ended `term-48` (tried on tmux 3.0a).
 
 ### Conversation view (대화) and the terminal's bottom — [how each was found](docs/pitfalls/conversation.md)
@@ -377,7 +377,7 @@ cd frontend && npm run dev
   `finally` no-ops via a conn-identity guard (`registry.get(host) is conn`).
 - **Resume `active` on agent reconnect.** The agent starts with empty active state, so
   the hub replays `active` (with each viewer's `wsId`) for sessions in `_ws_remote` —
-  else remote terminals silently drop to 2 s background polling after every blip.
+  else remote terminals silently drop to 1 s background polling after every blip.
 - **Key remote `active` by the browser's `wsId`.** The agent tracks viewers per hub
   ws_id; without it, multiple browsers viewing one host collapse onto one poll slot.
 - **Mirror remote progress + cap the mirror.** `AgentConn.progress` feeds late-joiner

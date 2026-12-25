@@ -499,21 +499,27 @@ def _background_stability(samples: dict, id: str, output: str, now: float) -> fl
 
 
 async def _poll_background():
+    from .sessions import store
     samples: dict[str, tuple[str, float]] = {}
     while True:
         await asyncio.sleep(BG_POLL_MS / 1000)
-        from .sessions import store
-        # ONE list-sessions subprocess instead of a per-session `has-session`
-        # fork (N sessions = N forks every cycle). Empty result == server down
-        # == every session dead, matching is_alive's semantics.
-        alive_names = {ts["sessionName"] for ts in await tmux.list_sessions()}
+        # Taken before tmux is asked: a session started meanwhile isn't in its answer.
+        sessions = [(id, s) for id, s in store.sessions.items() if s.status != "stopped"]
+        # Two tmux commands for them all. Two for each took most of the server's time
+        # (tmux.tails): 304 ms of CPU a round for 20 sessions, against 20.
+        try:
+            live = await tmux.every_info()
+            tails = await tmux.tails([s.session_name for id, s in sessions
+                                      if s.session_name in live and id not in get_active_session_ids()])
+        except OSError as e:
+            log.warning("sessions could not be read: %s", e)
+            continue
         for stale in samples.keys() - store.sessions.keys():
             samples.pop(stale, None)
-        for id, s in list(store.sessions.items()):
-            if s.status == "stopped":
+        for id, s in sessions:
+            if store.sessions.get(id) is not s:
                 continue
-
-            if s.session_name not in alive_names:
+            if s.session_name not in live:
                 if s.status != "completed":
                     s.status = "completed"
                     s.ai_state = None
@@ -525,39 +531,15 @@ async def _poll_background():
                     ended.let_go(store, broadcast, s, s.conversation)
                 continue
 
-            if id in get_active_session_ids():
-                samples.pop(id, None)
-                continue
-
             try:
-                info, tail = await asyncio.gather(
-                    tmux.display_info(s.session_name),
-                    tmux.capture_pane(s.session_name, lines=20),
-                )
-                _update_info(id, s, info)
-                stable_for = _background_stability(samples, id, tail, _time.monotonic())
-                _detect_state(id, s, tail, stable_for)
+                _update_info(id, s, live[s.session_name])
+                if id in get_active_session_ids():   # its state is `_poll_active`'s
+                    samples.pop(id, None)
+                elif s.session_name in tails:
+                    tail = tails[s.session_name]
+                    _detect_state(id, s, tail, _background_stability(samples, id, tail, _time.monotonic()))
             except Exception as e:
                 log.debug("background poll failed for %s: %s", s.session_name, e)
-
-
-async def _poll_active_info():
-    while True:
-        await asyncio.sleep(2)
-        active_ids = get_active_session_ids()
-        if not active_ids:
-            continue
-        from .sessions import store
-        for sid in active_ids:
-            s = store.get(sid)
-            if not s or s.status in ("stopped", "completed"):
-                continue
-            try:
-                info = await tmux.display_info(s.session_name)
-                _update_info(sid, s, info)
-                # State detection already handled by _poll_active — skip here
-            except Exception as e:
-                log.debug("active info poll failed for %s: %s", s.session_name, e)
 
 
 # ── Helpers ──
@@ -645,7 +627,6 @@ def start_polling():
     from .task_titles import poll as poll_task_titles
     _bg_tasks.append(asyncio.create_task(_poll_active()))
     _bg_tasks.append(asyncio.create_task(_poll_background()))
-    _bg_tasks.append(asyncio.create_task(_poll_active_info()))
     _bg_tasks.append(asyncio.create_task(poll_task_titles()))
 
 

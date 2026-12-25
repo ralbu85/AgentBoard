@@ -91,7 +91,7 @@ def test_a_shell_left_by_hand_goes_too_but_not_on_one_failed_look(app, monkeypat
         if len(rounds) == 3: app.alive.clear()   # `exit`, after one look that found nothing
         if len(rounds) > 5: raise asyncio.CancelledError
     monkeypatch.setattr(streamer.asyncio, 'sleep', sleep)
-    monkeypatch.setattr(streamer.tmux, 'list_sessions', AsyncMock(return_value=[]))
+    monkeypatch.setattr(streamer.tmux, 'every_info', AsyncMock(return_value={}))
     monkeypatch.setattr(sessions, 'store', app.store)
     seen = []
     real = ended.let_go

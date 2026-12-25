@@ -132,3 +132,50 @@ def test_real_tmux_session_keeps_the_width_it_started_at(isolated_tmux, monkeypa
         assert await tmux.pane_size(before.session_name) == (80, 40)
         assert await tmux.pane_size(after.session_name) == (168, 40)
 
+
+
+def test_every_session_is_read_at_once_as_it_is_alone(isolated_tmux, monkeypatch):
+    names = [f'term-{n}' for n in range(1, 44)]   # more than one command line takes
+    async def scenario():
+        for name in names:
+            await tmux.tmux_run(['new-session', '-d', '-s', name, '-x', '60', '-y', '5', f"printf '\\033[31m{name} 진행\\033[0m\\n'; exec sleep 60"], check=True)
+        for _ in range(100):
+            alone = {name: await tmux.capture_pane(name, lines=20) for name in names[-2:]}
+            if all('진행' in text for text in alone.values()):
+                break
+            await asyncio.sleep(.02)
+        await tmux.tmux_run(['select-pane', '-t', '=term-2:', '-T', '표 | 정리'], check=True)
+        alone = {name: await tmux.capture_pane(name, lines=20) for name in names}
+        # One that is gone is left out, first, last or between, and takes no other with it: `term-4` is not `term-43`.
+        assert await tmux.tails(['gone', *names[:9], 'term', *names[9:], 'also-gone']) == alone
+        info = await tmux.every_info()
+        assert info == {name: await tmux.display_info(name) for name in names} and info['term-2']['auto_title'] == '표 | 정리'
+
+        # A round of the background loop costs two commands, however many sessions there are.
+        store = sessions.SessionStore()
+        for name in names[:30]:
+            store.sessions[name[5:]] = sessions.Session(id=name[5:], session_name=name, cwd='/', cmd='sleep')
+        ran, real, events = [], tmux.tmux_run, []
+        async def counted(args, *rest, **options):
+            ran.append(args[0]); return await real(args, *rest, **options)
+        async def once(_, rounds=[]):
+            rounds.append(1)
+            if len(rounds) > 1: raise asyncio.CancelledError
+        monkeypatch.setattr(tmux, 'tmux_run', counted)
+        monkeypatch.setattr(sessions, 'store', store)
+        monkeypatch.setattr(streamer, 'broadcast', events.append)
+        monkeypatch.setattr(streamer, 'get_active_session_ids', lambda: {'3'})
+        monkeypatch.setattr(streamer.asyncio, 'sleep', once)
+        with pytest.raises(asyncio.CancelledError):
+            await streamer._poll_background()
+        assert ran == ['list-sessions', 'capture-pane']
+        assert {s.process for s in store.all()} == {'sleep'} and store.get('2').auto_title == '표 | 정리'
+        # The one in view is told of here too, but its state is read where it is polled.
+        assert {s.id for s in store.all() if s.ai_state is None} == {'3'}
+        assert await tmux.every_info() and not await tmux.tails([])
+    asyncio.run(scenario())
+    subprocess.run(['tmux', '-S', str(isolated_tmux/'socket'), 'kill-server'], capture_output=True)
+
+
+def test_no_server_is_no_session(isolated_tmux):
+    assert asyncio.run(tmux.every_info()) == {} and asyncio.run(tmux.tails(['term-1', 'term-2'])) == {}
