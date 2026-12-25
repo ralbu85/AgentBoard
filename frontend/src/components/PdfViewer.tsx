@@ -11,6 +11,7 @@ import { MemoChatButton } from './Viewer/memoChat'
 import { useStore, viewerKey } from '../store'
 import { useFileChanges } from './Viewer/docSync'
 import { IconTool, PageControl, ZoomControl } from './Viewer/ToolbarControls'
+import { canScroll, usePageKeys, useTakeKeys } from './Viewer/pageKeys'
 import { WorkbenchIcon } from './WorkbenchIcon'
 import { downloadFile } from '../transfers'
 
@@ -311,6 +312,18 @@ export function PdfViewer({ url, path, viewState, onViewChange, onPick, show, on
     currentRef.current = page; setCurrentPage(page)
     rememberRef.current()
   }, [])
+
+  // ← → turn the page, once a zoomed page has no more to show that way; ↑ ↓ scroll,
+  // and turn it too where a page (a slide) shows whole.
+  useTakeKeys(containerRef, () => containerRef.current?.focus({preventScroll: true}))
+  usePageKeys(containerRef, (by, upright) => {
+    const container = containerRef.current, to = currentRef.current + by
+    const page = container?.querySelector<HTMLElement>(`[data-page="${currentRef.current}"]`)
+    if (!container || !page || to < 1 || to > pagesRef.current.length) return false
+    if (upright ? page.offsetHeight > container.clientHeight : canScroll(container, by, false)) return false
+    goTo(to)
+    return true
+  })
 
   // Restore an anchor inside the page, not just the page's top edge. The ratio
   // remains valid after zoom, column resizing and switching workspaces. A zoom

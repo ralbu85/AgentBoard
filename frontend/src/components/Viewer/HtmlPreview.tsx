@@ -7,6 +7,7 @@ import type {DocEdit} from './DocSurface'
 import type {PreviewRestore} from './htmlPreviewRuntime'
 import type {PreviewFiles, PreviewOp} from './htmlSource'
 import {quietJson} from './docSync'
+import {useTakeKeys} from './pageKeys'
 import {writeClipboard} from '../Terminal/clipboard'
 import {WorkbenchIcon} from '../WorkbenchIcon'
 
@@ -110,27 +111,12 @@ export function HtmlPreview({content, path, local = false, doc, slot, onOpenFile
   // Turning editing off commits an open block inside the page.
   useEffect(() => { reply({t: 'mode', edit: editing}) }, [editing])
 
-  // A clicked tab keeps the focus, and the tab bar takes ← → Home End for
-  // itself: a deck opened from its tab switched tabs instead of slides. The page
-  // takes the keys when its tab was clicked (clicked again, or just opened), and
-  // keeps them through its reloads. A tab reached with the keyboard (it shows
-  // its focus ring) keeps them, so the tab bar can still be walked.
-  const takeKeys = () => {
-    const frame = iframe.current, focused = document.activeElement
-    const pane = frame?.closest('.leaf-pane')
-    if (!frame || !pane || !(focused instanceof HTMLElement)) return
-    if (focused === frame || pane.contains(focused) && focused.matches('[role=tab][aria-selected=true]:not(:focus-visible)')) {
-      frame.focus({preventScroll: true})
-      frame.contentWindow?.focus()
-    }
-  }
-  useEffect(() => {
-    const pane = iframe.current?.closest('.leaf-pane')
-    if (!pane) return
-    const focused = (e: Event) => { if (e.target instanceof Element && e.target.getAttribute('role') === 'tab') takeKeys() }
-    pane.addEventListener('focusin', focused)
-    return () => pane.removeEventListener('focusin', focused)
-  }, [lib])
+  // The page takes the keys (a deck's ← →) when it shows or its tab is clicked, and
+  // keeps them through its reloads.
+  const takeKeys = useTakeKeys(iframe, () => {
+    iframe.current?.focus({preventScroll: true})
+    iframe.current?.contentWindow?.focus()
+  }, lib)
 
   const handlers = useRef<(m: Record<string, unknown>) => void>(() => {})
   handlers.current = m => {

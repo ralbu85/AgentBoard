@@ -6,6 +6,7 @@ import '@betteroffice/docx-react/styles.css'
 import ko from '@betteroffice/docx-i18n/ko'
 import {useToasts} from '../../toasts'
 import type {OfficePaneProps} from './OfficeEditor'
+import {usePageKeys, useTakeKeys} from './pageKeys'
 import {clearChanges, noteOutside, useChanges, WAS_FOLDED, type Change} from './changeMarks'
 import {ChangeNav, stepChange} from './DocSurface'
 import {changeAtPlace, changeParagraph, docxText, inBody, markRange, marksOf, revertSteps, type DocxMark, type DocxText} from './docxChanges'
@@ -200,6 +201,16 @@ export default function DocxPane(props: OfficePaneProps) {
     }
   }
 
+  // While reading, ← → turn the pages (its caret, left by a click, would take them); ↑ ↓ stay the document's.
+  const pane = useRef<HTMLDivElement>(null)
+  useTakeKeys(pane, () => { if (latest.current.readOnly) pane.current?.focus({preventScroll: true}) })
+  usePageKeys(pane, (by, upright) => {
+    const view = api.current, to = view ? view.getCurrentPage() + by : 0
+    if (!view || !readOnly || upright || to < 1 || to > view.getTotalPages()) return false
+    view.scrollToPage(to)
+    return true
+  }, {first: true})
+
   const editor = useMemo(() => <DocxEditor documentBuffer={bytes} documentName={name} readOnly={readOnly} mode={readOnly ? 'viewing' : 'editing'}
     i18n={ko} showRuler={false} downloadOnSave={false} plugins={[plugin]}
     onSaveRequest={() => { latest.current.onSaveKey(); return false }}
@@ -223,7 +234,7 @@ export default function DocxPane(props: OfficePaneProps) {
       else toast(`워드 편집기: ${error.message}`)
     }}/>, [bytes, name, readOnly, plugin])
 
-  return <div className="docx-pane">
+  return <div ref={pane} tabIndex={-1} className="docx-pane">
     {toolbar && createPortal(<ChangeNav count={changes.length} at={at} onStep={show} onClear={() => clearChanges(marksKey)}/>, toolbar)}
     {at >= 0 && changes[at] && <ChangeWas key={at} change={changes[at]} n={at + 1} onClose={() => setAt(-1)}
       onRevert={readOnly ? undefined : () => void revert(at)}/>}

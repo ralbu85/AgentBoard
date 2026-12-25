@@ -22,7 +22,7 @@ export function PageControl({page, count, onGo}: {page: number; count: number; o
   const [draft, setDraft] = useState<string | null>(null)
   const cancelled = useRef(false)
   return <span className="doc-group" role="group" aria-label="페이지">
-    <IconTool icon="chevron-left" label="이전 페이지" disabled={page <= 1} onClick={() => onGo(page - 1)}/>
+    <IconTool icon="chevron-left" label="이전 페이지" title="이전 페이지 (←)" disabled={page <= 1} onClick={() => onGo(page - 1)}/>
     <input className="doc-page-input" inputMode="numeric" aria-label={`페이지 (전체 ${count})`} value={draft ?? String(page)}
       style={{width: `${String(count).length + 1.6}ch`}}
       onFocus={e => e.currentTarget.select()}
@@ -36,6 +36,6 @@ export function PageControl({page, count, onGo}: {page: number; count: number; o
         cancelled.current = false; setDraft(null)
       }}/>
     <span className="doc-page-count">/ {count}</span>
-    <IconTool icon="chevron-right" label="다음 페이지" disabled={page >= count} onClick={() => onGo(page + 1)}/>
+    <IconTool icon="chevron-right" label="다음 페이지" title="다음 페이지 (→)" disabled={page >= count} onClick={() => onGo(page + 1)}/>
   </span>
 }

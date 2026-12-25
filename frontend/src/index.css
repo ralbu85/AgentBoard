@@ -2654,9 +2654,10 @@ body.resizing-doc .leaf-pane iframe { pointer-events:none; }
 .md-rendered .md-removed-above { box-shadow:0 -5px 0 -3px var(--change-gone); }
 .doc-changes-count { padding:0 2px; color:var(--change); font-size:var(--fs-xs); font-variant-numeric:tabular-nums; white-space:nowrap; }
 /* A Word document (officeDocx): the same marks drawn over its pages in the editor's overlay layer, never into the document; what a chosen change replaced in a strip above. */
-.docx-pane { display:flex; flex-direction:column; min-height:0; }
+.docx-pane, .pptx-pane { display:flex; flex-direction:column; min-height:0; outline:none; }
 .docx-pane-editor { flex:1; min-height:0; display:flex; flex-direction:column; }
-.docx-pane-editor > * { flex:1; min-height:0; }
+.docx-pane-editor > *, .pptx-pane > * { flex:1; min-height:0; }
+.pptx-pane [role=application] { outline:none; }
 .cm-change-was.docx-was { flex:none; max-height:40%; overflow:auto; margin:0; border-bottom:1px solid var(--line); }
 .docx-changed-line, .docx-changed-word, .docx-changed-bar, .docx-gone { position:absolute; pointer-events:none; }
 .docx-changed-line { background:var(--change-paper); mix-blend-mode:multiply; border-radius:2px; }
@@ -2676,7 +2677,7 @@ body.resizing-doc .leaf-pane iframe { pointer-events:none; }
 .pdf-pages.drawing .pdf-page { cursor:crosshair; touch-action:none; user-select:none; -webkit-user-select:none; }
 .pdf-pages.drawing .textLayer { pointer-events:none; }
 /* The pages take the keyboard on a click (Ctrl+F, PgUp/PgDn), without a ring. */
-.pdf-pages:focus { outline:none; }
+.pdf-pages:focus, .hwp-pages:focus { outline:none; }
 /* A PDF's links (contents, \ref, \cite, web addresses) over its text; a ▭ drawing passes through them. */
 .pdf-links { position:absolute; inset:0; z-index:2; pointer-events:none; }
 .pdf-link { position:absolute; pointer-events:auto; border-radius:var(--radius-xs); cursor:pointer; }

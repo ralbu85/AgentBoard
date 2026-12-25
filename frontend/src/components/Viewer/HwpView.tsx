@@ -4,6 +4,7 @@ import DOMPurify from 'dompurify'
 import type {ViewerTab} from '../../store'
 import {kindOfTab} from '../../fileKinds'
 import {KindMark} from '../KindMark'
+import {canScroll, usePageKeys, useTakeKeys} from './pageKeys'
 import {IconTool, PageControl, ZoomControl} from './ToolbarControls'
 import {DocumentBanner, ModeSwitch, SaveBadge, useDocMode, type DocMode} from './DocSurface'
 import {useDocumentFile} from './documentFile'
@@ -146,9 +147,14 @@ function HwpPages({bytes, slot, onReload, other}: {bytes: Uint8Array; slot: HTML
   const ready = doc && 'hwp' in doc ? doc : null
   const widest = ready ? Math.max(...ready.pages.map(p => p.w)) : 1
   const scale = Math.max(0.1, (width - 32) / widest) * zoom
+  // A page gone to stays the current one while the view is where the jump left it,
+  // even when its top can't come up (the last pages).
+  const jumped = useRef<number | null>(null)
   const onScroll = () => {
     const el = scroller.current
     if (!el || !ready) return
+    if (jumped.current !== null && Math.abs(el.scrollTop - jumped.current) < 1) return
+    jumped.current = null
     const top = el.getBoundingClientRect().top + el.clientHeight * 0.3
     const shown = [...el.querySelectorAll<HTMLElement>('.hwp-page')]
     let at = 0
@@ -156,10 +162,24 @@ function HwpPages({bytes, slot, onReload, other}: {bytes: Uint8Array; slot: HTML
     // At the end the last page is current, however short it is.
     setPage((el.scrollTop + el.clientHeight >= el.scrollHeight - 2 ? shown.length - 1 : at) + 1)
   }
-  const goTo = (n: number) => {
-    const target = scroller.current?.querySelectorAll<HTMLElement>('.hwp-page')[Math.min(Math.max(n, 1), ready?.pages.length || 1) - 1]
-    target?.scrollIntoView({block: 'start'})
+  const goTo = (value: number) => {
+    const el = scroller.current, n = Math.min(Math.max(value, 1), ready?.pages.length || 1)
+    const target = el?.querySelectorAll<HTMLElement>('.hwp-page')[n - 1]
+    if (!el || !target) return
+    target.scrollIntoView({block: 'start'})
+    jumped.current = el.scrollTop
+    setPage(n)
   }
+  // The arrows turn pages as in the PDF viewer.
+  useTakeKeys(scroller, () => scroller.current?.focus({preventScroll: true}), !!ready)
+  usePageKeys(scroller, (by, upright) => {
+    const el = scroller.current, now = Math.min(page, ready?.pages.length || 1), to = now + by
+    const shown = el?.querySelectorAll<HTMLElement>('.hwp-page')[now - 1]
+    if (!el || !shown || to < 1 || to > (ready?.pages.length || 1)) return false
+    if (upright ? shown.offsetHeight > el.clientHeight : canScroll(el, by, false)) return false
+    goTo(to)
+    return true
+  })
 
   return <>
     {slot && ready && createPortal(<>
@@ -173,7 +193,7 @@ function HwpPages({bytes, slot, onReload, other}: {bytes: Uint8Array; slot: HTML
         <p>{doc.error}</p>
         {other && <button className="btn" onClick={other}>LibreOffice로 열어 보기</button>}
       </div>
-      : <div ref={scroller} className="hwp-pages" onScroll={onScroll}>
+      : <div ref={scroller} tabIndex={-1} className="hwp-pages" onScroll={onScroll}>
         {width > 0 && doc.pages.map((p, i) => <HwpPage key={`${doc.prefix}${i}`} hwp={doc.hwp} index={i} prefix={`${doc.prefix}p${i}-`} w={p.w * scale} h={p.h * scale} root={scroller} queue={queue}/>)}
       </div>}
   </>
