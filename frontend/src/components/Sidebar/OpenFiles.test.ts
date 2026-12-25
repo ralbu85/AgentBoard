@@ -3,6 +3,7 @@ import {createRoot, type Root} from 'react-dom/client'
 import {afterEach, beforeEach, expect, it, vi} from 'vitest'
 import {useStore, type ViewerTab} from '../../store'
 import {useInView} from '../Viewer/inView'
+import {ExplorerColumn} from './ExplorerColumn'
 import {OpenFiles} from './OpenFiles'
 
 const KEY = JSON.stringify(['local', '/w'])
@@ -37,4 +38,14 @@ it('closes what no pane shows, keeps unsaved work and sessions, and opens a clos
   await act(async () => host.querySelectorAll<HTMLButtonElement>('.closed-files .open-file-name')[1].click())
   expect(open()).toContain('/w/b/보고서.pdf')
   expect(host.querySelectorAll('.closed-files .open-file')).toHaveLength(1)
+})
+
+it('hides the whole column from its top, whatever is listed in it', async () => {
+  const onClose = vi.fn()
+  await act(async () => root.render(createElement(ExplorerColumn, {width: 280, onClose})))
+  expect(host.querySelector('button')!.getAttribute('aria-label')).toBe('파일 칸 숨기기')   // before the open files
+  await press('파일 칸 숨기기')
+  expect(onClose).toHaveBeenCalledOnce()
+  act(() => useStore.setState({workspaceHost: 'office'}))   // another machine's files aren't shown, but it hides all the same
+  expect(host.querySelector('button')!.getAttribute('aria-label')).toBe('파일 칸 숨기기')
 })

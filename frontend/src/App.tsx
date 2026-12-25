@@ -25,13 +25,19 @@ function useWidth(column: string, initial: number) {
   return [width, setWidth] as const
 }
 
+const EXPLORER_HIDDEN = 'agentboard.explorer.hidden'
+
 export function App() {
   const [authed, setAuthed] = useState<boolean | null>(null)
   const [loadingMsg, setLoadingMsg] = useState('Connecting...')
   const [sidebarOpen, setSidebarOpen] = useState(window.innerWidth > 768)
   const [sidebarWidth, setSidebarWidth] = useWidth('sidebar', 280)
   const [explorerWidth, setExplorerWidth] = useWidth('explorer', 280)
-  const [explorerOpen, setExplorerOpen] = useState(isDesktop)
+  const [explorerOpen, setExplorerOpen] = useState(() => isDesktop() && !localStorage.getItem(EXPLORER_HIDDEN))
+  const showExplorer = (show: boolean) => {   // on a desktop it stays as it was left
+    localStorage.setItem(EXPLORER_HIDDEN, show ? '' : '1')
+    setExplorerOpen(show)
+  }
   const [desktop, setDesktop] = useState(isDesktop)
   const workspaceKey = useStore(viewerKey)
   useEffect(() => {
@@ -208,7 +214,7 @@ export function App() {
           />
         )}
         {desktop && (explorerOpen ? <>
-          <ExplorerColumn width={explorerWidth} onClose={() => setExplorerOpen(false)} />
+          <ExplorerColumn width={explorerWidth} onClose={() => showExplorer(false)} />
           <div className="sidebar-resizer" title="파일 탐색기 너비 조절" onMouseDown={e => {
             e.preventDefault()
             const startX = e.clientX, startW = explorerWidth
@@ -217,7 +223,7 @@ export function App() {
             document.body.style.cursor = 'col-resize'
             document.addEventListener('mousemove', move); document.addEventListener('mouseup', up)
           }} />
-        </> : <button className="explorer-reopen" onClick={() => setExplorerOpen(true)} title="파일 탐색기 열기"><WorkbenchIcon name="folder" />파일</button>)}
+        </> : <button className="explorer-reopen" onClick={() => showExplorer(true)} title="파일 칸 보이기"><WorkbenchIcon name="folder" />파일</button>)}
         {!desktop && <>
           <button className="mobile-files-toggle" onClick={() => setExplorerOpen(v => !v)}>파일</button>
           {explorerOpen && <ExplorerColumn width={Math.min(320, window.innerWidth - 40)} onClose={() => setExplorerOpen(false)} />}

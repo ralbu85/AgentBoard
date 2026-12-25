@@ -260,7 +260,7 @@ export function FilePanel({ initialPath, onClose }: Props) {
         <button className="fv-btn" onClick={newFile} title="새 파일" aria-label="새 파일"><WorkbenchIcon name="file-plus" /></button>
         <button className="fv-btn file-newfolder-btn" onClick={() => doMkdir(initialPath, bump)} title="새 폴더" aria-label="새 폴더"><WorkbenchIcon name="folder-plus" /></button>
         <button className="fv-btn file-upload-btn" onClick={() => pick(initialPath)} title="이 워크스페이스 폴더에 파일 올리기 (폴더에 바로 올리려면 폴더 줄의 올리기 단추, 또는 파일을 그 폴더에 끌어다 놓기)" aria-label="파일 올리기"><WorkbenchIcon name="upload" /></button>
-        <button className="fv-btn" onClick={onClose} title="닫기" aria-label="파일 탐색기 닫기"><WorkbenchIcon name="close" /></button>
+        <button className="fv-btn fp-close" onClick={onClose} title="닫기" aria-label="파일 탐색기 닫기"><WorkbenchIcon name="close" /></button>
         <input ref={fileInputRef} type="file" multiple style={{ display: 'none' }} onChange={handleUpload} />
       </div>
       {dropDir && <div className="fp-drop-overlay">놓으면 「{dropDir.split('/').filter(Boolean).pop() || dropDir}」 폴더에 올립니다</div>}
