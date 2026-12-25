@@ -7,12 +7,14 @@ import {expect, it, vi} from 'vitest'
 const editor = vi.hoisted(() => ({plugin: null as any, went: [] as number[], slides: 3, caret: vi.fn()}))
 vi.mock('@betteroffice/pptx-i18n/ko', () => ({default: {}}))
 vi.mock('@betteroffice/pptx-react', async () => {
-  const {createElement: h, useEffect} = await import('react')
+  const {createElement: h, useEffect, useState} = await import('react')
   return {
     definePptxPlugin: (plugin: unknown) => (editor.plugin = plugin),
     PptxEditor: ({onReady}: any) => {
-      useEffect(() => { onReady({save: async () => new Uint8Array(), goToSlide: async (n: number) => { editor.went.push(n); return n <= editor.slides }}) }, [])
-      return h('div', null, h('input', {className: 'font-size'}), h('div', {role: 'application', tabIndex: 0}, h('textarea', {onKeyDown: editor.caret})))
+      const [now, setNow] = useState(1)
+      useEffect(() => { onReady({save: async () => new Uint8Array(), goToSlide: async (n: number) => { editor.went.push(n); if (n <= editor.slides) setNow(n); return n <= editor.slides }}) }, [])
+      return h('div', null, h('input', {className: 'font-size'}),
+        h('aside', null, Array.from({length: editor.slides}, (_, i) => h('button', {key: i, 'data-slide-id': `s${i + 1}`, 'aria-current': now === i + 1 ? 'page' : undefined}))), h('div', {role: 'application', tabIndex: 0}, h('textarea', {onKeyDown: editor.caret})))
     },
   }
 })
@@ -36,7 +38,7 @@ it('changes slides with the arrows, and leaves them to what is picked while edit
   expect(editor.went).toEqual([2, 3, 4, 2])
   expect(editor.caret).not.toHaveBeenCalled()
   await draw(false)
-  editor.went = []
+  editor.went = []; pick('text', 2)
   await press('ArrowRight', text)
   expect(editor.went).toEqual([])
   expect(editor.caret).toHaveBeenCalledTimes(1)
@@ -44,4 +46,33 @@ it('changes slides with the arrows, and leaves them to what is picked while edit
   await press('ArrowRight', text); await press('ArrowLeft', host.querySelector('.font-size')!)
   expect(editor.went).toEqual([3])
   act(() => root.unmount()); host.remove()
+})
+
+it('scrolls the list of slides with the slide in view, and only when that changes', async () => {
+  ;(globalThis as any).IS_REACT_ACT_ENVIRONMENT = true
+  editor.slides = 10
+  const host = document.createElement('div'); document.body.append(host)
+  const root = createRoot(host), none = () => {}
+  // Slides of 100 in a list that shows 250 of them.
+  const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    const slide = this.getAttribute('data-slide-id'), top = slide ? (Number(slide.slice(1)) - 1) * 100 - (this.closest('aside')?.scrollTop || 0) : 0
+    const height = slide ? 100 : 250
+    return {top, height, bottom: top + height} as DOMRect
+  })
+  await act(async () => root.render(createElement('div', {className: 'leaf-pane focused-pane'}, createElement(PptxPane, {bytes: new Uint8Array(), name: 'a.pptx', readOnly: true, place: null,
+    onPlace: none, onEdit: none, onExport: none, onSaveKey: none, onFail: none, marksKey: '', toolbar: null}))))
+  editor.plugin.onEvent({snapshot: {selection: null, layout: {slide: 1}}})
+  const list = host.querySelector('aside')!, clicked = host.querySelector<HTMLElement>('[data-slide-id=s1]')!
+  const press = (key: string) => act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', {key, bubbles: true, cancelable: true})); await new Promise(done => setTimeout(done)) })
+  act(() => clicked.focus())
+  await press('ArrowDown')
+  expect([list.scrollTop, document.activeElement?.getAttribute('role')]).toEqual([0, 'application'])
+  await press('ArrowDown'); await press('ArrowDown')
+  expect(list.scrollTop).toBe(200)   // the 4th, down to half of the 5th
+  list.scrollTop = 600   // the reader looks further on
+  await act(async () => { host.querySelector('[data-slide-id=s9]')!.append('drawn'); await new Promise(done => setTimeout(done)) })
+  expect(list.scrollTop).toBe(600)
+  await press('ArrowUp')
+  expect(list.scrollTop).toBe(150)   // the 3rd, from half of the 2nd
+  act(() => root.unmount()); host.remove(); rect.mockRestore()
 })
