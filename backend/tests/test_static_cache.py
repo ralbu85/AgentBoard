@@ -47,3 +47,27 @@ def test_a_missing_hangul_editor_page_is_not_this_app(tmp_path, monkeypatch):
     (tmp_path / 'rhwp-studio' / 'index.html').write_text('<html>studio</html>')
     assert asyncio.run(serve('rhwp-studio/index.html', _request())).body == b'<html>studio</html>'
     assert b'app' in asyncio.run(serve('some/route', _request())).body
+
+
+def test_a_build_asset_named_by_its_content_is_kept(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, '_frontend_dist', tmp_path)
+    (tmp_path / 'assets').mkdir()
+    for name in ('app-kR-H2Dm-.js', 'index-Cjkdt3Ot.css', 'bash.js'):
+        (tmp_path / 'assets' / name).write_text('x')
+    (tmp_path / 'sw.js').write_text('x')
+    cache = lambda path: asyncio.run(main.serve_spa(path, _request())).headers['cache-control']
+    assert 'immutable' in cache('assets/app-kR-H2Dm-.js') and 'immutable' in cache('assets/index-Cjkdt3Ot.css')
+    assert cache('assets/bash.js') == cache('sw.js') == 'no-cache, must-revalidate'
+
+
+def test_an_api_answer_is_not_kept_unless_its_route_says_how():
+    async def scenario(path, headers):
+        async def route(scope, receive, send):
+            await send({'type': 'http.response.start', 'status': 200, 'headers': headers})
+        sent = []
+        async def send(message): sent.append(message)
+        await main.NoStore(route)({'type': 'http', 'path': path}, None, send)
+        return dict(sent[0]['headers']).get(b'cache-control')
+    assert asyncio.run(scenario('/api/file', [])) == b'no-store'
+    assert asyncio.run(scenario('/api/file-raw', [(b'Cache-Control', b'private, no-cache')])) is None
+    assert asyncio.run(scenario('/assets/a.js', [])) is None

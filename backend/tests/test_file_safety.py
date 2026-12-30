@@ -1,4 +1,5 @@
 import asyncio
+from types import SimpleNamespace
 import hashlib
 import json
 import os
@@ -26,6 +27,8 @@ def test_save_versions_and_new_file_collision(tmp_path, monkeypatch):
     monkeypatch.setattr(config, 'ALLOWED_ROOTS', [tmp_path])
     path = tmp_path / 'a.py'
     result = asyncio.run(routes_file.write_file(FileWriteRequest(path=str(path), content='hello', expectedVersion='')))
+    # The tab that wrote it doesn't read it back: the answer names the file as the poll will.
+    assert result['signature'] == asyncio.run(routes_file.file_stat(path=str(path)))['signature']
     assert result['version'] == hashlib.sha256(b'hello').hexdigest()
     conflict = asyncio.run(routes_file.write_file(FileWriteRequest(path=str(path), content='overwrite', expectedVersion='')))
     assert conflict.status_code == 409
@@ -135,7 +138,7 @@ def shutil_usage(free):
 def test_download_is_saved_under_its_name_and_can_resume(tmp_path, monkeypatch):
     monkeypatch.setattr(config, 'ALLOWED_ROOTS', [tmp_path])
     (tmp_path / '보고서.pdf').write_bytes(b'%PDF')
-    response = asyncio.run(routes_file.read_file_raw(str(tmp_path / '보고서.pdf'), download=True))
+    response = asyncio.run(routes_file.read_file_raw(SimpleNamespace(headers={}), str(tmp_path / '보고서.pdf'), download=True))
     assert response.headers['content-disposition'].startswith('attachment;')
     assert "filename*=utf-8''%EB%B3%B4" in response.headers['content-disposition']
     assert response.headers['accept-ranges'] == 'bytes'
@@ -145,7 +148,7 @@ def test_a_shown_file_names_the_version_it_is(tmp_path, monkeypatch):
     monkeypatch.setattr(config, 'ALLOWED_ROOTS', [tmp_path])
     pdf = tmp_path / 'main.pdf'
     pdf.write_bytes(b'%PDF-1')
-    response = asyncio.run(routes_file.read_file_raw(str(pdf)))
+    response = asyncio.run(routes_file.read_file_raw(SimpleNamespace(headers={}), str(pdf)))
     stat = asyncio.run(routes_file.file_stat(str(pdf)))
     assert response.headers['x-file-signature'] == stat['signature']
     pdf.write_bytes(b'%PDF-1.5 recompiled')

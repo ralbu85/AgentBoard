@@ -206,7 +206,8 @@ Code's or Antigravity's input-box rule, at a question's rule, or at Codex's
 prompt, with the status line (including Antigravity's braille spinner) above it, and is re-wrapped like the phone's view. Numbered choices
 also appear as buttons that send their digit. The page marks the session
 `screen-only`, so each snapshot reaches it cut to the screen rows (about 5 KB
-instead of 220–330 KB of history); the mark is sent again after a reconnect.
+instead of 220–330 KB of history), and the history isn't captured at all while no
+viewer shows it. The mark goes ahead of `active`, also after a reconnect.
 
 On a desktop the conversation also takes the keyboard, as the terminal does. A
 click in it or in the strip focuses a hidden field, and keys reach the session

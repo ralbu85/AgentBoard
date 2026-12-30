@@ -66,6 +66,7 @@ export function linkNames(root: Element, files: Files, cwd: string) {
       link.append(node)
     }
     link.className = 'file-link'
+    if (!found.folder && found.paths.length === 1) link.dataset.warmFile = found.paths[0]; else delete link.dataset.warmFile
     link.tabIndex = 0
     link.setAttribute('role', 'link')
     link.title = whereabouts(found, named.line, cwd)
@@ -74,12 +75,14 @@ export function linkNames(root: Element, files: Files, cwd: string) {
 
 /** The names of one conversation as they are on disk. Those asked for together go in
  *  one request, with the names not found so far: agents name a file before they write it. */
+const foundBefore = new Map<string, Files>()   // by session: the links of a conversation turned back to stand at once
+export const forgetFiles = () => foundBefore.clear()
 export function useFiles(sessionId: string, touched: () => string[]) {
-  const [files, setFiles] = useState<Files>({})
-  const known = useRef(files), wanted = useRef(new Set<string>()), timer = useRef(0)
+  const [files, setFiles] = useState<Files>(() => foundBefore.get(sessionId) || {})
+  const known = useRef<Files>({}), wanted = useRef(new Set<string>()), timer = useRef(0)
   const near = useRef(touched); near.current = touched
   useEffect(() => {
-    known.current = {}; wanted.current.clear(); setFiles({})
+    known.current = {}; wanted.current.clear(); setFiles(foundBefore.get(sessionId) || {})
     return () => { window.clearTimeout(timer.current); timer.current = 0 }
   }, [sessionId])
   const ask = useCallback((names: string[]) => {
@@ -94,11 +97,20 @@ export function useFiles(sessionId: string, touched: () => string[]) {
       try {
         const response = await fetch(`/api/conversations/${encodeURIComponent(sessionId)}/files`,
           {method: 'POST', credentials: 'include', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)})
-        const found: Files = response.ok ? (await response.json()).files || {} : {}
-        if (!Object.keys(found).length) return
+        if (!response.ok) return
+        const found: Files = (await response.json()).files || {}
         for (const name of Object.keys(found)) wanted.current.delete(name)
         known.current = {...known.current, ...found}
-        setFiles(known.current)
+        // What was found the last time and is gone now is a link no more.
+        setFiles(before => {
+          const gone = asked.filter(name => before[name] && !found[name])
+          if (!gone.length && !Object.keys(found).length) return before
+          const next = {...before, ...known.current}
+          for (const name of gone) delete next[name]
+          foundBefore.delete(sessionId); foundBefore.set(sessionId, next)
+          if (foundBefore.size > 30) foundBefore.delete(foundBefore.keys().next().value!)
+          return next
+        })
       } catch { /* The names stay text; the next message asks again. */ }
     }, 50)
   }, [sessionId])

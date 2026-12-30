@@ -8,6 +8,12 @@ import {reflowFrame} from './reflow'
 import {choices, tailFrame, typing} from './terminalTail'
 
 const FONT = 13, LINE = 1.3
+// Each session's last screen, shown until the current one comes.
+const lastFrames = new Map<string, ScreenFrame>()
+function keepFrame(id: string, frame: ScreenFrame) {
+  lastFrames.delete(id); lastFrames.set(id, frame)
+  if (lastFrames.size > 30) lastFrames.delete(lastFrames.keys().next().value!)
+}
 
 /** The live bottom of an agent's terminal under its conversation: status,
  *  input box and any question it asks. It needs only the screen rows, so the
@@ -29,17 +35,17 @@ export function TerminalTail({sessionId, keys}: {sessionId: string; keys: RefObj
   useEffect(() => {
     const el = host.current!
     const view = new MobileTerminalView(el)
-    let last: ScreenFrame | undefined
+    let last = lastFrames.get(sessionId), current = false
     const paint = () => {
       if (!last || !el.isConnected) return
       const frame = tailFrame(last.data, last.rows || 40, last.wrappedRows || [], last.snapshot)
       const cols = Math.max(20, Math.floor((el.clientWidth - 16) / view.measure(FONT, LINE).width))
       const out = reflowFrame(frame.data, cols, frame.rows, frame.wrappedRows, 'phone')
       view.render(out.lines, undefined, true, out.copyRows)
-      const next = choices(frame.plain)
+      const next = current ? choices(frame.plain) : []   // a question that may be answered by now gets no buttons
       setOptions(previous => previous.length === next.length && previous.every((o, i) => o.key === next[i].key && o.label === next[i].label) ? previous : next)
     }
-    const listener = (frame: ScreenFrame) => { last = frame; paint() }
+    const listener = (frame: ScreenFrame) => { last = frame; current = true; keepFrame(sessionId, frame); paint() }
     let listeners = screenListeners.get(sessionId)
     if (!listeners) screenListeners.set(sessionId, listeners = new Set())
     listeners.add(listener)
@@ -54,6 +60,7 @@ export function TerminalTail({sessionId, keys}: {sessionId: string; keys: RefObj
     document.addEventListener('visibilitychange', shown)
     const resize = new ResizeObserver(paint)
     resize.observe(el)
+    paint()
     return () => {
       listeners!.delete(listener)
       if (!listeners!.size) screenListeners.delete(sessionId)

@@ -175,3 +175,22 @@ def test_frames_advertise_full_row_protocol(monkeypatch):
     streamer.broadcast({'type':'screen','id':'fixture','data':'test'})
     assert events[0]['cols'] == 80 and events[0]['rows'] == 40
     assert events[0]['fullRows'] is True
+
+
+def test_a_viewer_of_the_screen_alone_costs_no_history(monkeypatch):
+    """The strip under a conversation: neither turning to the session nor its
+    history growing captures what nobody shows."""
+    from backend.sessions import store
+    fake = _FakeTmux()
+    monkeypatch.setattr(streamer, 'tmux', fake)
+    monkeypatch.setattr(streamer, '_active_ids', {7: 't-strip'})
+    monkeypatch.setattr(streamer, '_screen_only', lambda ws_id, id: ws_id == 7)
+    monkeypatch.setitem(store.sessions, 't-strip', SimpleNamespace(
+        id='t-strip', session_name='term-t-strip', status='running', process='bash', created_at=1,
+        alt_screen=False, ai_state=None, mem_kb=0, display_rows=2))
+    assert 'hist-1' not in asyncio.run(streamer.get_snapshot('t-strip', 'term-t-strip', 7))
+    assert fake.atomic_calls == 0 and not streamer.shows_history('t-strip')
+    # Another browser with the terminal itself open gets the history.
+    streamer._active_ids[8] = 't-strip'
+    assert streamer.shows_history('t-strip')
+    assert 'hist-1' in asyncio.run(streamer.get_snapshot('t-strip', 'term-t-strip', 8))

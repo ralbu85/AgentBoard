@@ -1,5 +1,6 @@
 import {useEffect, useRef, useState} from 'react'
 import {isEditableFile, useStore, type ViewerTab} from '../../store'
+import {noteOnDisk, signatureOf} from '../../fileReads'
 import {useToasts} from '../../toasts'
 import {api} from '../../api'
 import {merge3} from './merge3'
@@ -10,11 +11,18 @@ import {merge3} from './merge3'
 
 export const SAVE_DELAY = 1000
 const RETRY_DELAY = 5000
+// A long document over a slow link took more than a poll's 10 s, and never arrived.
+const readFile = async (path: string) => {
+  const file = await quietJson(`/api/file?path=${encodeURIComponent(path)}`, 60_000)
+  noteOnDisk(path, file?.version, file?.signature)
+  return file
+}
+const AWAY_TICKS = 3   // a page kept behind another tab looks at the disk every third second
 
 // Polling must stay quiet: a deleted file would otherwise toast every second.
 // A request that never answers (a dropped mobile link) must not stall the poll for good.
-export const quietJson = async (url: string) => {
-  const res = await fetch(url, {credentials: 'include', signal: AbortSignal.timeout?.(10_000)})
+export const quietJson = async (url: string, limit = 10_000) => {
+  const res = await fetch(url, {credentials: 'include', signal: AbortSignal.timeout?.(limit)})
   return res.ok ? res.json() : null
 }
 const findTab = (id: string, ownerKey: string) => useStore.getState()._viewerState[ownerKey]?.tabs.find(t => t.id === id)
@@ -29,14 +37,20 @@ export const MOD = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(na
  *  while `paused` (an inline editor is open); `onLoad` runs just before a disk
  *  version replaces the buffer. When the tab and the file both changed, the
  *  tab's changes go into the file's version; only when both changed the same
- *  lines does autosave stop and `conflict` ask which one to keep. */
-export function useDocSync(tab: ViewerTab, ownerKey: string, opts: {paused?: () => boolean; onLoad?: (content: string) => void} = {}) {
+ *  lines does autosave stop and `conflict` ask which one to keep. `away`: the
+ *  page is kept behind another tab, and goes on following the disk there, so
+ *  it is up to date when the reader comes back. `waiting`: the file changed
+ *  while `paused` holds it. */
+export function useDocSync(tab: ViewerTab, ownerKey: string, opts: {paused?: () => boolean; onLoad?: (content: string) => void; away?: boolean} = {}) {
   const live = isEditableFile(tab)
   const id = tab.id
   const [state, setState] = useState<SaveState>('saved')
   const [error, setError] = useState('')
   const [conflict, setConflictState] = useState(false)
+  const [waiting, setWaiting] = useState(false)
+  const signature = useRef('')   // the file on disk as this tab last read or wrote it
   const latest = useRef(opts); latest.current = opts
+  const checkNow = useRef(() => {})
   const writes = useRef(0)
   const timer = useRef(0)
   const stopped = useRef(false)
@@ -59,7 +73,7 @@ export function useDocSync(tab: ViewerTab, ownerKey: string, opts: {paused?: () 
       writes.current--
       if (file && rebase(file)) { merges.current++; flushRef.current(); return }
       merges.current = 0
-      if (!res || res.ok) { setError(''); settle(); return }
+      if (!res || res.ok) { if (res) { signature.current = res.signature || ''; noteOnDisk(tab.path, res.version, res.signature) } setError(''); settle(); return }
       if (res.conflict) { setConflict(true); return }
       setState('error'); setError(res.error)
       timer.current = window.setTimeout(() => flushRef.current(), RETRY_DELAY)   // offline: retry quietly
@@ -68,7 +82,7 @@ export function useDocSync(tab: ViewerTab, ownerKey: string, opts: {paused?: () 
   const flushRef = useRef(flush); flushRef.current = flush
   const merges = useRef(0)
   const readQuiet = async () => {
-    const file = await quietJson(`/api/file?path=${encodeURIComponent(tab.path)}`).catch(() => null)
+    const file = await readFile(tab.path).catch(() => null)
     return typeof file?.content === 'string' && typeof file.version === 'string' ? file as {content: string; version: string} : null
   }
   // The tab and the file both changed since the version the tab last saw: the
@@ -98,6 +112,7 @@ export function useDocSync(tab: ViewerTab, ownerKey: string, opts: {paused?: () 
     document.addEventListener('visibilitychange', hide)
     return () => { document.removeEventListener('visibilitychange', hide); flushRef.current(); window.clearTimeout(timer.current) }
   }, [])
+  useEffect(() => { if (opts.away) flushRef.current() }, [opts.away])
 
   const load = (content: string, version: string) => {
     latest.current.onLoad?.(content)
@@ -120,28 +135,40 @@ export function useDocSync(tab: ViewerTab, ownerKey: string, opts: {paused?: () 
   // Poll /api/file-stat (cheap) and read the file only when it changed.
   useEffect(() => {
     if (!live) return
-    let alive = true, signature = '', busy = false
+    let alive = true, busy = false, tick = 0
+    // The text this tab was just given, or last had here, is the file's as long as its signature holds.
+    signature.current = signatureOf(tab.path, findTab(id, ownerKey)?.version)
     const path = encodeURIComponent(tab.path)
     const check = async () => {
-      if (busy || document.visibilityState === 'hidden' || latest.current.paused?.()) return
+      if (busy || document.visibilityState === 'hidden') return
       busy = true
       try {
         const stat = await quietJson(`/api/file-stat?path=${path}`)
-        if (!alive || typeof stat?.signature !== 'string' || stat.signature === signature || writes.current) return
-        const file = await quietJson(`/api/file?path=${path}`)
-        if (!alive || typeof file?.version !== 'string' || typeof file.content !== 'string' || writes.current || latest.current.paused?.()) return
-        signature = stat.signature
+        if (!alive || typeof stat?.signature !== 'string' || writes.current) return
+        if (stat.signature === signature.current) { setWaiting(false); return }
+        // An open editor holds the new version; the toolbar says that there is one.
+        if (latest.current.paused?.()) { if (signature.current) setWaiting(true); return }
+        const from = findTab(id, ownerKey)?.version
+        const file = await readFile(tab.path)
+        if (typeof file?.version !== 'string' || typeof file.content !== 'string' || writes.current || latest.current.paused?.()) return
+        // The tab closed while the text was on its way: it still takes it, or a
+        // reader who looks in for a moment at a time never gets the new version.
+        const now = findTab(id, ownerKey)
+        if (!alive && (!now || now.dirty || now.version !== from)) return
+        if (alive) { signature.current = stat.signature; setWaiting(false) }
         take(file)
       } catch { /* offline: the next tick retries */ } finally { busy = false }
     }
+    checkNow.current = () => void check()
     void check()
-    const poll = window.setInterval(check, 1000)
+    const poll = window.setInterval(() => { if (!latest.current.away || ++tick % AWAY_TICKS === 0) void check() }, 1000)
     window.addEventListener('focus', check)
     return () => { alive = false; window.clearInterval(poll); window.removeEventListener('focus', check) }
   }, [id, tab.path, ownerKey, live])
+  useEffect(() => { if (!opts.away) checkNow.current() }, [opts.away])
 
   const readDisk = async () => {
-    const file = await quietJson(`/api/file?path=${encodeURIComponent(tab.path)}`).catch(() => null)
+    const file = await readFile(tab.path).catch(() => null)
     if (typeof file?.content !== 'string' || typeof file.version !== 'string') { toast('파일을 다시 읽지 못했습니다.'); return null }
     return file as {content: string; version: string}
   }
@@ -165,7 +192,7 @@ export function useDocSync(tab: ViewerTab, ownerKey: string, opts: {paused?: () 
     useStore.getState().markTabSaved(id, current.content, res.version, ownerKey)
     setConflict(false); setError(''); settle()
   }
-  return {state, error, conflict, flush, reread, keepDisk, keepMine}
+  return {state, error, conflict, waiting, flush, reread, keepDisk, keepMine}
 }
 
 /** Counts changes to a file on disk (checked once a second while visible) for

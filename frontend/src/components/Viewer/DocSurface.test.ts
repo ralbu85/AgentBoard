@@ -4,6 +4,7 @@ import {afterEach, beforeEach, expect, it, vi} from 'vitest'
 import {DocSurface, showLineOf} from './DocSurface'
 import {useStore, type ViewerTab} from '../../store'
 import {api} from '../../api'
+import {noteOnDisk} from '../../fileReads'
 import {EditorView} from '@codemirror/view'
 
 const KEY = JSON.stringify(['local', '/lec'])
@@ -386,4 +387,94 @@ it('shows a line asked for from elsewhere, in the view the document is in', asyn
   expect(shown).toHaveLength(1)
   delete (HTMLElement.prototype as {scrollIntoView?: unknown}).scrollIntoView
   delete (Range.prototype as {getClientRects?: unknown}).getClientRects
+})
+
+it('draws only the paragraph an agent rewrote: the pictures and the other blocks stay as they are', async () => {
+  const src = 'Top.\n\n![](fig.png)\n\nIntro here.\n\nLast one.\n'
+  const {agentWrites} = sharedFile(src)
+  mount(src, 'w1.md')
+  const picture = host.querySelector('.md-rendered img')!, last = block('Last')
+  agentWrites(src.replace('Intro here.', 'New first.\n\nIntro rewritten.'))
+  await vi.waitFor(() => expect(block('Intro rewritten')).toBeTruthy(), {timeout: 4000})
+  expect(host.querySelector('.md-rendered img')).toBe(picture)
+  expect(block('Last')).toBe(last)
+  // The block below the new one is still edited where it is in the file.
+  act(() => last.click())
+  retype('Last one.', 'Last edited.')
+  press('Enter')
+  await flush()
+  expect(content()).toBe(src.replace('Intro here.', 'New first.\n\nIntro rewritten.').replace('Last one.', 'Last edited.'))
+})
+
+it('fetches a picture again once it was drawn anew, when the text changes or the reader comes back', async () => {
+  const src = 'Old.\n\n![](fig.png)\n'
+  const {disk, agentWrites} = sharedFile(src)
+  let drawn = 'p1'
+  const files = fetch
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => url.startsWith('/api/file-stat') && url.includes('fig.png') ? {ok: true, json: async () => ({signature: drawn})} : files(url)))
+  mount(src, 'w1.md')
+  await wait(20)
+  const address = () => host.querySelector('.md-rendered img')!.getAttribute('src')
+  const first = address()
+  agentWrites(disk.content.replace('Old', 'New'))
+  await vi.waitFor(() => expect(block('New')).toBeTruthy(), {timeout: 4000})
+  await wait(20)
+  expect(address()).toBe(first)
+  drawn = 'p2'
+  agentWrites(disk.content.replace('New', 'Newer'))
+  await vi.waitFor(() => expect(address()).toBe(`${first}&_v=p2`), {timeout: 4000})
+})
+
+it('takes the text it was reading when the reader left before it came', async () => {
+  let answer = () => {}
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => url.startsWith('/api/file-stat') ? {ok: true, json: async () => ({signature: 's1'})}
+    : url.startsWith('/api/file?') ? new Promise(done => { answer = () => done({ok: true, json: async () => ({content: 'Agent.\n', version: 'v9'})}) }) : {ok: false}))
+  mount('Old.\n', 'w1.md')
+  await flush()
+  unsubscribe()
+  act(() => root.unmount())
+  await act(async () => { answer(); await Promise.resolve() })
+  await flush()
+  expect(content()).toBe('Agent.\n')
+  expect(tab().dirty).toBe(false)
+  root = createRoot(host)
+})
+
+it('says so while an open edit holds an agent\'s write, and an untouched editor holds it only briefly', async () => {
+  const {agentWrites} = sharedFile(SRC)
+  mount()
+  await wait(20)
+  act(() => block('Intro').click())
+  retype('text', 'mine')
+  agentWrites(SRC.replace('- one', '- one (agent)'))
+  await vi.waitFor(() => expect(host.querySelector('.doc-toolbar')?.textContent).toContain('새 내용 있음'), {timeout: 4000})
+  expect(block('one').textContent).not.toContain('(agent)')
+  press('Enter')
+  await vi.waitFor(() => expect(block('one').textContent).toContain('(agent)'), {timeout: 4000})
+  expect(content()).toContain('Intro **mine** here.')
+  await vi.waitFor(() => expect(host.querySelector('.doc-toolbar')?.textContent).not.toContain('새 내용 있음'), {timeout: 4000})
+  // Opened by a click and left alone.
+  act(() => block('Intro').click())
+  expect(region()).not.toBeNull()
+  const now = Date.now
+  vi.spyOn(Date, 'now').mockImplementation(() => now() + 6000)
+  agentWrites(content().replace('(agent)', '(agent again)'))
+  await vi.waitFor(() => expect(block('one').textContent).toContain('(agent again)'), {timeout: 4000})
+  expect(region()).toBeNull()
+})
+
+it('asks for a file\'s text once: what the tab was just given is not read again', async () => {
+  const asked: string[] = []
+  let signature = 's1'
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    asked.push(url.split('?')[0])
+    return {ok: true, json: async () => url.startsWith('/api/file-stat') ? {signature} : {content: '# 새 제목\n', version: 'v1', signature}}
+  }))
+  noteOnDisk('/lec/w1.qmd', 'v0', 's1')   // as opening it does
+  mount()
+  await flush()
+  expect(asked.filter(url => url === '/api/file')).toEqual([])
+  signature = 's2'
+  await wait(1100)
+  expect([asked.filter(url => url === '/api/file').length, content()]).toEqual([1, '# 새 제목\n'])
 })

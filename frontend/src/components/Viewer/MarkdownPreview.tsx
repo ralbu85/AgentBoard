@@ -5,10 +5,11 @@ import type {DocEdit} from './DocSurface'
 import type {Change} from './changeMarks'
 import {useToasts} from '../../toasts'
 import {writeClipboard} from '../Terminal/clipboard'
-import {MOD, readPref, writePref} from './docSync'
+import {MOD, quietJson, readPref, writePref} from './docSync'
 import {deleteBlock, dirOf, insertAfter, isQuarto, locateBlock, renderBlocks, replaceBlock, resolvePath, toggleTask, type MdBlock} from './markdownBlocks'
 import {checkForUpdate, reloadApp} from '../../appUpdate'
 import {enhance} from './markdownEnhance'
+import {patchHtml} from './patchHtml'
 import {useQuartoSources} from './quartoSources'
 import {INLINE_KINDS, inlineModel, normalize, readInline, readTyped} from './markdownInline'
 import type {Links} from 'marked'
@@ -29,6 +30,7 @@ interface Editor {
   initial: string
   caret: number
   inline?: InlineEdit    // edited where it is rendered, not as markdown
+  opened?: number        // when (Date.now())
 }
 
 /** A block's text made editable in the rendered document. */
@@ -127,6 +129,27 @@ function caretFor(text: string, x: number, y: number): number | undefined {
   }
 }
 
+/** An editor opened by a click and left as it was holds the page this long (ms). */
+const UNTOUCHED_HOLD = 5000
+
+/** Pictures drawn again since this page loaded them, fetched anew under a new
+ *  address: a block that didn't change keeps its picture (patchHtml), and a
+ *  redrawn figure keeps its file name. */
+async function checkPictures(root: HTMLElement, seen: Map<string, string>) {
+  const pictures = new Map<string, HTMLImageElement[]>()
+  for (const img of root.querySelectorAll<HTMLImageElement>('img[src^="/api/file-raw?"]')) {
+    const path = new URL(img.getAttribute('src')!, location.origin).searchParams.get('path')
+    if (path) pictures.set(path, [...pictures.get(path) || [], img])
+  }
+  await Promise.all([...pictures].map(async ([path, imgs]) => {
+    const signature = (await quietJson(`/api/file-stat?path=${encodeURIComponent(path)}`).catch(() => null))?.signature
+    if (typeof signature !== 'string') return
+    const before = seen.get(path)
+    seen.set(path, signature)
+    if (before && before !== signature) for (const img of imgs) img.setAttribute('src', `/api/file-raw?path=${encodeURIComponent(path)}&_v=${encodeURIComponent(signature)}`)
+  }))
+}
+
 const DOCS = /\.(html?|md|markdown|mdx|qmd)$/i
 const LINES_PREF = 'agentboard.md.lines'   // '0': the margin's line numbers are hidden
 
@@ -172,7 +195,7 @@ function placeLines(root: HTMLElement, column: HTMLElement, lines: number[]) {
   column.replaceChildren(...shown)
 }
 
-export function MarkdownPreview({content, filePath, attachments, doc, slot, delay = 0, zoomable = true, gutter = false, local = false, onOpenFile, onContextMenu, goTo, onTopLine, changes}: {
+export function MarkdownPreview({content, filePath, attachments, doc, slot, delay = 0, zoomable = true, gutter = false, local = false, onOpenFile, onContextMenu, goTo, onTopLine, changes, away = false}: {
   content: string; filePath?: string; doc?: DocEdit; slot?: HTMLElement | null
   local?: boolean                         // a file of this machine: Quarto includes and saved outputs load
   onOpenFile?: (path: string) => void     // a link to another document, an included file
@@ -183,6 +206,7 @@ export function MarkdownPreview({content, filePath, attachments, doc, slot, dela
   onContextMenu?: (info: SelectionInfo) => void
   goTo?: {at: number; seq: number; center?: boolean}   // 목차: put the block at this offset of the source at the top (or the middle)
   onTopLine?: (line: number) => void  // the source line of the block at the top, as the document scrolls
+  away?: boolean                      // kept behind another tab
   changes?: Change[]                  // where the file changed outside the tab since the reader looked (ranges of `content`)
 }) {
   const writable = !!doc?.writable
@@ -204,8 +228,12 @@ export function MarkdownPreview({content, filePath, attachments, doc, slot, dela
   // The document only re-renders when no editor is open: a re-render would
   // replace the element the editor is mounted next to.
   const [shown, setShown] = useState(content)
+  // An editor nobody has typed in doesn't hold an agent's write back for long:
+  // left open by a click, it kept the page at the old text.
+  const untouched = (ed: Editor) => Date.now() - (ed.opened || 0) > UNTOUCHED_HOLD && readDraft(ed) === ed.initial
   useEffect(() => {
-    if (editor || shown === content) return
+    if (shown === content) return
+    if (editor) { if (untouched(editor)) close(); return }
     const timer = window.setTimeout(() => setShown(content), delay)
     return () => window.clearTimeout(timer)
   }, [content, editor, delay])
@@ -220,7 +248,10 @@ export function MarkdownPreview({content, filePath, attachments, doc, slot, dela
   }
   const sources = useQuartoSources(shown, filePath, quarto && local, fresh)
   const rendered = useMemo(() => renderBlocks(shown, {filePath, quarto, tasks: writable && editing, attachments, sources}), [shown, filePath, quarto, writable, editing, attachments, sources])
-  useLayoutEffect(() => { if (bodyRef.current) enhance(bodyRef.current) }, [rendered.html])
+  // First: the effects after it read the page as it is now.
+  useLayoutEffect(() => { patchHtml(bodyRef.current!, rendered.html); enhance(bodyRef.current!) }, [rendered.html])
+  const pictures = useRef(new Map<string, string>())
+  useEffect(() => { if (gutter && !away && bodyRef.current) void checkPictures(bodyRef.current, pictures.current) }, [rendered.html, away])
   useEffect(() => {
     if (!goTo) return
     let k = -1
@@ -275,6 +306,7 @@ export function MarkdownPreview({content, filePath, attachments, doc, slot, dela
     if (!fresh || !bodyRef.current) return
     for (const img of bodyRef.current.querySelectorAll<HTMLImageElement>('img[src^="/api/file-raw?"]')) {
       const url = new URL(img.getAttribute('src')!, location.origin)
+      if (url.searchParams.get('_r') === String(fresh)) continue   // stayed on the page since
       url.searchParams.set('_r', String(fresh))
       img.setAttribute('src', url.pathname + url.search)
     }
@@ -292,7 +324,7 @@ export function MarkdownPreview({content, filePath, attachments, doc, slot, dela
     observer?.observe(root)
     return () => { cancelAnimationFrame(frame); observer?.disconnect() }
   }, [numbered, rendered, zoom, editor])
-  useEffect(() => { doc?.setPaused(() => !!editorRef.current || pending.current !== null); return () => doc?.setPaused(null) }, [])
+  useEffect(() => { doc?.setPaused(() => !!editorRef.current && !untouched(editorRef.current) || pending.current !== null); return () => doc?.setPaused(null) }, [])
   const toast = (text: string) => useToasts.getState().push(text)
 
   const apply = (base: string, next: string) => {
@@ -312,7 +344,7 @@ export function MarkdownPreview({content, filePath, attachments, doc, slot, dela
     else el.after(host)
     if (mode === 'edit') el.hidden = true
     const initial = text ?? (mode === 'edit' ? block.text : block.sibling)
-    const next: Editor = {mode, block, host, el: mode === 'edit' ? el : undefined, initial, caret: caret ?? initial.length}
+    const next: Editor = {mode, block, host, el: mode === 'edit' ? el : undefined, initial, caret: caret ?? initial.length, opened: Date.now()}
     draft.current = initial
     editorRef.current = next
     setEditor(next)
@@ -325,7 +357,7 @@ export function MarkdownPreview({content, filePath, attachments, doc, slot, dela
     const host = document.createElement(inline.region.localName === 'li' || el.localName === 'li' ? 'li' : 'div')
     host.className = 'md-block-editor'
     ;(mode === 'add' ? inline.region : el.closest('summary') ?? el).after(host)
-    const ed: Editor = {mode, block, host, initial: mode === 'edit' ? block.text : block.sibling, caret: 0, inline}
+    const ed: Editor = {mode, block, host, initial: mode === 'edit' ? block.text : block.sibling, caret: 0, inline, opened: Date.now()}
     // Every way out keeps the text, as in the markdown editor; only 취소 drops it.
     const keydown = (e: KeyboardEvent) => {
       if (e.isComposing || e.keyCode === 229) return   // Korean IME commits with Enter
@@ -418,7 +450,7 @@ export function MarkdownPreview({content, filePath, attachments, doc, slot, dela
   // Leaving the view (tab switch, source mode) or turning editing off keeps what was typed.
   const commitRef = useRef(commit); commitRef.current = commit
   useEffect(() => () => { if (editorRef.current) commitRef.current(editorRef.current, readDraft(editorRef.current)) }, [])
-  useEffect(() => { if (!editing && editorRef.current) commit(editorRef.current, readDraft(editorRef.current)) }, [editing])
+  useEffect(() => { if ((!editing || away) && editorRef.current) commit(editorRef.current, readDraft(editorRef.current)) }, [editing, away])
 
   /** A link in the document: within it scrolls, to a document opens a tab, to a site a new window. */
   const follow = (e: React.MouseEvent, link: HTMLAnchorElement) => {
@@ -501,7 +533,7 @@ export function MarkdownPreview({content, filePath, attachments, doc, slot, dela
   }, [onContextMenu, content])
 
   const crlf = writable && !rendered.blocks.length && shown.includes('\r')
-  const page = <div ref={bodyRef} className={`md-rendered ${editing && rendered.blocks.length ? 'md-editable' : ''}`} style={zoomable ? {zoom} : undefined} dangerouslySetInnerHTML={{ __html: rendered.html }}
+  const page = <div ref={bodyRef} className={`md-rendered ${editing && rendered.blocks.length ? 'md-editable' : ''}`} style={zoomable ? {zoom} : undefined}
     onContextMenu={handleContextMenu} onClick={handleClick} onPointerOver={handleHover} onPointerLeave={handleHover} />
   const digits = String(Math.max(1, ...rendered.lines)).length
   return <>

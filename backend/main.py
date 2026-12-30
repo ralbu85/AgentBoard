@@ -71,6 +71,25 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None)
+
+
+class NoStore:
+    """An API answer is never kept by a browser unless its route says how."""
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or not scope["path"].startswith("/api/"):
+            return await self.app(scope, receive, send)
+
+        async def answer(message):
+            if message["type"] == "http.response.start" and not any(k.lower() == b"cache-control" for k, _ in message["headers"]):
+                message = {**message, "headers": [*message["headers"], (b"cache-control", b"no-store")]}
+            await send(message)
+        await self.app(scope, receive, answer)
+
+
+app.add_middleware(NoStore)
 app.add_middleware(OriginGuard)       # inside the audit, so refusals are logged
 app.add_middleware(AuditMiddleware)
 
@@ -134,6 +153,8 @@ async def serve_spa(full_path: str, request: Request):
             # page needs dozens of its pieces: fetch them once, not every load.
             parts = static.relative_to(dist_root).parts
             versioned = len(parts) > 2 and parts[0] == "fonts" and re.fullmatch(r"[a-z]+-\d+(\.\d+)+", parts[1])
+            # So does a build's asset: its name carries its content's hash.
+            versioned = versioned or len(parts) > 1 and parts[-2] == "assets" and re.search(r"-[A-Za-z0-9_-]{8}\.[a-z0-9]+$", parts[-1])
             headers = {"Cache-Control": "public, max-age=31536000, immutable" if versioned else "no-cache, must-revalidate"}
             # The Hangul renderer's 29 MB of WebAssembly goes compressed (11 MB):
             # the gateway compresses text types only.

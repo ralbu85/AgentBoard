@@ -1,5 +1,8 @@
 import type { Session } from './types'
 
+/** An agent on this machine: read in its conversation (대화), not the terminal. */
+export const isAgentSession = (s?: Session) => !!s && (s.host || 'local') === 'local' && /claude|codex|antigravity|(?:^|[\s/])agy(?=\s|$)/i.test(`${s.process || ''} ${s.cmd || ''}`)
+
 export const isShell = (process?: string) => /^(?:bash|zsh|sh|dash|fish)$/.test(process || '')
 
 const statuses = {

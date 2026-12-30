@@ -88,6 +88,24 @@ def _wrap_signature(text):
     rows = getattr(text, 'wrapped_rows', None)
     return tuple(rows) if rows is not None else None
 
+# Whether a browser shows only a session's screen rows (the strip under a
+# conversation), not what scrolled off above them. The browsers' socket tells.
+_screen_only: Callable[[int, str], bool] = lambda ws_id, id: False
+
+
+def set_screen_only(fn: Callable[[int, str], bool]):
+    global _screen_only
+    _screen_only = fn
+
+
+def shows_history(id: str) -> bool:
+    """Whether anyone viewing this session has its history on the screen. Making
+    it costs 0.1 s of tmux's time and hundreds of KB, twice a second while an
+    agent writes, and agents are read in their conversation."""
+    viewers = local_viewers(id)
+    return not viewers or any(not _screen_only(ws_id, id) for ws_id in viewers)
+
+
 def set_broadcast(fn: Callable):
     global _broadcast
     _broadcast = fn
@@ -307,7 +325,9 @@ def _combine_snapshot(history: str, current: str) -> str:
     return body.replace("\n", "\r\n")
 
 
-async def get_snapshot(id: str, session_name: str) -> str:
+async def get_snapshot(id: str, session_name: str, ws_id: int = 0) -> str:
+    """What a browser that turns to a session gets: its history and screen, or
+    the screen alone where only that is shown."""
     from .sessions import store
     s = store.get(id)
     revision = getattr(s, 'grid_revision', 0)
@@ -317,7 +337,7 @@ async def get_snapshot(id: str, session_name: str) -> str:
     info_str = await tmux.display_info(session_name)
     alt = info_str.get("alt_screen", False)
     combined, current, cur = await _capture_snapshot(
-        session_name, alt, getattr(s, 'display_rows', 40),
+        session_name, alt or _screen_only(ws_id, id), getattr(s, 'display_rows', 40),
     )
     hist_size = 0
     try:
@@ -407,7 +427,9 @@ async def _poll_active():
                 # rebuilds scrollback + visible in one write and preserves the
                 # ordering, sidestepping the cursor games that an append-style stream
                 # would require.
-                current_hist, _ = await tmux.history_info(s.session_name)
+                # Nobody shows the history: the screen below is all there is to send.
+                history = shows_history(sid)
+                current_hist = (await tmux.history_info(s.session_name))[0] if history else 0
                 # #{history_size} alone is NOT a reliable growth signal: at the
                 # history-limit cap tmux trims the oldest lines in batches, so
                 # the size oscillates (and even shrinks) while new lines keep
@@ -418,8 +440,8 @@ async def _poll_active():
                 edge = ""
                 if current_hist > 0:
                     edge = await tmux.capture_pane(s.session_name, lines=5, ansi=False, end=-1)
-                last_hist = _last_history_size.get(sid)
-                last_edge = _last_hist_edge.get(sid)
+                last_hist = _last_history_size.get(sid) if history else None
+                last_edge = _last_hist_edge.get(sid) if history else None
                 grew = (last_edge is not None and edge != last_edge) or \
                        (last_hist is not None and current_hist > last_hist)
 

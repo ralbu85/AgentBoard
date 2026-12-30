@@ -150,7 +150,7 @@ async def apply_command(store, streamer, tmux, msg: dict,
         if mid:
             s = store.get(mid)
             if s:
-                output = await streamer.get_snapshot(mid, s.session_name)
+                output = await streamer.get_snapshot(mid, s.session_name, ws_id)
                 if output:
                     await _reply({'type':'snapshot', 'id':mid, 'data':output, **frame_meta(s, output)})
         return None
@@ -158,7 +158,7 @@ async def apply_command(store, streamer, tmux, msg: dict,
     if mtype == "resync":
         s = store.get(mid)
         if s:
-            output = await streamer.get_snapshot(mid, s.session_name)
+            output = await streamer.get_snapshot(mid, s.session_name, ws_id)
             if output:
                 await _reply({'type':'snapshot', 'id':mid, 'data':output, **frame_meta(s, output)})
         return None

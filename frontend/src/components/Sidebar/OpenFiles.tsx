@@ -61,7 +61,7 @@ export function ClosedFiles({onPick}: {onPick: () => void}) {
   if (!closed.length) return null
   return <div className="closed-files">
     <button className="open-files-fold" aria-expanded={open} onClick={() => setOpen(!open)}><span className={`tree-arrow ${open ? 'open' : ''}`}><WorkbenchIcon name="chevron-right" /></span>최근에 닫은 파일 <span>{closed.length}</span></button>
-    {open && closed.map(file => <div className="open-file" key={file.path}><button className="open-file-name" data-tip={`${file.name}\n${file.path}`} onClick={() => void openPath(file.path, key).then(opened => { if (opened) onPick() })}>
+    {open && closed.map(file => <div className="open-file" key={file.path}><button className="open-file-name" data-tip={`${file.name}\n${file.path}`} data-warm-file={file.path} onClick={() => void openPath(file.path, key).then(opened => { if (opened) onPick() })}>
       <KindMark kind={kindOfName(file.name)} /><span><span className="name-line"><FileName name={file.name} /></span>{folderOf(file.path, cwd) && <small>{folderOf(file.path, cwd)}</small>}</span>
     </button></div>)}
   </div>

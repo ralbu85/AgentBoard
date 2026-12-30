@@ -7,21 +7,20 @@ import {CutName} from '../FileName'
 import {WorkbenchIcon} from '../WorkbenchIcon'
 import {colourCode} from '../Viewer/markdownEnhance'
 import {OpenNamed,openFolder} from '../Viewer/openFile'
+import {screenListeners} from '../../ws'
 import {conversationMarkdown,putMath} from './conversationMarkdown'
+import {keepPage,keptPage,pageComing,type Entry,type Page} from './conversationPages'
 import {fromWorkspace,linkNames,namesIn,useFiles,whereabouts,type Files,type Found} from './fileNames'
 
 // An agent's conversation from its own transcript: paragraphs, tables and code
 // as written, laid out at this device's width (the terminal only has rows the
 // agent already broke at the session's width).
-interface Entry {id:string;kind:'message'|'note'|'tool'|'result'|'command'|'output'|'notice'|'compact';role?:'user'|'assistant';text?:string;name?:string;summary?:string;file?:string;tool?:string;error?:boolean;timestamp:string}
-interface Choice {key:string;provider:string;id:string;timestamp:string}
-interface Page {available:boolean;source?:string;binding?:string;provider?:string;entries:Entry[];choices:Choice[];before:number|null;end?:number|null;reset?:boolean;reason?:string;limited?:boolean}
 interface ToolRun extends Entry {result?:Entry}
 interface Names {files:Files;ask:(names:string[])=>void;cwd:string}
 type Detail = (run:ToolRun)=>Promise<{input:string;output:string;error:boolean;done:boolean}>
 type Item = {kind:'entry';entry:Entry} | {kind:'tools';id:string;runs:ToolRun[]}
 
-const POLL = 2000
+const POLL = 2000, SOON = 1000   // ms between reads; while its screen moves
 const RECENT = 10
 // Where the reader was in a conversation they left by opening a file it names, for when they come back.
 const left = new Map<string,{page:Page;top:number}>()
@@ -52,8 +51,17 @@ export function conversationHtml(text:string){
   return template.innerHTML
 }
 
+// Messages drawn before: turning back to a conversation parses none of it again.
+const drawn=new Map<string,string>()
+function messageHtml(text:string){
+  const html=drawn.get(text)??conversationHtml(text)
+  drawn.delete(text);drawn.set(text,html)
+  if(drawn.size>600)drawn.delete(drawn.keys().next().value!)
+  return html
+}
+
 const MessageBody=memo(function MessageBody({text,files,ask,cwd}:{text:string}&Names){
-  const html=useMemo(()=>conversationHtml(text),[text])
+  const html=useMemo(()=>messageHtml(text),[text])
   const body=useRef<HTMLDivElement>(null)
   useEffect(()=>{if(body.current){colourCode(body.current);ask(namesIn(body.current))}},[html,ask])
   useEffect(()=>{if(body.current)linkNames(body.current,files,cwd)},[html,files,cwd])
@@ -168,7 +176,7 @@ function FileChoices({of:{found,left,top,bottom},cwd,onPick,onClose}:{of:Choosin
 }
 
 export function ConversationView({sessionId,onUnavailable}:{sessionId:string;onUnavailable?:()=>void}){
-  const [page,setPage]=useState<Page>(),[error,setError]=useState(''),[loading,setLoading]=useState(true)
+  const [page,setPage]=useState<Page|undefined>(()=>left.get(sessionId)?.page||keptPage(sessionId)),[error,setError]=useState(''),[loading,setLoading]=useState(true)
   const [pick,setPick]=useState(false),[revision,setRevision]=useState(0),[newer,setNewer]=useState(false),[away,setAway]=useState(false)
   const area=useRef<HTMLDivElement>(null),current=useRef<Page|undefined>(undefined),busy=useRef(false),alive=useRef(0)
   // A session opens at its latest message and stays there until the reader scrolls up.
@@ -194,6 +202,8 @@ export function ConversationView({sessionId,onUnavailable}:{sessionId:string;onU
   }
   const atBottom=()=>!area.current||area.current.scrollHeight-area.current.clientHeight-area.current.scrollTop<24
   const selecting=()=>{const selection=window.getSelection();return !!(selection&&!selection.isCollapsed&&area.current?.contains(selection.anchorNode))}
+  // A kept page is at its place before it is first seen.
+  useLayoutEffect(()=>{const el=area.current;if(el&&page)el.scrollTop=left.get(sessionId)?.top??el.scrollHeight},[])
   const url=(query='')=>`/api/conversations/${encodeURIComponent(sessionId)}${query}`
   const apply=(next:Page,how:'replace'|'older'|'newer')=>{
     const el=area.current,stick=how==='replace'||how==='newer'&&follow.current&&!selecting(),oldHeight=el?.scrollHeight||0,oldTop=el?.scrollTop||0
@@ -204,7 +214,7 @@ export function ConversationView({sessionId,onUnavailable}:{sessionId:string;onU
       next={...existing,...next,entries:[...merged.values()].sort((a,b)=>order(a.id)-order(b.id)),
         before:how==='older'?next.before:existing.before,end:how==='newer'?next.end:existing.end}
     }
-    current.current=next;setPage(next);setError('')
+    current.current=next;setPage(next);setError('');keepPage(sessionId,next)
     if(how==='newer'&&next.entries.length!==existing?.entries.length&&!stick)setNewer(true)
     requestAnimationFrame(()=>{
       if(!el||el!==area.current)return
@@ -216,16 +226,19 @@ export function ConversationView({sessionId,onUnavailable}:{sessionId:string;onU
     const generation=++alive.current,controller=new AbortController()
     // Back from a file this conversation named: at the place it was left, which reads on from there.
     const back=left.get(sessionId);left.delete(sessionId)
-    current.current=back?.page;setPage(back?.page);setLoading(!back);setError('');setNewer(false);setAway(!!back);busy.current=false;follow.current=!back
+    // Any other time: as it was last read here, at its end, and what was added since follows.
+    const kept=back?.page||keptPage(sessionId)
+    current.current=kept;setPage(kept);setLoading(!kept);setError('');setNewer(false);setAway(!!back);busy.current=false;follow.current=!back
     if(back)requestAnimationFrame(()=>{if(area.current)area.current.scrollTop=back.top})
     const get=async(query:string)=>{
       const response=await fetch(url(query),{credentials:'include',signal:controller.signal,cache:'no-store'})
       const data=await response.json()
       return {response,data}
     }
-    let checked=0
+    let checked=0,began=0,soon=0
     const read=async()=>{
       if(busy.current)return
+      began=Date.now()
       const known=current.current
       // Without a transcript the server searches the workspace's transcripts; look again only now and then.
       if(known&&!known.available&&Date.now()-checked<15000)return
@@ -241,6 +254,14 @@ export function ConversationView({sessionId,onUnavailable}:{sessionId:string;onU
           if(data.entries.length||data.end!==known.end)apply(data,'newer')
           return
         }
+        // Asked for when the pointer came to the session: it is on its way, or here by now.
+        const coming=known?undefined:pageComing(sessionId)
+        if(coming){
+          await coming
+          if(alive.current!==generation)return
+          const page=keptPage(sessionId)
+          if(page){apply(page,'replace');return}
+        }
         const {response,data}=await get('')
         if(!response.ok)throw Error(data.detail||'대화를 불러오지 못했습니다.')
         if(alive.current!==generation)return
@@ -253,8 +274,17 @@ export function ConversationView({sessionId,onUnavailable}:{sessionId:string;onU
     const timer=setInterval(()=>{if(!document.hidden)void read()},POLL)
     const shown=()=>{if(!document.hidden)void read()}
     document.addEventListener('visibilitychange',shown)
+    // The agent's screen moved: what it says is in its transcript about now.
+    const moved=()=>{
+      if(soon||document.hidden)return
+      soon=window.setTimeout(()=>{soon=0;void read()},Math.max(150,began+SOON-Date.now()))
+    }
+    let frames=screenListeners.get(sessionId)
+    if(!frames)screenListeners.set(sessionId,frames=new Set())
+    frames.add(moved)
     return()=>{
-      controller.abort();clearInterval(timer);document.removeEventListener('visibilitychange',shown);alive.current++
+      frames.delete(moved);if(!frames.size&&screenListeners.get(sessionId)===frames)screenListeners.delete(sessionId)
+      clearTimeout(soon);controller.abort();clearInterval(timer);document.removeEventListener('visibilitychange',shown);alive.current++
       const {top,at}=leaving.current;leaving.current={top:0,at:0}
       if(Date.now()-at<5000&&!follow.current&&current.current?.available)left.set(sessionId,{page:current.current,top})
     }

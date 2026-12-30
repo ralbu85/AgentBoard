@@ -13,7 +13,7 @@ from xml.etree import ElementTree
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, Request, Query
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from starlette.requests import ClientDisconnect
 
 from . import config, convert, office, textfile
@@ -88,7 +88,8 @@ async def read_file(path: str = Query(...), _=Depends(verify)):
         return _forbidden()
     if not p.is_file():
         return JSONResponse({"error": "Not a file"}, 404)
-    if p.stat().st_size > 10 * 1024 * 1024:
+    st = p.stat()   # before the bytes: a write in between then shows as a change
+    if st.st_size > 10 * 1024 * 1024:
         return JSONResponse({"error": "File too large"}, 413)
     try:
         raw = p.read_bytes()
@@ -98,7 +99,7 @@ async def read_file(path: str = Query(...), _=Depends(verify)):
     text = textfile.decode(raw)
     if text is None:   # no text: a tab must not edit it (textfile)
         return {"path": str(p), "content": "", "binary": True, "size": len(raw), "version": version}
-    return {"path": str(p), "content": text[0], "encoding": text[1], "size": len(raw), "version": version}
+    return {"path": str(p), "content": text[0], "encoding": text[1], "size": len(raw), "version": version, "signature": _signature(st)}
 
 
 def _signature(st):
@@ -190,7 +191,7 @@ async def office_convert(path: str = Query(...), _=Depends(verify)):
 
 
 @router.get("/file-raw")
-async def read_file_raw(path: str = Query(...), download: bool = False, _=Depends(verify)):
+async def read_file_raw(request: Request, path: str = Query(...), download: bool = False, _=Depends(verify)):
     p = _safe_path(path)
     if p is None:
         return _forbidden()
@@ -209,7 +210,12 @@ async def read_file_raw(path: str = Query(...), download: bool = False, _=Depend
     # Ranges answered, so a video seeks and Safari plays it. The version these
     # bytes are, for a view that keeps its copy (a PDF): `/api/file-stat` then
     # tells it whether the file changed since.
-    return FileResponse(p, media_type=mime, stat_result=st, headers={"X-File-Signature": _signature(st)})
+    # A browser may keep them, asking each time whether they are still the
+    # file's: a picture shown again costs one short answer, not its bytes.
+    headers = {"X-File-Signature": _signature(st), "ETag": f'"{_signature(st)}"', "Cache-Control": "private, no-cache"}
+    if request.headers.get("if-none-match", "").removeprefix("W/") == headers["ETag"]:
+        return Response(status_code=304, headers=headers)
+    return FileResponse(p, media_type=mime, stat_result=st, headers=headers)
 
 
 _DIFF_MAX = 800_000  # cap diff payload so a huge change set doesn't flood the client
@@ -329,6 +335,8 @@ async def write_file(req: FileWriteRequest, _=Depends(verify)):
             f.write(data)
         if p.exists():
             tmp.chmod(p.stat().st_mode & 0o777)
+        # Taken before the rename, which keeps all three: a write right after ours isn't named as ours.
+        signature = _signature(tmp.stat())
         os.replace(tmp, p)
     except Exception as e:
         try:
@@ -336,7 +344,7 @@ async def write_file(req: FileWriteRequest, _=Depends(verify)):
         except Exception:
             pass
         return {"ok": False, "error": str(e)}
-    return {"ok": True, "path": str(p), "version": hashlib.sha256(data).hexdigest()}
+    return {"ok": True, "path": str(p), "version": hashlib.sha256(data).hexdigest(), "signature": signature}
 
 
 _DOC_MAX = 256 * 1024 * 1024

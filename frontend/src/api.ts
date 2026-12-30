@@ -1,3 +1,4 @@
+import { readText } from './fileReads'
 import { useToasts } from './toasts'
 
 const BASE = ''
@@ -31,7 +32,8 @@ async function mutate(method: string, url: string, body: object) {
 }
 const post = (url: string, body: object = {}) => mutate('POST', url, body)
 
-export type SaveResult = { ok: true; version: string } | { ok: false; conflict: boolean; error: string }
+export type SaveResult = { ok: true; version: string; signature?: string }   // signature: as /api/file-stat names the file just written
+  | { ok: false; conflict: boolean; error: string }
 /** Autosave reports in the document's own toolbar, so no failure toast here.
  *  `conflict`: the file changed on disk since `expectedVersion`. */
 async function saveQuiet(path: string, content: string, expectedVersion?: string, encoding?: string): Promise<SaveResult> {
@@ -42,7 +44,7 @@ async function saveQuiet(path: string, content: string, expectedVersion?: string
       credentials: 'include', body: JSON.stringify({ path, content, expectedVersion, ...(encoding && encoding !== 'utf-8' ? {encoding} : {}) }),
     })
     const data = await res.json().catch(() => null)
-    if (res.ok && data?.ok === true && typeof data.version === 'string') return { ok: true, version: data.version }
+    if (res.ok && data?.ok === true && typeof data.version === 'string') return { ok: true, version: data.version, signature: data.signature }
     return { ok: false, conflict: res.status === 409, error: typeof data?.error === 'string' ? data.error : `HTTP ${res.status}` }
   } catch {
     return { ok: false, conflict: false, error: '연결 실패' }
@@ -89,7 +91,12 @@ export const api = {
   pushUnsubscribe: (endpoint: string) => post('/api/push/unsubscribe', { endpoint }),
   browse: (path: string) => get(`/api/browse?path=${encodeURIComponent(path)}`),
   files: (path: string) => get(`/api/files?path=${encodeURIComponent(path)}`),
-  readFile: (path: string) => get(`/api/file?path=${encodeURIComponent(path)}`),
+  /** A file's text; throws with the server's answer (`status`) where there is none to give. */
+  readFile: async (path: string) => {
+    const file = await readText(path)
+    if (file.status >= 400) throw Object.assign(Error(file.error || `HTTP ${file.status}`), {status: file.status})
+    return file
+  },
   gitDiff: (path: string) => get(`/api/git/diff?path=${encodeURIComponent(path)}`),
   capture: (id: string) => get(`/api/capture?id=${encodeURIComponent(id)}`),
   writeFile: (path: string, content: string, expectedVersion?: string) => post('/api/file', { path, content, expectedVersion }),

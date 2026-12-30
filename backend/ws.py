@@ -40,6 +40,9 @@ def _screen_only(ws_id: int, msg: dict) -> bool:
     return msg.get('type') == 'snapshot' and split_id(msg.get('id', '')) in _ws_screen_only.get(ws_id, ())
 
 
+streamer.set_screen_only(lambda ws_id, id: (LOCAL, id) in _ws_screen_only.get(ws_id, ()))
+
+
 def _for(ws_id: int, msg: dict) -> dict:
     return _screen_of(msg) if _screen_only(ws_id, msg) else msg
 

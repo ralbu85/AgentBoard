@@ -4,9 +4,13 @@ import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest'
 import {ConversationView,conversationHtml,conversationItems,toolCounts} from './ConversationView'
 import {OpenNamed,onFolder} from '../Viewer/openFile'
 import {useStore} from '../../store'
+import {forgetPages,keepPage,keptPage,latestPart,readPageAhead} from './conversationPages'
+import {forgetFiles} from './fileNames'
+import {screenListeners} from '../../ws'
 
 let container:HTMLDivElement,root:Root
 beforeEach(()=>{
+  forgetPages();forgetFiles()
   ;(globalThis as any).IS_REACT_ACT_ENVIRONMENT=true
   container=document.createElement('div');document.body.append(container);root=createRoot(container)
   vi.stubGlobal('ResizeObserver',class {observe(){} unobserve(){} disconnect(){}})
@@ -80,6 +84,40 @@ it('reads only what the agent appended, and starts over when the transcript chan
   await act(async()=>{await vi.advanceTimersByTimeAsync(2000)})
   expect(fetcher.mock.calls[3][0]).toBe('/api/conversations/1')
   expect([...container.querySelectorAll('article')].map(a=>a.textContent?.trim())).toEqual(['새 대화'])
+})
+it('shows a conversation read before at once, and fetches only what was added since',async()=>{
+  vi.useFakeTimers()
+  const said=(id:number,text:string)=>({id:`${id}:0`,kind:'message',role:'assistant',text,timestamp:''})
+  const answers=[{available:true,source:'claude:a',entries:[said(0,'첫 답')],choices:[],before:null,end:100},{available:true,source:'claude:a',entries:[said(100,'새 답')],end:180}]
+  let send:(v:unknown)=>void=()=>{}
+  const fetcher=vi.fn((_url:string)=>new Promise(resolve=>{send=()=>resolve({ok:true,status:200,json:async()=>answers.shift()})}))
+  vi.stubGlobal('fetch',fetcher)
+  const show=(id:string)=>act(async()=>root.render(createElement(ConversationView,{key:id,sessionId:id})))
+  // Asked for as the pointer came to it: turning to it waits for that one answer, not for another.
+  void readPageAhead('1')
+  await show('1')
+  expect([container.textContent,fetcher.mock.calls.length]).toEqual([expect.stringContaining('불러오는 중'),1])
+  await act(async()=>{send(0);await vi.advanceTimersByTimeAsync(0)})
+  expect([container.textContent,fetcher.mock.calls.length]).toEqual([expect.stringContaining('첫 답'),1])
+  await act(async()=>root.render(createElement('p')))
+  await show('1')
+  expect(container.textContent).toContain('첫 답')
+  expect(fetcher.mock.calls.map(call=>call[0])).toEqual(['/api/conversations/1','/api/conversations/1?after=100&source=claude%3Aa'])
+  await act(async()=>{send(0);await vi.advanceTimersByTimeAsync(0)})
+  expect([...container.querySelectorAll('article')].map(a=>a.textContent?.trim())).toEqual(['첫 답','새 답'])
+  expect(keptPage('1')!.end).toBe(180)
+  // The agent's screen moves: read again within a second, not at the next poll.
+  answers.push({available:true,source:'claude:a',entries:[],end:180})
+  await act(async()=>{await vi.advanceTimersByTimeAsync(900);screenListeners.get('1')!.forEach(hear=>hear({data:'',snapshot:false}));await vi.advanceTimersByTimeAsync(200)})
+  expect(fetcher).toHaveBeenCalledTimes(3)
+})
+it('keeps the latest part of a long conversation, cut between two records',()=>{
+  const entries=Array.from({length:450},(_,i)=>({id:`${Math.floor(i/3)*10}:${i%3}`,kind:'message' as const,timestamp:''}))
+  const page={available:true,entries,choices:[],before:null,end:9}
+  const kept=latestPart(page)
+  expect([kept.entries[0].id,kept.before,kept.entries.length]).toEqual(['840:0',840,198])
+  expect(latestPart({...page,entries:entries.slice(0,40)}).entries).toHaveLength(40)
+  keepPage('9',{...page,available:false});expect(keptPage('9')).toBeUndefined()
 })
 it('folds the tool runs between two messages into one line, marked by how they ended',()=>{
   const items=conversationItems([

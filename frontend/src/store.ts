@@ -276,20 +276,30 @@ function shareKeptTabs(){
 const publishTab=(key:string,tab:ViewerTab)=>{const entry=sharedTab(tab);if(entry)publishSessionView({action:'tab-open',key,tab:entry},key)}
 const publishSelection=(key:string,id:string)=>publishSessionView({action:'tab-select',key,id,device:DEVICE})
 
-// A tab opened from another device: its text comes from disk.
-async function readTab(key:string, tab:ViewerTab){
+// A tab shown before its text (just opened, from another device, or after a
+// reload): the text comes from disk, asked for once. False when it can't be read.
+const readingTabs = new Map<string, Promise<boolean>>()
+export function readTab(key:string, tab:ViewerTab): Promise<boolean> {
+  const at = `${key}\n${tab.id}`, going = readingTabs.get(at) || readTabText(key, tab).finally(() => { readingTabs.delete(at) })
+  readingTabs.set(at, going)
+  return going
+}
+async function readTabText(key:string, tab:ViewerTab) {
+  // Not text, or too big to edit: a file tab, which doesn't read it as text.
+  const asFile: Partial<ViewerTab> = {type: 'file', lang: '', content: `/api/file-raw?path=${encodeURIComponent(tab.path)}`}
   let loaded: Partial<ViewerTab>
   try {
     const res = await api.readFile(tab.path)
-    loaded = res?.binary ? {type: 'file', content: `/api/file-raw?path=${encodeURIComponent(tab.path)}`}
-      : typeof res?.content === 'string' ? {content: res.content, version: res.version, disk: res.content, ...(res.encoding && res.encoding !== 'utf-8' ? {encoding: res.encoding} : {})}
+    loaded = res.binary ? asFile
+      : typeof res.content === 'string' ? {content: res.content, version: res.version, disk: res.content, encoding: res.encoding && res.encoding !== 'utf-8' ? res.encoding : undefined}
       : {missing: true}
-  } catch { loaded = {missing: true} }
+  } catch (error) { loaded = (error as {status?: number}).status === 413 ? asFile : {missing: true} }
   useStore.setState(state => {
     const view = state._viewerState[key], current = view?.tabs.find(t => t.id === tab.id)
-    if (!view || !current?.pending) return {}
-    return {_viewerState: {...state._viewerState, [key]: {...view, tabs: view.tabs.map(t => t === current ? {...current, ...loaded, pending: false} : t)}}}
+    if (!view || !current?.pending && !current?.missing) return {}
+    return {_viewerState: {...state._viewerState, [key]: {...view, tabs: view.tabs.map(t => t === current ? {...current, missing: false, ...loaded, pending: false} : t)}}}
   })
+  return !loaded.missing
 }
 function rememberedView(key:string, tab:ViewerTab):ViewerTab{
   try { const view = JSON.parse(localStorage.getItem(`agentboard.fileView.${key}:${tab.path}`) || 'null'); return view ? {...tab, viewState: view} : tab } catch { return tab }
@@ -580,7 +590,7 @@ export const useStore = create<AppState>((set, get) => ({
       set({ _viewerState: { ..._viewerState, [activeId]: nextVs } })
       persistViewer(activeId, nextVs)
       clearChanges(`${activeId}\n${id}`)
-      if (tab && tab.type !== 'terminal' && tab.type !== 'diff' && tab.path.startsWith('/') && !tab.id.startsWith('log:')) noteClosed(activeId, tab)
+      if (tab && !tab.pending && !tab.missing && tab.type !== 'terminal' && tab.type !== 'diff' && tab.path.startsWith('/') && !tab.id.startsWith('log:')) noteClosed(activeId, tab)
       if (tab && isShared(tab)) publishSessionView({action: 'tab-close', key: activeId, id}, activeId)
     }
     const tab = get()._viewerState[activeId]?.tabs.find(t => t.id === id)
@@ -728,8 +738,12 @@ export const useStore = create<AppState>((set, get) => ({
     })
     restoringViewers.delete(key)
     if(get()._sessionOrders[key]?.length)get().ensureSessionTabs(key)
-    // The workspace shows at once; each file's text follows from disk.
-    await Promise.all((get()._viewerState[key]?.tabs || []).filter(t => t.pending).map(t => readTab(key, t)))
+    // The workspace shows at once; each file's text follows from disk, the one in
+    // view first and the rest one at a time: asked for together, on a slow link
+    // the one being waited for came last.
+    const view = get()._viewerState[key], waiting = (view?.tabs || []).filter(t => t.pending)
+    for (const tab of waiting.sort((a, b) => Number(b.id === view.activeTabId) - Number(a.id === view.activeTabId)))
+      if (get()._viewerState[key]?.tabs.find(t => t.id === tab.id)?.pending) await readTab(key, tab)   // unless a pane that shows it has
   },
 
   ensureSessionTabs: (key) => set(state => {

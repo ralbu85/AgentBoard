@@ -55,7 +55,7 @@ class FakeStreamer:
     def set_active(self, id, ws_id=0):
         self.actives.append((id, ws_id))
 
-    async def get_snapshot(self, id, name):
+    async def get_snapshot(self, id, name, ws_id=0):
         return self.snapshot_data
 
     async def poll_now(self, id):

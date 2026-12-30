@@ -8,9 +8,8 @@ import * as TM from './TerminalManager'
 import { AgentIcon } from '../AgentIcon'
 import {ConversationView} from './ConversationView'
 import {TerminalTail} from './TerminalTail'
-import type {Session} from '../../types'
 import { SessionStatusBadge } from '../SessionStatusBadge'
-import { sessionStatus } from '../../sessionStatus'
+import { isAgentSession, sessionStatus } from '../../sessionStatus'
 
 import '@xterm/xterm/css/xterm.css'
 
@@ -18,7 +17,6 @@ import '@xterm/xterm/css/xterm.css'
 // one click away and is what every other program shows. 터미널 lasts while the
 // session is in view: remembered, one click left every agent session on the
 // terminal from then on, as if the update had been undone.
-export const isAgentSession = (s?: Session) => !!s && (s.host || 'local') === 'local' && /claude|codex|antigravity|(?:^|[\s/])agy(?=\s|$)/i.test(`${s.process || ''} ${s.cmd || ''}`)
 
 export function TerminalPane({ sessionId }: { sessionId?: string }) {
   const containerRef = useRef<HTMLDivElement>(null)

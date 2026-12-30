@@ -93,3 +93,17 @@ it('pauses synchronization deadlines while hidden and resumes on mobile foregrou
   document.dispatchEvent(new Event('visibilitychange'))
   expect(socket.sent).toEqual([{type:'session-sync'}])
 })
+
+it('says that a conversation shows the screen alone before its session is turned to, and not of a terminal in view',async()=>{
+  const ws=await import('./ws')
+  ;(state as unknown as {sessions:object}).sessions={'1':{id:'1',process:'claude'},'2':{id:'2',process:'bash'}}
+  ws.initWs();const socket=Socket.instances[0];socket.open()
+  const heard=()=>socket.sent.splice(0).filter(m=>['active','screen-only'].includes((m as {type:string}).type))
+  heard()
+  ws.notifyActive('1')
+  expect(heard()).toEqual([{type:'screen-only',id:'1',on:true},{type:'active',id:'1'}])
+  ws.notifyActive('2')
+  expect(heard()).toEqual([{type:'active',id:'2'}])
+  ws.showsTerminal('1',true);ws.notifyActive('1')
+  expect(heard()).toEqual([{type:'screen-only',id:'1',on:false},{type:'active',id:'1'}])
+})

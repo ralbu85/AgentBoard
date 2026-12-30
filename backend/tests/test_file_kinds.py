@@ -108,6 +108,12 @@ def test_a_shown_file_answers_ranges_so_media_can_seek(tmp_path, monkeypatch):
     assert part.headers['content-type'] == 'video/mp4' and 'x-file-signature' in part.headers
     whole = client.get('/api/file-raw', params={'path': str(clip)})
     assert whole.status_code == 200 and len(whole.content) == 1024 and 'attachment' not in whole.headers.get('content-disposition', '')
+    # A browser keeps the bytes and asks whether they are still the file's.
+    kept = {'If-None-Match': whole.headers['etag']}
+    again = client.get('/api/file-raw', params={'path': str(clip)}, headers=kept)
+    assert whole.headers['cache-control'] == 'private, no-cache' and again.status_code == 304 and not again.content
+    clip.write_bytes(b'another cut')
+    assert client.get('/api/file-raw', params={'path': str(clip)}, headers=kept).content == b'another cut'
 
 
 def _soffice():

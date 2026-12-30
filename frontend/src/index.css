@@ -787,6 +787,9 @@ body {
 .vtab[draggable]:active { cursor: grabbing; opacity: 0.6; }
 
 .viewer-content { flex: 1; overflow: auto; -webkit-overflow-scrolling: touch; position: relative; }
+/* A file being read: a word about it only when it takes a while. */
+.viewer-loading { animation: viewer-loading 0s .25s both; }
+@keyframes viewer-loading { from { visibility: hidden; } }
 .viewer-empty { display: flex; align-items: center; justify-content: center; height: 100%; color: var(--text-muted); font-size: var(--fs-base); }
 
 .terminal-container {

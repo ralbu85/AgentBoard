@@ -1,6 +1,6 @@
 import {createContext} from 'react'
 import {useToasts} from '../../toasts'
-import {useStore, viewerKey, type ViewerTab} from '../../store'
+import {readTab, useStore, viewerKey, type ViewerTab} from '../../store'
 
 /** How a file opens in a tab: one place for the file explorer, links in
  *  documents and a LaTeX source's \input. PDFs and pictures open in their
@@ -51,6 +51,12 @@ const LANGS: Record<string, string> = {
 /** The editor's language for a file, by its name ('' for plain text). */
 export const langOf = (name: string) => LANGS[extOf(name)] || ''
 
+/** Whether opening it reads it as text (`size` in bytes, when known). */
+export function readAsText(path: string, size = 0) {
+  const ext = extOf(path.slice(path.lastIndexOf('/') + 1))
+  return !(ext === 'pdf' || IMAGES.has(ext) || VIDEO.has(ext) || AUDIO.has(ext) || OFFICE.has(ext) || BINARY.has(ext) || size > TEXT_MAX)
+}
+
 export const rawUrl = (path: string) => `/api/file-raw?path=${encodeURIComponent(path)}`
 
 /** Open `path` in a tab (or show the one open). `size`, when known, spares
@@ -63,17 +69,21 @@ export async function openPath(path: string, ownerKey: string, size?: number): P
   }
   if (ext === 'pdf') return open({type: 'pdf', content: rawUrl(path), lang: ''})
   if (IMAGES.has(ext)) return open({type: 'image', content: rawUrl(path), lang: ''})
-  if (VIDEO.has(ext) || AUDIO.has(ext) || OFFICE.has(ext) || BINARY.has(ext) || (size ?? 0) > TEXT_MAX) return open({type: 'file', content: rawUrl(path), lang: ''})
-  let res: Response
-  try { res = await fetch(`/api/file?path=${encodeURIComponent(path)}`, {credentials: 'include'}) } catch { useToasts.getState().push('파일을 읽지 못했습니다. 연결을 확인해 주세요.'); return false }
-  if (res.status === 413) return open({type: 'file', content: rawUrl(path), lang: ''})
-  const file = await res.json().catch(() => null)
-  if (!res.ok || !file) { useToasts.getState().push(`${name}: ${typeof file?.error === 'string' ? file.error : '파일을 읽지 못했습니다.'}`); return false }
-  if (file.binary) return open({type: 'file', content: rawUrl(path), lang: ''})
-  if (typeof file.content !== 'string') return false
+  if (!readAsText(path, size)) return open({type: 'file', content: rawUrl(path), lang: ''})
+  // The tab shows as soon as it is asked for, and its text when it has come.
   const type: ViewerTab['type'] = ext === 'ipynb' ? 'notebook' : ext === 'tex' ? 'latex' : MARKDOWN.has(ext) ? 'markdown' : 'code'
-  return open({type, content: file.content, lang: ext === 'ipynb' ? 'json' : langOf(name), version: file.version,
-    ...(file.encoding && file.encoding !== 'utf-8' ? {encoding: file.encoding} : {})})
+  const view = useStore.getState()._viewerState[ownerKey], before = view?.tabs.find(t => t.id === view.activeTabId), here = view?.tabs.find(t => t.path === path)
+  if (here) useStore.getState().openTab(here, ownerKey)
+  else open({type, content: '', lang: ext === 'ipynb' ? 'json' : langOf(name), pending: true})
+  if (here && !here.pending && !here.missing) return true
+  const tab = useStore.getState()._viewerState[ownerKey]?.tabs.find(t => t.path === path)
+  if (!tab || await readTab(ownerKey, tab)) return !!tab
+  useToasts.getState().push(`${name}: 파일을 읽지 못했습니다. 지워졌거나 옮겨졌을 수 있습니다.`)
+  // Nothing to show: back to what was in view, unless the reader has gone on since.
+  const now = useStore.getState()
+  if (now._viewerState[ownerKey]?.activeTabId === tab.id && before && before.id !== tab.id) now.openTab(before, ownerKey)
+  now.closeTab(tab.id, ownerKey)
+  return false
 }
 
 /** Open a page or document a link or an \input names. */

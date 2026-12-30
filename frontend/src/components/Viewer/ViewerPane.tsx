@@ -3,7 +3,7 @@ import { kindOfTab } from '../../fileKinds'
 import {WorkspaceTabs} from './WorkspaceTabs'
 import {MemoChatButton} from './memoChat'
 import { useState, useRef, useCallback, useEffect, useMemo, useLayoutEffect, Fragment } from 'react'
-import { isEditableFile, useStore, viewerKey, type ViewerTab } from '../../store'
+import { isEditableFile, readTab, useStore, viewerKey, type ViewerTab } from '../../store'
 import { useToasts } from '../../toasts'
 import { notifyActive } from '../../ws'
 import { api } from '../../api'
@@ -23,6 +23,8 @@ import { onBeside, useInView } from './inView'
 import { besidePane, leaves, mapTree, moveTab, newLeaf, readLayout, saveLayout, syncTree, type PaneNode, type TreeNode, type DropZone } from './layout'
 import { NotebookView } from './NotebookView'
 import { useNotebooks } from './notebookRuntime'
+import { isAgentSession } from '../../sessionStatus'
+import { readPagesAhead } from '../Terminal/conversationPages'
 import { downloadFile, downloadText } from '../../transfers'
 
 const EMPTY_TABS: ViewerTab[] = []
@@ -70,6 +72,14 @@ function WorkspaceViewer({workspaceKey, tabs, activeTabId}: {workspaceKey:string
     } else if (state._viewerState[workspaceKey]?.activeTabId!==id) state.setActiveTab(id)
     setTree(prev => leaves(prev).find(p=>p.id===pane)?.activeTabId===id ? prev : mapTree(prev, n=>n.type==='leaf'&&n.id===pane ? {...n,activeTabId:id} : n))
   }
+  // The conversations of the other sessions here, once this one is up: turning to them then shows them at once.
+  useEffect(() => {
+    const {sessions, activeId} = useStore.getState()
+    const ids = workspaceSessionIds.split('\0').filter(id => id !== activeId && isAgentSession(sessions[id]))
+    if (!ids.length || (navigator as {connection?: {saveData?: boolean}}).connection?.saveData) return
+    const timer = window.setTimeout(() => void readPagesAhead(ids), 1500)
+    return () => window.clearTimeout(timer)
+  }, [workspaceKey, workspaceSessionIds])
   // A file named in a conversation. Stable, so a new tab doesn't draw every conversation again.
   const shown = useRef(displayedTree); shown.current = displayedTree
   const openNamed = useCallback((session:string, path:string, line:number) => {
@@ -129,11 +139,16 @@ function RenderNode({node,...actions}: {node:TreeNode}&PaneActions) {
   </div>
 }
 
-const KEPT_EDITORS = 3
+const KEPT = 3   // of each kind, per pane
 /** Quiet after the last scroll before a tab's place is stored (ms). */
 const VIEW_REST = 300
 /** A tab whose document lives in its own editor (Hangul, Word, Excel, PowerPoint). */
 const keepsEditor = (tab: ViewerTab) => tab.type === 'file' && tab.path.startsWith('/') && OFFICE.has(extOf(tab.name))
+/** A Markdown page: kept, it goes on following its file behind another tab, and
+ *  coming back shows what an agent wrote at once, where the reader was. Drawn
+ *  anew it showed the old text first and fetched every picture again. */
+const keepsPage = (tab: ViewerTab) => tab.type === 'markdown' && isEditableFile(tab)
+const NO_MEMOS: Memo[] = []
 
 function LeafPane({ node, tabs, activeTabId, split, onClose, onSelect, onMove, onMerge }: {node:PaneNode}&PaneActions) {
   const [dropZone, setDropZone] = useState<DropZone|null>(null)
@@ -142,23 +157,29 @@ function LeafPane({ node, tabs, activeTabId, split, onClose, onSelect, onMove, o
   const markTabSaved = useStore(s => s.markTabSaved)
   const ownerKey = useStore(viewerKey)
   const activeTab = tabs.find(t => t.id === node.activeTabId) || tabs.find(t => node.tabIds.includes(t.id))
+  // In view and still without its text: it goes before the workspace's others.
+  useEffect(() => { if (activeTab?.pending) void readTab(ownerKey, activeTab) }, [ownerKey, activeTab?.id, activeTab?.pending])
 
   const isTextTab = activeTab && (activeTab.type === 'code' || activeTab.type === 'markdown' || activeTab.type === 'latex' || activeTab.type === 'notebook')
   const isNb = activeTab?.type === 'notebook'
   // A document's editor holds its unsaved work and undo, and takes seconds to open: the last
-  // few opened here stay mounted (hidden) while another tab shows. One with unsaved work isn't let go.
+  // few opened here stay mounted (hidden) while another tab shows, and the last few Markdown
+  // pages. An editor with unsaved work isn't let go.
   const [kept, setKept] = useState<string[]>([])
+  const keeps = !!activeTab && (keepsEditor(activeTab) || keepsPage(activeTab))
   useEffect(() => {
     setKept(list => {
       const here = list.filter(id => node.tabIds.includes(id))
-      if (!activeTab || !keepsEditor(activeTab)) return here.length === list.length ? list : here
+      if (!activeTab || !keeps) return here.length === list.length ? list : here
       const next = [activeTab.id, ...here.filter(id => id !== activeTab.id)]
-      for (let i = next.length - 1; i > 0 && next.length > KEPT_EDITORS; i--) if (!documentDirty(next[i])) next.splice(i, 1)
+      const isPage = (id: string) => { const t = tabs.find(x => x.id === id); return !!t && keepsPage(t) }
+      const mine = next.filter(id => isPage(id) === isPage(activeTab.id))
+      for (let i = mine.length - 1, over = mine.length - KEPT; i > 0 && over > 0; i--) if (!documentDirty(mine[i])) { next.splice(next.indexOf(mine[i]), 1); over-- }
       return next
     })
-  }, [activeTab?.id, node.tabIds.join('\n')])
+  }, [activeTab?.id, keeps, node.tabIds.join('\n')])
   // The tab in view goes in at once, so its editor mounts once, where it will stay.
-  const keepNow = (activeTab && keepsEditor(activeTab) && !kept.includes(activeTab.id) ? [activeTab.id, ...kept] : kept).filter(id => node.tabIds.includes(id))
+  const keepNow = (activeTab && keeps && !kept.includes(activeTab.id) ? [activeTab.id, ...kept] : kept).filter(id => node.tabIds.includes(id))
   // Images aren't edited here; they reload when the file changes (a PDF follows its file itself).
   const fileChanges = useFileChanges(activeTab && activeTab.type === 'image' && activeTab.path.startsWith('/') ? activeTab.path : undefined)
 
@@ -341,19 +362,26 @@ function LeafPane({ node, tabs, activeTabId, split, onClose, onSelect, onMove, o
         {/* A tab that fails to draw shows its error in its own place; the rest of the app stays. */}
         <ErrorBoundary key={activeTab?.id} where={activeTab ? `${activeTab.type} ${activeTab.type === 'terminal' ? '' : extOf(activeTab.name)}` : 'pane'}>
         {!activeTab ? <div className="viewer-empty">Drop here</div>
-          : activeTab.pending ? <div className="viewer-empty">불러오는 중…</div>
+          : activeTab.pending ? <div className="viewer-empty viewer-loading">불러오는 중…</div>
           : activeTab.missing ? <div className="viewer-empty">파일을 읽지 못했습니다. 지워졌거나 옮겨졌을 수 있습니다.<br/>{activeTab.path}</div>
           : activeTab.type === 'terminal' ? <TerminalTab key={activeTab.sessionId} sessionId={activeTab.sessionId!} />
           : activeTab.type === 'diff' ? <DiffView diff={activeTab.content} />
           : activeTab.type === 'pdf' ? <PdfViewer key={activeTab.id} url={activeTab.content} path={activeTab.path.startsWith('/') ? activeTab.path : undefined} viewState={activeTab.viewState} onViewChange={rememberView} mark={<KindMark kind={kindOfTab(activeTab)}/>} />
           : activeTab.type === 'image' ? <FileContent key={activeTab.id} content={fileChanges ? `${activeTab.content}&_v=${fileChanges}` : activeTab.content} type="image" lang="" mark={<KindMark kind={kindOfTab(activeTab)}/>} />
-          : activeTab.type === 'file' && !keepNow.includes(activeTab.id) ? <FileView key={activeTab.id} tab={activeTab} ownerKey={ownerKey}/>
-          : activeTab.type === 'file' ? null
+          : keepNow.includes(activeTab.id) ? null
+          : activeTab.type === 'file' ? <FileView key={activeTab.id} tab={activeTab} ownerKey={ownerKey}/>
           : isNb ? <NotebookView key={activeTab.path} tab={activeTab} ownerKey={ownerKey} />
           : <DocSurface key={activeTab.id} tab={activeTab} ownerKey={ownerKey} memos={memos} onContextMenu={handleCtxMenu} onViewChange={rememberView} />
         }
         </ErrorBoundary>
-        {keepNow.map(id => { const t = tabs.find(x => x.id === id); return t && <div key={id} className="viewer-kept" hidden={id !== activeTab?.id || !!activeTab?.pending || !!activeTab?.missing}><ErrorBoundary where={`file ${extOf(t.name)}`}><FileView tab={t} ownerKey={ownerKey}/></ErrorBoundary></div> })}
+        {keepNow.map(id => {
+          const t = tabs.find(x => x.id === id), away = id !== activeTab?.id
+          if (!t || t.type !== 'file' && (t.pending || t.missing)) return null   // a page has nothing to draw yet
+          return <div key={id} className="viewer-kept" hidden={away || !!t.pending || !!t.missing}><ErrorBoundary where={`${t.type} ${extOf(t.name)}`}>
+            {t.type === 'file' ? <FileView tab={t} ownerKey={ownerKey}/>
+              : <DocSurface tab={t} ownerKey={ownerKey} away={away} memos={away ? NO_MEMOS : memos} onContextMenu={handleCtxMenu} onViewChange={away ? undefined : rememberView}/>}
+          </ErrorBoundary></div>
+        })}
       </div>
       </div>
       {dropZone&&<div className={`pane-drop-overlay pane-drop-${dropZone}`}>{dropZone==='center'?'이 화면으로 탭 이동':'여기에 화면 분할'}</div>}

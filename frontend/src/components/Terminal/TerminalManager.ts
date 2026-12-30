@@ -10,7 +10,7 @@ import {MobileTerminalView} from './MobileTerminalView'
 import {BottomPin} from './bottomPin'
 import {XTERM_THEME} from './terminalTheme'
 import {useToasts} from '../../toasts'
-import { send } from '../../ws'
+import { send, showsTerminal } from '../../ws'
 import { useStore } from '../../store'
 import { noteKeys } from './agentRequests'
 
@@ -739,6 +739,7 @@ export function reveal(id: string) {
 // A newly selected session opens at the latest output. Ordinary refits and
 // updates while it stays visible continue to preserve an intentional read.
 export function mountInto(id: string, container: HTMLElement) {
+  showsTerminal(id, true)
   open(id, container)
   const t=terminals.get(id)!
   t.followOnReveal=true
@@ -765,6 +766,7 @@ export function unmountFrom(id:string,container:HTMLElement){
   t.nativeSelection?.clear()
   readingIntent(t)
   releaseViewport(id)
+  showsTerminal(id, false)
   t.el.style.display='none'
   t.el.remove()
 }

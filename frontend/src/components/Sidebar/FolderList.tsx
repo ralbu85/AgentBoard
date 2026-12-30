@@ -131,7 +131,7 @@ export function FolderList({ onSelect }: Props) {
           const line = showProgress ? progressLine(session, status, state.progress[id]) : ''
           return <div key={id} className="workspace-session-row" onContextMenu={sessionMenuAt(id)}><button data-state={status} data-unread={pending||undefined} data-completed={completed||undefined} aria-current={state.activeId === id && active ? 'true' : undefined}
             aria-label={`${selected?'선택됨, ':''}${sessionLabel(session)}, ${display.label}${pending?', 미확인 완료':''}`} className={`workspace-session ${selected ? 'selected' : ''} ${pending ? 'has-unread' : ''}`}
-            data-tip={sessionTip(session, status, state.progress[id], pending ? '확인하지 않은 완료 결과' : display.label, showProgress)} onClick={() => { state.setActive(id); state.acknowledgeCompletion(id); onSelect?.() }}>
+            data-tip={sessionTip(session, status, state.progress[id], pending ? '확인하지 않은 완료 결과' : display.label, showProgress)} data-warm-session={id} onClick={() => { state.setActive(id); state.acknowledgeCompletion(id); onSelect?.() }}>
             <AgentIcon session={session} />
             <span className="tab-terminal-fallback" aria-hidden="true"><WorkbenchIcon name="terminal" /></span>
             <span className="workspace-session-details"><span className="workspace-session-name">{sessionLabel(session)}</span></span>

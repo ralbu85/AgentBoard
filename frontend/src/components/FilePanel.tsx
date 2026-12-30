@@ -10,6 +10,9 @@ import { downloadFile, upload, useTransfers } from '../transfers'
 import { onFolder, openPath } from './Viewer/openFile'
 import { useToasts } from '../toasts'
 
+// Folders as last listed here: shown at once, and listed again.
+const listed = new Map<string, FileEntry[]>()
+
 // ── Tree Node component (VS Code style) ──
 function TreeDir({ dirPath, name, depth, onFileClick, refresh, bump, onUpload, dropDir }: {
   dirPath: string; name: string; depth: number
@@ -19,13 +22,14 @@ function TreeDir({ dirPath, name, depth, onFileClick, refresh, bump, onUpload, d
   dropDir: string | null            // the folder files dragged over the tree would go to
 }) {
   const [open, setOpen] = useState(() => depth === 0 || localStorage.getItem('agentboard.tree:' + dirPath) === 'open')
-  const [entries, setEntries] = useState<FileEntry[]>([])
+  const [entries, setEntries] = useState<FileEntry[]>(() => listed.get(dirPath) || [])
   const [loaded, setLoaded] = useState(false)
 
   const reload = useCallback(async () => {
     try {
       const res = await api.files(dirPath)
       setEntries(res.entries || [])
+      listed.set(dirPath, res.entries || [])
       setLoaded(true)
     } catch { /* */ }
   }, [dirPath])
@@ -73,7 +77,7 @@ function TreeDir({ dirPath, name, depth, onFileClick, refresh, bump, onUpload, d
           return <TreeDir key={entry.name} dirPath={full} name={entry.name} depth={depth + 1} onFileClick={onFileClick} refresh={refresh} bump={bump} onUpload={onUpload} dropDir={dropDir} />
         }
         return (
-          <div key={entry.name} className="tree-row tree-file" data-dir={dirPath} data-tip={`${entry.name}\n${fmtSize(entry.size)}`} data-tip-cut style={{ paddingLeft: (depth + 1) * 12 + 4 }}
+          <div key={entry.name} className="tree-row tree-file" data-warm-file={full} data-warm-size={entry.size} data-dir={dirPath} data-tip={`${entry.name}\n${fmtSize(entry.size)}`} data-tip-cut style={{ paddingLeft: (depth + 1) * 12 + 4 }}
             onClick={() => onFileClick(full, entry)}>
             <span className="tree-arrow-space" />
             <KindMark kind={kindOfName(entry.name)}/>
@@ -181,8 +185,8 @@ export function FilePanel({ initialPath, onClose }: Props) {
   }
 
   const ownerKey = useStore(viewerKey)
-  // A phone shows one thing at a time: the panel closes once a file opens.
-  const open = (full: string, size?: number) => void openPath(full, ownerKey, size).then(opened => { if (opened && window.innerWidth <= 768) onClose() })
+  // A phone shows one thing at a time: the panel closes for the file.
+  const open = (full: string, size?: number) => { void openPath(full, ownerKey, size); if (window.innerWidth <= 768) onClose() }
   const openDiffTab = useStore(s => s.openDiffTab)
 
   async function newFile() {

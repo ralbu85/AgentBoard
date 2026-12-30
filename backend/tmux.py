@@ -8,6 +8,8 @@ import socket
 import sys
 import uuid
 from pathlib import Path
+from functools import lru_cache
+
 from wcwidth import wcwidth
 
 from . import config
@@ -100,6 +102,34 @@ async def tails(names: list[str], lines: int = 20) -> dict[str, str]:
     return rows
 
 
+_width = lru_cache(maxsize=16384)(lambda char: max(0, wcwidth(char, unicode_version='11.0.0')))
+
+
+@lru_cache(maxsize=16384)
+def _cells(logical: str, cols: int) -> tuple[str, ...] | None:
+    """A line of a -J capture cut where the pane ran out of cells; None where the
+    widths can't be the pane's. A snapshot has thousands of lines, nearly all of
+    them the last snapshot's too: measured letter by letter each time, one held
+    the whole server for 0.15 s, twice a second while an agent wrote."""
+    if logical.isascii() and logical.isprintable():
+        return tuple(logical[i:i + cols] for i in range(0, len(logical), cols)) or ('',)
+    if 2 * len(logical) <= cols:
+        return (logical,)
+    chunks, current, used = [], '', 0
+    for char in logical:
+        size = _width(char)
+        if size and used == cols:
+            chunks.append(current); current, used = '', 0
+        if used + size > cols:
+            # A wide glyph that didn't fit the last column starts the next
+            # row. After a resize, tmux's reflow leaves that cell out of -J.
+            if size != 2 or used != cols - 1:
+                return None
+            chunks.append(current); current, used = '', 0
+        current += char; used += size
+    return (*chunks, current)
+
+
 def _with_soft_wraps(body: str, joined: str, cols: int) -> FrameText:
     """Recover only boundaries verified by tmux's -J capture, never by prose heuristics.
 
@@ -111,19 +141,9 @@ def _with_soft_wraps(body: str, joined: str, cols: int) -> FrameText:
     plain = [_ANSI_CAPTURE.sub('', row) for row in rows]
     wrapped, padded, index = [], list(rows), 0
     for logical in joined.removesuffix('\n').split('\n'):
-        chunks, current, used = [], '', 0
-        for char in logical:
-            size = max(0, wcwidth(char, unicode_version='11.0.0'))
-            if size and used == cols:
-                chunks.append(current); current, used = '', 0
-            if used + size > cols:
-                # A wide glyph that didn't fit the last column starts the next
-                # row. After a resize, tmux's reflow leaves that cell out of -J.
-                if size != 2 or used != cols - 1:
-                    return FrameText(body)
-                chunks.append(current); current, used = '', 0
-            current += char; used += size
-        chunks.append(current)
+        chunks = _cells(logical, cols)
+        if chunks is None:
+            return FrameText(body)
         for offset, chunk in enumerate(chunks):
             # -J folds an empty soft-wrapped row into the line above it (an
             # app's redraw after a resize leaves these behind).

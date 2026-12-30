@@ -111,7 +111,7 @@ export function WorkspaceTabs({tabs, paneIds, activeId, onSelect, onClose, onDro
     const status=activity(t), session=!isFile(t)
     return <div key={t.id} data-tab-id={t.id} className={`vtab ${session?'vtab-session':''} ${t.id===activeId?'active':''} ${dragTarget===t.id?'tab-drop-target':''}`}
       role="tab" aria-selected={t.id===activeId} aria-label={`${title(t)}${status?` · ${status.label}`:''}${t.dirty?' · 수정 중':''}`} tabIndex={t.id===activeId?0:-1} draggable
-      data-tip={tip(t,status?.label||'')} onClick={()=>onSelect(t.id)}
+      data-tip={tip(t,status?.label||'')} data-warm-session={t.sessionId} onClick={()=>onSelect(t.id)}
       onContextMenu={session&&t.sessionId?sessionMenuAt(t.sessionId):undefined}
       // The wheel button closes a file, as in a browser, never a session.
       onMouseDown={e=>{if(e.button===1)e.preventDefault()}}

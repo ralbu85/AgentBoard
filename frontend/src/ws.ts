@@ -1,4 +1,5 @@
 import { checkForUpdate } from './appUpdate'
+import { isAgentSession } from './sessionStatus'
 import { useStore } from './store'
 import type { WsMessage } from './types'
 
@@ -51,8 +52,15 @@ export type ScreenFrame = {data: string; rows?: number; wrappedRows?: number[]; 
 export const screenListeners = new Map<string, Set<(frame: ScreenFrame) => void>>()
 export const connectListeners = new Set<() => void>()
 export function setScreenOnly(id: string, on: boolean) {
+  if (screenOnly.has(id) === on) return
   if (on) screenOnly.add(id); else screenOnly.delete(id)
   if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({type: 'screen-only', id, on}))
+}
+
+// Sessions whose terminal itself is on the page, history and all.
+const terminalsShown = new Set<string>()
+export function showsTerminal(id: string, on: boolean) {
+  if (on) { terminalsShown.add(id); setScreenOnly(id, false) } else terminalsShown.delete(id)
 }
 
 // Debug counters (accessible from console/tests)
@@ -170,6 +178,9 @@ export function send(msg: object) {
 export function notifyActive(id: string | null) {
   const d = window.__wsDebug
   if (d) { d.lastNotifyActive = id; d.notifyActiveCount = (d.notifyActiveCount || 0) + 1; d.wsState = ws?.readyState }
+  // An agent is read in its conversation, which shows the screen's bottom only.
+  // Said after `active`, the session's 2000 rows (400 KB) came down first, ahead of the conversation.
+  if (id && !terminalsShown.has(id) && isAgentSession(useStore.getState().sessions[id])) setScreenOnly(id, true)
   if (ws && ws.readyState === WebSocket.OPEN) {
     send({ type: 'active', id: id || '' })
   } else {

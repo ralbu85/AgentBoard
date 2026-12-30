@@ -180,8 +180,9 @@ function TableView({content, name}: {content: string; name: string}) {
   return <DataTable rows={rows} more={more}/>
 }
 
-export function DocSurface({tab, ownerKey, memos, onContextMenu, onViewChange}: {
+export function DocSurface({tab, ownerKey, memos, onContextMenu, onViewChange, away = false}: {
   tab: ViewerTab; ownerKey: string; memos?: Memo[]
+  away?: boolean   // kept mounted behind another tab
   onContextMenu?: (info: SelectionInfo) => void
   onViewChange?: (view: NonNullable<ViewerTab['viewState']>) => void
 }) {
@@ -220,6 +221,7 @@ export function DocSurface({tab, ownerKey, memos, onContextMenu, onViewChange}: 
   // Where the file changed outside the tab since the reader looked, marked until 확인 or the next request.
   const changeKey = marksKey(ownerKey, tab.id)
   const sync = useDocSync(tab, ownerKey, {
+    away,
     paused: () => !!paused.current?.(),
     onLoad: value => {
       if (tab.version && !tab.pending) noteOutside(changeKey, contentRef.current, value)
@@ -308,18 +310,19 @@ export function DocSurface({tab, ownerKey, memos, onContextMenu, onViewChange}: 
     void openFileTab(parts.join('/'), ownerKey)
   }
 
-  // The rendered markdown keeps its scroll position across tab switches, and
+  // The rendered markdown keeps its scroll position across tab switches (a
+  // page kept behind another tab has none while it isn't laid out), and
   // across modes here (the tab hears of it only once scrolling rests).
   const scroller = useRef<HTMLDivElement>(null)
   const scrollTop = useRef(tab.viewState?.scrollTop || 0)
   useLayoutEffect(() => {
     const el = scroller.current
-    if (!el) return
+    if (!el || away) return
     el.scrollTop = scrollTop.current
     const save = () => { scrollTop.current = el.scrollTop; onViewChange?.({scrollTop: el.scrollTop}) }
     el.addEventListener('scroll', save, {passive: true})
     return () => el.removeEventListener('scroll', save)
-  }, [mode])
+  }, [mode, away])
 
   const showsPreview = rendered && mode !== 'source'
   const editsPreview = showsPreview && editing && kind !== 'tex' && kind !== 'table'   // a PDF or a table isn't edited where it is shown
@@ -341,6 +344,7 @@ export function DocSurface({tab, ownerKey, memos, onContextMenu, onViewChange}: 
       <div className="doc-extras" ref={setSlot}/>
       {tab.encoding && <span className="doc-note" title={`이 파일은 ${tab.encoding.toUpperCase()}로 저장되어 있고, 같은 인코딩으로 저장합니다`}>{tab.encoding.toUpperCase()}</span>}
       <span className="doc-lint" ref={setProblemsSlot}/>
+      {sync.waiting && <span className="doc-note" role="status" title="이 파일이 밖에서 바뀌었습니다. 고치던 문단을 저장하거나 닫으면 바뀐 내용이 나타납니다">새 내용 있음 · 편집을 마치면 보입니다</span>}
       <ChangeNav count={changes.length} at={changeAt} onStep={showChange} onClear={() => clearChanges(changeKey)}/>
       {writable ? <SaveBadge state={sync.state} error={sync.error}/> : <span className="doc-save" title="이 탭에서는 고칠 수 없는 파일입니다">읽기 전용</span>}
     </div>
@@ -367,7 +371,7 @@ export function DocSurface({tab, ownerKey, memos, onContextMenu, onViewChange}: 
         : kind === 'tex' ? <TexPdf tab={tab} target={pdfTarget} viewState={tab.viewState} onViewChange={onViewChange} onSource={onSource} toolbar={slot}/>
         : <div ref={scroller} className="doc-scroll">
           <MarkdownPreview content={tab.content} filePath={tab.path} local={local} doc={doc} slot={slot} delay={mode === 'split' ? 150 : 0} gutter onContextMenu={onContextMenu}
-            onOpenFile={file => void openFileTab(file, ownerKey)} goTo={goTo} onTopLine={outlined ? setTopLine : undefined} changes={changes}/>
+            onOpenFile={file => void openFileTab(file, ownerKey)} goTo={goTo} onTopLine={outlined ? setTopLine : undefined} changes={changes} away={away}/>
         </div>)}
     </div>
   </div>

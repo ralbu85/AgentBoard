@@ -77,3 +77,23 @@ it('shows a file from the list next to the one being read: in a new half, then i
   await act(async () => showBeside('/w/c.py'))
   expect(shown()).toEqual(['/w/a.py', '/w/c.py'])
 })
+
+it('keeps a Markdown page behind the terminal following its file, so coming back shows the agent\'s text at once', async () => {
+  let disk = {content: 'Old.\n\n![](fig.png)\n', version: 'v'}
+  const asked: string[] = []
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => { asked.push(String(url)); return new Response(JSON.stringify(
+    String(url).startsWith('/api/file-stat') ? {signature: disk.version} : String(url).startsWith('/api/file?') ? {...disk, encoding: 'utf-8'} : {notes: []})) }))
+  const page: ViewerTab = {...file('/w/a.md'), type: 'markdown', lang: 'markdown', content: disk.content, disk: disk.content}
+  await draw([talk('1'), page], '/w/a.md')
+  const picture = host.querySelector('.md-rendered img')
+  const pick = (id: string) => act(async () => { useStore.setState(s => ({_viewerState: {[KEY]: {...s._viewerState[KEY], activeTabId: id}}})) })
+  await pick('terminal:1')
+  expect(host.querySelector('.talk')).not.toBeNull()
+  expect(host.querySelector<HTMLElement>('.viewer-kept')!.hidden).toBe(true)
+  disk = {content: 'Agent.\n\n![](fig.png)\n', version: 'w'}
+  await vi.waitFor(() => expect(host.querySelector('.md-rendered')?.textContent).toContain('Agent.'), {timeout: 6000})
+  await pick('/w/a.md')
+  expect(host.querySelector<HTMLElement>('.viewer-kept')!.hidden).toBe(false)
+  expect(host.querySelector('.md-rendered img')).toBe(picture)   // not fetched again
+  expect(asked.some(url => url.includes('/api/file-raw'))).toBe(false)
+}, 10000)

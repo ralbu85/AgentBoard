@@ -6,6 +6,7 @@ import { Login } from './components/Login'
 import { Toaster } from './components/Toaster'
 import { SessionMenu } from './components/SessionMenu'
 import { HoverTip } from './components/HoverTip'
+import { installReadAhead } from './readAhead'
 import { Header } from './components/Header'
 import { ExplorerColumn } from './components/Sidebar/ExplorerColumn'
 import { onFolder } from './components/Viewer/openFile'
@@ -51,6 +52,7 @@ export function App() {
     window.addEventListener('resize', resize)
     return () => window.removeEventListener('resize', resize)
   }, [])
+  useEffect(installReadAhead, [])
   // A folder named in a conversation shows in the explorer, opened if it was closed.
   useEffect(() => onFolder(() => setExplorerOpen(true)), [])
   const anyDirty = useStore(s => Object.values(s._viewerState).some(v => v.tabs.some(t => t.dirty)))
