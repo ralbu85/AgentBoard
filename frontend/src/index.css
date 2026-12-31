@@ -1778,7 +1778,6 @@ details.qmd-cell[open] > summary { margin-bottom: 4px; }
 
 /* ── Sidebar backdrop (mobile overlay) ── */
 
-.sidebar-backdrop { display: none; }
 
 /* ── Mobile ── */
 
@@ -1790,16 +1789,6 @@ details.qmd-cell[open] > summary { margin-bottom: 4px; }
   #root, .app { overflow: hidden; overscroll-behavior: none; }
   .app * { overscroll-behavior-x: none; }
   .workspace, .main-area, .pane-terminal, .terminal-container { min-height: 0; }
-  .sidebar {
-    position: fixed; top: 48px; left: 0; bottom: 0;
-    z-index: 100; width: 260px;
-    box-shadow: 4px 0 20px rgba(0,0,0,0.5);
-  }
-  .sidebar-backdrop {
-    display: block;
-    position: fixed; top: 48px; left: 0; right: 0; bottom: 0;
-    z-index: 99; background: var(--backdrop);
-  }
   .header-center { display: none; }
   .header-active-state { display: flex; align-items: center; gap: 4px; }
   /* 16px keeps the input readable AND stops iOS from auto-zooming the page
@@ -1852,7 +1841,6 @@ details.qmd-cell[open] > summary { margin-bottom: 4px; }
 .workspace-sidebar-empty { padding: 20px; color: var(--text-muted); font-size: var(--fs-sm); }
 .workspace-picker-actions button:focus-visible, .workspace-picker-select:focus-visible, .workspace-switcher:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 @media (max-width: 768px) {
-  .workspace-sidebar { position: fixed; z-index: 100; width: min(360px, 90vw); overflow: hidden; }
   .workspace-picker-actions button { min-height: 40px; min-width: 30px; }
 }
 
@@ -1928,8 +1916,8 @@ details.qmd-cell[open] > summary { margin-bottom: 4px; }
 .viewer-content > .pdf-container { height: 100%; min-height: 0; }
 .pdf-container > .doc-toolbar { position: sticky; top: 0; z-index: 2; }
 
-.mobile-files-toggle { position: fixed; bottom: 12px; left: 8px; z-index: 30; border: 1px solid var(--line-strong); border-radius: var(--radius); padding: 6px 10px; background: var(--bg-tertiary); color: var(--text-primary); box-shadow: var(--shadow-pop); }
-@media (max-width: 768px) { .explorer-column { position: fixed; top: 48px; bottom: 0; left: 0; z-index: 35; } }
+/* A phone's way to the files, at the end of its tab row (which leaves it the room), there without a tab too. */
+.mobile-files-toggle { position: fixed; top: 51px; right: 4px; z-index: 30; display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; padding: 0; border: 0; border-radius: var(--radius); background: none; color: var(--text-secondary); }
 
 
 .pdf-page { flex-shrink: 0; }
@@ -2014,7 +2002,6 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   .workbench .vtab-name { max-width: 130px; font-size: var(--fs-xs); }
   .login-form input, input, textarea, select { font-size: 16px; }
   .login-form { min-width: 0; width: min(340px, calc(100% - 32px)); padding: 24px; }
-  .mobile-files-toggle { bottom: auto; top: 51px; left: auto; right: 4px; padding: 4px 7px; }
   .workbench .vtab-bar { padding-right: 46px; }
 }
 
@@ -2758,3 +2745,80 @@ body.resizing-doc .leaf-pane iframe { pointer-events:none; }
 .leaf-pane ::-webkit-scrollbar { width:10px; height:10px; }
 .leaf-pane ::-webkit-scrollbar-thumb { background:var(--scroll-thumb); border:2px solid transparent; border-radius:var(--radius); background-clip:padding-box; }
 .leaf-pane ::-webkit-scrollbar-thumb:hover { background:var(--scroll-thumb-hover); background-clip:padding-box; }
+
+/* ── What opens over the work on a phone (Slide.tsx) ── */
+/* Moved by transform and opacity alone, which the browser animates by itself: the page may be drawing meanwhile. */
+.slide-backdrop { position:fixed; inset:0; z-index:149; background:var(--backdrop); opacity:0; transition:opacity .24s ease; touch-action:none; }
+.slide-backdrop.shown { opacity:1; }
+/* Over the page and its header, under the dialogs and menus they open. */
+.slide { position:fixed; z-index:150; display:flex; flex-direction:column; min-height:0; overflow:hidden; background:var(--frame); color:var(--text-primary); box-shadow:var(--shadow-pop); transition:transform .24s cubic-bezier(.2,.8,.2,1); will-change:transform; }
+.slide.from-left { top:0; bottom:0; left:0; width:min(360px,88vw); padding-top:env(safe-area-inset-top,0px); transform:translateX(-102%); border-radius:0 var(--radius-lg) var(--radius-lg) 0; }
+.slide.from-left, .slide.from-left * { touch-action:pan-y; }   /* sideways it follows the finger */
+.slide.from-bottom { left:0; right:0; bottom:calc(100dvh - var(--vvh,100dvh)); max-height:calc(var(--vvh,100dvh) * .86); padding-bottom:env(safe-area-inset-bottom,0px); background:var(--bg-secondary); border-radius:16px 16px 0 0; transform:translateY(102%); }
+.slide.shown { transform:none; }
+.slide > .sidebar, .slide > .explorer-column { position:static; flex:1; width:100%; min-height:0; border:0; }
+.slide-grab { position:relative; display:flex; align-items:center; justify-content:space-between; flex-shrink:0; padding:16px 8px 6px 16px; touch-action:none; }
+.slide-grab * { touch-action:none; }
+.slide-grab strong { font-size:var(--fs-base); }
+.slide-grab strong span { margin-left:4px; color:var(--text-muted); font-weight:400; }
+.slide-grab button { display:inline-flex; align-items:center; justify-content:center; width:40px; height:36px; border:0; border-radius:var(--radius); background:none; color:var(--text-secondary); }
+.slide-handle { position:absolute; top:7px; left:50%; width:36px; height:4px; margin-left:-18px; border-radius:2px; background:var(--line-strong); }
+
+/* A phone's tab row: the open tab by name, the way back, all the others in a list. */
+.workbench .phone-tabs { align-items:center; gap:2px; min-height:46px; padding:0 46px 0 4px; }
+.phone-tabs > button { flex-shrink:0; border:0; border-radius:var(--radius); background:none; color:var(--text-secondary); }
+.phone-tab-back { display:inline-flex; align-items:center; gap:1px; height:38px; padding:0 6px 0 2px; }
+.phone-tabs .phone-tab-name { display:flex; flex:1; align-items:center; gap:6px; min-width:0; height:38px; padding:0 8px 0 10px; overflow:hidden; background:var(--bg-tertiary); color:var(--text-primary); touch-action:none; }
+.phone-tab-label { display:flex; flex:1; align-items:center; gap:7px; min-width:0; text-align:left; transition:transform .18s ease-out,opacity .18s ease-out; }
+.phone-tab-label.from-right { animation:from-right .18s ease-out; }
+.phone-tab-label.from-left { animation:from-left .18s ease-out; }
+.workbench .phone-tabs .vtab-name { flex:1; min-width:0; max-width:none; overflow:hidden; font-size:var(--fs-base); font-weight:500; text-overflow:ellipsis; white-space:nowrap; }
+.phone-tab-count { display:inline-flex; align-items:center; gap:2px; color:var(--text-muted); font-size:var(--fs-xs); font-variant-numeric:tabular-nums; }
+.phone-tab-count .workbench-icon { width:14px; height:14px; flex-basis:14px; }
+.vtab-bar.phone-tabs > .vtab-actions { max-width:none; margin:0; padding:0; overflow:visible; }
+/* The name gets the room: what is done with the open file stands on its row in the list. */
+.phone-tabs .vtab-action:not(.vtab-send), .tab-sheet .vtab-action:is(.vtab-send, .vtab-action-split) { display:none; }
+.tab-sheet .vtab-action:not(.vtab-action-split):has(> .workbench-icon) { width:38px; height:44px; }
+@keyframes from-right { from { opacity:.2; transform:translateX(36px); } }
+@keyframes from-left { from { opacity:.2; transform:translateX(-36px); } }
+.tab-sheet .workspace-tabs-search { width:auto; margin:2px 16px 6px; font-size:16px; }
+.tab-sheet-list { position:relative; flex:0 1 auto; min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:0 8px 12px; }
+.tab-sheet-list h3 { display:flex; align-items:center; gap:5px; min-height:34px; padding:6px 8px 0; color:var(--text-secondary); font-size:var(--fs-xs); font-weight:600; }
+.tab-sheet-list h3 span { color:var(--text-muted); font-weight:400; }
+.tab-sheet-list h3 .btn { min-height:30px; margin-left:auto; }
+.tab-sheet-row { display:flex; align-items:center; border-radius:var(--radius); }
+.tab-sheet-row.selected { background:var(--bg-tertiary); }
+.tab-sheet button { cursor:pointer; }
+.tab-sheet-pick { display:flex; flex:1; align-items:center; gap:10px; min-width:0; min-height:52px; padding:6px 4px 6px 10px; border:0; border-radius:var(--radius); background:none; color:var(--text-primary); text-align:left; }
+.tab-sheet-text { display:flex; flex:1; flex-direction:column; min-width:0; font-size:var(--fs-content); line-height:21px; }
+.tab-sheet-name { display:flex; min-width:0; gap:6px; }
+.tab-sheet-text small { overflow:hidden; color:var(--text-muted); font-size:var(--fs-xs); line-height:18px; text-overflow:ellipsis; white-space:nowrap; }
+.tab-sheet-close { display:inline-flex; align-items:center; justify-content:center; flex:none; width:44px; height:48px; border:0; border-radius:var(--radius); background:none; color:var(--text-muted); }
+.tab-sheet-row > .session-more { width:44px; height:48px; flex-basis:44px; opacity:1; }
+
+/* What opens at the pointer comes in instead of standing there at once. */
+.ctx-menu, .workspace-tabs-popup { animation:pop-in .12s ease-out; }
+@keyframes pop-in { from { opacity:0; transform:translateY(-4px) scale(.985); } }
+
+/* A finger gets its answer from what it presses, at once, as in the phone's own apps; the grey flash of the browser goes. */
+html { -webkit-tap-highlight-color:transparent; }
+button, a, summary, label, select, [role=tab], [role=button], .tree-row { touch-action:manipulation; }
+@media (hover:none) {
+  button:not(:disabled), .tree-row, .file-link { transition:opacity .15s; }
+  :is(button:not(:disabled), .tree-row, .file-link):active { opacity:.55; transition:none; }
+}
+/* A message that comes while the conversation is read. */
+.conversation-message.arrived { animation:arrive .22s ease-out; }
+@keyframes arrive { from { opacity:0; transform:translateY(8px); } }
+
+/* What scrolls has a ground of its own: a browser moves text over an opaque one
+   without drawing it again, which on an ordinary (not high-density) screen it
+   otherwise does at each step. */
+.conversation-scroll, .terminal-tail-screen, .terminal-container > .mobile-output-scroll, .pane-sheet .doc-scroll { background-color:var(--bg-primary); }
+.workspace-groups, .open-files-list { background-color:var(--frame); }
+
+@media (prefers-reduced-motion:reduce) {
+  .conversation-message.arrived { animation:none; }
+  .slide, .slide-backdrop, .phone-tab-label { transition:none; }
+  .phone-tab-label, .ctx-menu, .workspace-tabs-popup { animation:none; }
+}

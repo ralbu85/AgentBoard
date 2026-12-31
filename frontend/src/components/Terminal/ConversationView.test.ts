@@ -7,6 +7,7 @@ import {useStore} from '../../store'
 import {forgetPages,keepPage,keptPage,latestPart,readPageAhead} from './conversationPages'
 import {forgetFiles} from './fileNames'
 import {screenListeners} from '../../ws'
+import {noteMessage} from './agentRequests'
 
 let container:HTMLDivElement,root:Root
 beforeEach(()=>{
@@ -247,5 +248,62 @@ describe('the files a conversation names',()=>{
     act(()=>root.render(createElement('p')))
     await draw();await pass(100)
     expect(area().scrollTop).toBe(1000)
+  })
+})
+
+describe('reading while the agent goes on',()=>{
+  const message=(offset:number,text:string)=>({id:`${offset}:0`,kind:'message',role:'assistant',text,timestamp:''})
+  let height=1000,top=0,asked:string[],answers:Record<string,unknown>
+  const area=()=>container.querySelector<HTMLElement>('.conversation-scroll')!
+  const pass=(ms:number)=>act(async()=>{await vi.advanceTimersByTimeAsync(ms)})
+  const read=(at:number)=>act(async()=>{area().scrollTop=at;area().dispatchEvent(new Event('scroll'))})
+  const texts=()=>[...container.querySelectorAll('article')].map(node=>node.textContent!.trim())
+  const page=(entries:unknown[],more:object)=>({available:true,source:'claude:a',choices:[],before:null,end:900,entries,...more})
+  beforeEach(async()=>{
+    vi.useFakeTimers()
+    height=1000;top=0;asked=[]
+    answers={'':page([message(500,'가'),message(600,'나')],{before:500})}
+    vi.spyOn(HTMLElement.prototype,'scrollHeight','get').mockImplementation(()=>height)
+    vi.spyOn(HTMLElement.prototype,'clientHeight','get').mockReturnValue(200)
+    vi.spyOn(Element.prototype,'scrollTop','get').mockImplementation(()=>top)
+    vi.spyOn(Element.prototype,'scrollTop','set').mockImplementation(value=>{top=Math.max(0,Math.min(value,height-200))})
+    vi.stubGlobal('fetch',vi.fn(async(url:string)=>{
+      if(url.endsWith('/files'))return {ok:true,json:async()=>({files:{}})}
+      const query=url.split('?')[1]||'',key=query.split('=')[0];asked.push(key)
+      const answer=answers[key]??page([],{end:Number(/after=(\d+)/.exec(query)?.[1])})
+      delete answers[key]
+      return {ok:true,json:async()=>answer}
+    }))
+    await act(async()=>root.render(createElement(ConversationView,{sessionId:'1'})));await pass(1500)
+  })
+  it('glides to a new message at the end, and leaves a reader who went up even a little where they are',async()=>{
+    expect(top).toBe(800)
+    answers.after=page([message(900,'다')],{end:950});height=1300
+    await pass(2000)
+    expect([texts().pop(),top,container.querySelector('.arrived')!.textContent!.trim()]).toEqual(['다',1100,'다'])
+    await read(1100);await read(1090)
+    answers.after=page([message(950,'라')],{end:990});height=1500
+    await pass(2500)
+    expect([texts().pop(),top,container.querySelector('.sb-text')?.textContent]).toEqual(['라',1090,'새 메시지'])
+  })
+  it('goes to the end when the reader sends something, and looks for it right away',async()=>{
+    await read(400)
+    const before=asked.length
+    answers.after=page([message(900,'보낸 말')],{end:950});height=1200
+    await act(async()=>{noteMessage('1')});await pass(260)
+    expect([asked.length-before,texts().pop()]).toEqual([1,'보낸 말'])
+    await pass(500)
+    expect(top).toBe(1000)
+  })
+  it('brings earlier messages as the reader nears the top, once the view is at rest, and keeps their place',async()=>{
+    await read(500);await pass(200)
+    expect(asked).not.toContain('before')
+    answers.before=page([message(100,'옛말')],{before:null})
+    await read(250);await pass(50);await read(200);await pass(50)
+    expect([asked.filter(key=>key==='before').length,texts()[0]]).toEqual([1,'가'])
+    const put=vi.spyOn(HTMLElement.prototype,'scrollHeight','get').mockImplementation(()=>texts()[0]==='옛말'?1700:1000);height=1700
+    await pass(150)
+    expect([texts()[0],top,container.querySelector('.conversation-previous')]).toEqual(['옛말',900,null])
+    put.mockRestore()
   })
 })

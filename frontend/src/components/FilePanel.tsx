@@ -1,6 +1,7 @@
 import { KindMark } from './KindMark'
 import { FileName } from './FileName'
 import { WorkbenchIcon } from './WorkbenchIcon'
+import { leaveFirst } from './Slide'
 import { kindOfName } from '../fileKinds'
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { api } from '../api'
@@ -186,7 +187,7 @@ export function FilePanel({ initialPath, onClose }: Props) {
 
   const ownerKey = useStore(viewerKey)
   // A phone shows one thing at a time: the panel closes for the file.
-  const open = (full: string, size?: number) => { void openPath(full, ownerKey, size); if (window.innerWidth <= 768) onClose() }
+  const open = (full: string, size?: number) => leaveFirst(() => { if (window.innerWidth <= 768) onClose() }, () => void openPath(full, ownerKey, size))
   const openDiffTab = useStore(s => s.openDiffTab)
 
   async function newFile() {

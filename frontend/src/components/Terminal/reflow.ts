@@ -13,6 +13,13 @@ function splitFrame(data:string) {
   return {lines, cursor:tail?{row:lines.length-1+dy,col:Number(tail[3]||0),visible:tail[4]==='h'}:undefined}
 }
 
+// A capture's rows, each with the style it starts in (tmux sends a style once,
+// on the row where it changes), so any of them can be drawn without the ones before.
+export function ownRows(data:string){
+  const {lines,cursor}=splitFrame(data),style=new AnsiStyle()
+  return {cursor,lines:lines.map(line=>style.row(line))}
+}
+
 // Both inputs retain source coordinates. Never splice already-wrapped rows:
 // the number of display rows can change on every update/phone rotation.
 export function replaceSourceScreen(snapshot:string, screen:string, sourceRows:number):string {
@@ -113,8 +120,7 @@ export function reflowFrame(data:string, cols:number, sourceRows:number,wrappedR
       style.feed(lines[row])
       continue
     }
-    const projection=wrapText(style.prefix+lines[row],cols,cursor?.row===row?cursor.col:undefined)
-    style.feed(lines[row])
+    const projection=wrapText(style.row(lines[row]),cols,cursor?.row===row?cursor.col:undefined)
     if(cursor?.row===row){cursorRow=wrapped.length+projection.cursorRow;cursorCol=projection.cursorCol}
     wrapped.push(...projection.lines)
     const copySource={text:plainText(lines[row])}

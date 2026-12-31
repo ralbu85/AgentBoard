@@ -1,5 +1,5 @@
 import {memo,useContext,useEffect,useLayoutEffect,useMemo,useRef,useState,type SyntheticEvent} from 'react'
-import {createPortal} from 'react-dom'
+import {createPortal,flushSync} from 'react-dom'
 import {kindOfName} from '../../fileKinds'
 import {useStore} from '../../store'
 import {KindMark} from '../KindMark'
@@ -8,6 +8,8 @@ import {WorkbenchIcon} from '../WorkbenchIcon'
 import {colourCode} from '../Viewer/markdownEnhance'
 import {OpenNamed,openFolder} from '../Viewer/openFile'
 import {screenListeners} from '../../ws'
+import {glide,gliding,halt} from '../../smoothScroll'
+import {requestListeners} from './agentRequests'
 import {conversationMarkdown,putMath} from './conversationMarkdown'
 import {keepPage,keptPage,pageComing,type Entry,type Page} from './conversationPages'
 import {fromWorkspace,linkNames,namesIn,useFiles,whereabouts,type Files,type Found} from './fileNames'
@@ -22,6 +24,8 @@ type Item = {kind:'entry';entry:Entry} | {kind:'tools';id:string;runs:ToolRun[]}
 
 const POLL = 2000, SOON = 1000   // ms between reads; while its screen moves
 const RECENT = 10
+const AHEAD = 1.5   // screens from the top at which earlier messages are asked for
+const QUIET = 120   // ms without scrolling before they are put in: placing them would stop a moving view
 // Where the reader was in a conversation they left by opening a file it names, for when they come back.
 const left = new Map<string,{page:Page;top:number}>()
 const PROVIDERS: Record<string, string> = {claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity'}
@@ -181,6 +185,8 @@ export function ConversationView({sessionId,onUnavailable}:{sessionId:string;onU
   const area=useRef<HTMLDivElement>(null),current=useRef<Page|undefined>(undefined),busy=useRef(false),alive=useRef(0)
   // A session opens at its latest message and stays there until the reader scrolls up.
   const follow=useRef(true)
+  const seen=useRef(0),opened=useRef(0),arrived=useRef(new Set<string>())
+  const waiting=useRef<Page|undefined>(undefined),resting=useRef(0),refused=useRef(false)
   const unavailable=useRef(onUnavailable);unavailable.current=onUnavailable
   const cwd=useStore(s=>s.sessions[sessionId]?.cwd||''),openNamed=useContext(OpenNamed)
   const {files,ask}=useFiles(sessionId,()=>(current.current?.entries||[]).flatMap(entry=>entry.file?[entry.file]:[]))
@@ -200,10 +206,26 @@ export function ConversationView({sessionId,onUnavailable}:{sessionId:string;onU
     if(found.paths.length>1)setChoosing({found,line,left,top,bottom})
     else show(found.paths[0],found.folder,line)
   }
-  const atBottom=()=>!area.current||area.current.scrollHeight-area.current.clientHeight-area.current.scrollTop<24
+  // To the end: at once while the page is being opened, else gliding there.
+  const toEnd=()=>{
+    const el=area.current
+    if(!el)return
+    if(Date.now()-opened.current<1000){halt(el);el.scrollTop=el.scrollHeight;seen.current=el.scrollTop}
+    else if(!gliding(el))glide(el,()=>el.scrollHeight-el.clientHeight)
+  }
+  // Any way up is reading, however short: new text then leaves the view alone. The end itself, or on the way down close to it, follows again.
+  const scrolled=()=>{
+    const el=area.current!,top=el.scrollTop,gap=el.scrollHeight-el.clientHeight-top
+    if(top<seen.current&&gap>2)follow.current=false
+    else if(gap<24&&!gliding(el))follow.current=true
+    seen.current=top
+    setAway(gap>=24&&!follow.current)
+    if(gap<24)setNewer(false)
+    earlier()
+  }
   const selecting=()=>{const selection=window.getSelection();return !!(selection&&!selection.isCollapsed&&area.current?.contains(selection.anchorNode))}
   // A kept page is at its place before it is first seen.
-  useLayoutEffect(()=>{const el=area.current;if(el&&page)el.scrollTop=left.get(sessionId)?.top??el.scrollHeight},[])
+  useLayoutEffect(()=>{const el=area.current;if(el&&page)seen.current=el.scrollTop=left.get(sessionId)?.top??el.scrollHeight},[])
   const url=(query='')=>`/api/conversations/${encodeURIComponent(sessionId)}${query}`
   const apply=(next:Page,how:'replace'|'older'|'newer')=>{
     const el=area.current,stick=how==='replace'||how==='newer'&&follow.current&&!selecting(),oldHeight=el?.scrollHeight||0,oldTop=el?.scrollTop||0
@@ -214,13 +236,14 @@ export function ConversationView({sessionId,onUnavailable}:{sessionId:string;onU
       next={...existing,...next,entries:[...merged.values()].sort((a,b)=>order(a.id)-order(b.id)),
         before:how==='older'?next.before:existing.before,end:how==='newer'?next.end:existing.end}
     }
-    current.current=next;setPage(next);setError('');keepPage(sessionId,next)
+    if(how==='newer')for(const entry of next.entries)if(!existing?.entries.some(e=>e.id===entry.id))arrived.current.add(entry.id)
+    if(how==='replace'){arrived.current.clear();waiting.current=undefined;opened.current=Date.now()}
+    // Drawn now, so the view is put in its place before anyone sees it out of it.
+    current.current=next;flushSync(()=>{setPage(next);setError('')});keepPage(sessionId,next)
     if(how==='newer'&&next.entries.length!==existing?.entries.length&&!stick)setNewer(true)
-    requestAnimationFrame(()=>{
-      if(!el||el!==area.current)return
-      if(how==='older')el.scrollTop=oldTop+el.scrollHeight-oldHeight
-      else if(stick)el.scrollTop=el.scrollHeight
-    })
+    if(!el||el!==area.current)return
+    if(how==='older'){halt(el);el.scrollTop=seen.current=oldTop+el.scrollHeight-oldHeight}
+    else if(stick)toEnd()
   }
   useEffect(()=>{
     const generation=++alive.current,controller=new AbortController()
@@ -229,7 +252,8 @@ export function ConversationView({sessionId,onUnavailable}:{sessionId:string;onU
     // Any other time: as it was last read here, at its end, and what was added since follows.
     const kept=back?.page||keptPage(sessionId)
     current.current=kept;setPage(kept);setLoading(!kept);setError('');setNewer(false);setAway(!!back);busy.current=false;follow.current=!back
-    if(back)requestAnimationFrame(()=>{if(area.current)area.current.scrollTop=back.top})
+    opened.current=Date.now();waiting.current=undefined;refused.current=false;arrived.current.clear()
+    if(back)requestAnimationFrame(()=>{if(area.current)seen.current=area.current.scrollTop=back.top})
     const get=async(query:string)=>{
       const response=await fetch(url(query),{credentials:'include',signal:controller.signal,cache:'no-store'})
       const data=await response.json()
@@ -282,7 +306,18 @@ export function ConversationView({sessionId,onUnavailable}:{sessionId:string;onU
     let frames=screenListeners.get(sessionId)
     if(!frames)screenListeners.set(sessionId,frames=new Set())
     frames.add(moved)
+    // The reader sent something: to the end, and what they sent is in the transcript in a moment.
+    let sent:number[]=[]
+    const asked=()=>{
+      follow.current=true;toEnd()
+      sent.forEach(clearTimeout);sent=[200,700].map(ms=>window.setTimeout(()=>void read(),ms))
+    }
+    let requests=requestListeners.get(sessionId)
+    if(!requests)requestListeners.set(sessionId,requests=new Set())
+    requests.add(asked)
     return()=>{
+      requests.delete(asked);if(!requests.size&&requestListeners.get(sessionId)===requests)requestListeners.delete(sessionId)
+      sent.forEach(clearTimeout);clearTimeout(resting.current)
       frames.delete(moved);if(!frames.size&&screenListeners.get(sessionId)===frames)screenListeners.delete(sessionId)
       clearTimeout(soon);controller.abort();clearInterval(timer);document.removeEventListener('visibilitychange',shown);alive.current++
       const {top,at}=leaving.current;leaving.current={top:0,at:0}
@@ -294,20 +329,39 @@ export function ConversationView({sessionId,onUnavailable}:{sessionId:string;onU
   useEffect(()=>{
     const el=area.current
     if(!el)return
-    const keep=new ResizeObserver(()=>{if(follow.current&&!selecting())el.scrollTop=el.scrollHeight})
+    const keep=new ResizeObserver(()=>{if(follow.current&&!selecting()&&el.scrollHeight-el.clientHeight-el.scrollTop>1)toEnd()})
     keep.observe(el)
     if(el.firstElementChild)keep.observe(el.firstElementChild)
-    return()=>keep.disconnect()
+    // The reader's own hand comes first: a glide stops where it is.
+    const wheel=(event:WheelEvent)=>{if(event.ctrlKey)return;halt(el);if(event.deltaY<0&&el.scrollTop>0)follow.current=false}
+    const hold=()=>halt(el)
+    el.addEventListener('wheel',wheel,{passive:true})
+    for(const event of ['touchstart','pointerdown'])el.addEventListener(event,hold,{passive:true})
+    return()=>{keep.disconnect();halt(el);el.removeEventListener('wheel',wheel);for(const event of ['touchstart','pointerdown'])el.removeEventListener(event,hold)}
   },[])
-  const previous=async()=>{
-    if(page?.before==null||busy.current)return
+  // Earlier messages come by themselves as the reader nears the top, and go in once the view is at rest.
+  const previous=async(pressed=false)=>{
+    if(page?.before==null||busy.current||waiting.current)return
     const generation=alive.current;busy.current=true;setLoading(true)
     try{
       const response=await fetch(url(`?before=${page.before}&source=${encodeURIComponent(page.source||'')}`),{credentials:'include',cache:'no-store'})
       const data=await response.json();if(!response.ok)throw Error(data.detail||'이전 대화를 불러오지 못했습니다.')
-      if(alive.current===generation)apply(data,'older')
-    }catch(e){if(alive.current===generation)setError(e instanceof Error?e.message:'연결 실패')}
+      if(alive.current!==generation)return
+      refused.current=false
+      if(pressed||!resting.current)apply(data,'older')
+      else waiting.current=data
+    }catch(e){if(alive.current===generation){refused.current=true;setError(e instanceof Error?e.message:'연결 실패')}}
     finally{if(alive.current===generation){busy.current=false;setLoading(false)}}
+  }
+  const earlier=()=>{
+    const el=area.current!
+    window.clearTimeout(resting.current)
+    resting.current=window.setTimeout(()=>{
+      resting.current=0
+      const older=waiting.current;waiting.current=undefined
+      if(older)apply(older,'older')
+    },QUIET)
+    if(!follow.current&&!refused.current&&page?.before!=null&&el.scrollTop<el.clientHeight*AHEAD)void previous()
   }
   const bind=async(source:string)=>{
     setLoading(true)
@@ -336,13 +390,13 @@ export function ConversationView({sessionId,onUnavailable}:{sessionId:string;onU
       </div>}
     </div>}
     {loading&&!page&&<p className="conversation-notice" role="status">대화를 불러오는 중…</p>}
-    <div className="conversation-scroll" ref={area} onClick={openLink} onKeyDown={event=>{if(event.key==='Enter')openLink(event)}} onScroll={()=>{const bottom=atBottom();follow.current=bottom;setAway(!bottom);if(bottom)setNewer(false)}}><div className="conversation-column">
-      {page?.before!=null&&<button className="btn conversation-previous" disabled={loading} onClick={()=>void previous()}>이전 대화 불러오기</button>}
+    <div className="conversation-scroll" ref={area} onClick={openLink} onKeyDown={event=>{if(event.key==='Enter')openLink(event)}} onScroll={scrolled}><div className="conversation-column">
+      {page?.before!=null&&<button className="btn conversation-previous" disabled={loading} onClick={()=>void previous(true)}>{loading?'이전 대화를 불러오는 중…':'이전 대화 불러오기'}</button>}
       {page?.available&&!items.length&&<p className="conversation-notice">아직 표시할 메시지가 없습니다.</p>}
       {items.map((item,i)=>item.kind==='tools'
         ?<ToolGroup key={item.id} runs={item.runs} latest={i>request} detail={detail} names={names}/>
-        :item.entry.kind==='message'?<article key={item.entry.id} className={`conversation-message role-${item.entry.role}`}><MessageBody text={item.entry.text||''} {...names}/></article>
-        :item.entry.kind==='note'?<article key={item.entry.id} className="conversation-message note"><MessageBody text={item.entry.text||''} {...names}/></article>
+        :item.entry.kind==='message'?<article key={item.entry.id} className={`conversation-message role-${item.entry.role}${arrived.current.has(item.entry.id)?' arrived':''}`}><MessageBody text={item.entry.text||''} {...names}/></article>
+        :item.entry.kind==='note'?<article key={item.entry.id} className={`conversation-message note${arrived.current.has(item.entry.id)?' arrived':''}`}><MessageBody text={item.entry.text||''} {...names}/></article>
         :item.entry.kind==='command'?<p key={item.entry.id} className="conversation-command"><code>{item.entry.text}</code></p>
         :item.entry.kind==='output'?<pre key={item.entry.id} className="conversation-output">{item.entry.text}</pre>
         :item.entry.kind==='compact'?<p key={item.entry.id} className="conversation-divider">이전 대화를 요약했습니다</p>
@@ -356,7 +410,7 @@ export function ConversationView({sessionId,onUnavailable}:{sessionId:string;onU
       <button className="btn btn-xs" onClick={()=>setPick(v=>!v)}>다른 대화 고르기</button>
     </div>}
     {(away||newer)&&<button className="scroll-bottom-btn" aria-label="맨 아래로" title="맨 아래로"
-      onClick={()=>{follow.current=true;area.current?.scrollTo({top:area.current.scrollHeight});setNewer(false);setAway(false)}}>
+      onClick={()=>{follow.current=true;opened.current=0;toEnd();setNewer(false);setAway(false)}}>
       <WorkbenchIcon name="arrow-down"/><span className="sb-text">{newer?'새 메시지':'맨 아래'}</span>
     </button>}
   </div>

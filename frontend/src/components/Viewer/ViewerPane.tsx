@@ -1,8 +1,9 @@
 import { KindMark } from '../KindMark'
 import { kindOfTab } from '../../fileKinds'
 import {WorkspaceTabs} from './WorkspaceTabs'
+import {PhoneTabs} from './PhoneTabs'
 import {MemoChatButton} from './memoChat'
-import { useState, useRef, useCallback, useEffect, useMemo, useLayoutEffect, Fragment } from 'react'
+import { memo, useState, useRef, useCallback, useDeferredValue, useEffect, useMemo, useLayoutEffect, Fragment } from 'react'
 import { isEditableFile, readTab, useStore, viewerKey, type ViewerTab } from '../../store'
 import { useToasts } from '../../toasts'
 import { notifyActive } from '../../ws'
@@ -115,11 +116,11 @@ function WorkspaceViewer({workspaceKey, tabs, activeTabId}: {workspaceKey:string
   // Present all tabs in one full-width pane on phones. Only the original tree
   // is persisted, so rotating/resizing back restores the desktop split layout.
   const visibleTree:TreeNode = compact ? {type:'leaf',id:'mobile-view',tabIds:tabs.map(t=>t.id),activeTabId:activeTabId||tabs[0].id} : displayedTree
-  return <div className={`viewer-inner${compact?' compact-viewer':''}`}><OpenNamed.Provider value={openNamed}><RenderNode node={visibleTree} tabs={tabs} activeTabId={activeTabId} onSelect={select} onClose={(_pane,id)=>useStore.getState().closeTab(id,workspaceKey)} onMove={move} onResize={resize} onMerge={merge} split={!compact&&displayedTree.type==='split'} /></OpenNamed.Provider></div>
+  return <div className={`viewer-inner${compact?' compact-viewer':''}`}><OpenNamed.Provider value={openNamed}><RenderNode node={visibleTree} tabs={tabs} activeTabId={activeTabId} onSelect={select} onClose={(_pane,id)=>useStore.getState().closeTab(id,workspaceKey)} onMove={move} onResize={resize} onMerge={merge} compact={compact} split={!compact&&displayedTree.type==='split'} /></OpenNamed.Provider></div>
 }
 
 interface PaneActions {
-  tabs:ViewerTab[]; activeTabId:string|null; split:boolean
+  tabs:ViewerTab[]; activeTabId:string|null; split:boolean; compact:boolean
   onSelect:(pane:string,id:string)=>void; onClose:(pane:string,id:string)=>void
   onMove:(id:string,pane:string,zone:DropZone)=>void
   onResize:(id:string,ratio:number)=>void; onMerge:()=>void
@@ -150,15 +151,19 @@ const keepsEditor = (tab: ViewerTab) => tab.type === 'file' && tab.path.startsWi
 const keepsPage = (tab: ViewerTab) => tab.type === 'markdown' && isEditableFile(tab)
 const NO_MEMOS: Memo[] = []
 
-function LeafPane({ node, tabs, activeTabId, split, onClose, onSelect, onMove, onMerge }: {node:PaneNode}&PaneActions) {
+function LeafPane({ node, tabs, activeTabId, split, compact, onClose, onSelect, onMove, onMerge }: {node:PaneNode}&PaneActions) {
   const [dropZone, setDropZone] = useState<DropZone|null>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const updateTab = useStore(s => s.updateTab)
   const markTabSaved = useStore(s => s.markTabSaved)
   const ownerKey = useStore(viewerKey)
-  const activeTab = tabs.find(t => t.id === node.activeTabId) || tabs.find(t => node.tabIds.includes(t.id))
+  const picked = tabs.find(t => t.id === node.activeTabId) || tabs.find(t => node.tabIds.includes(t.id))
+  // The strip shows the tab as picked at once, and the page is drawn right after: drawn
+  // together, a long conversation or document held the click unanswered until it was done.
+  const drawnId = useDeferredValue(picked?.id)
+  const activeTab = tabs.find(t => t.id === drawnId) || picked
   // In view and still without its text: it goes before the workspace's others.
-  useEffect(() => { if (activeTab?.pending) void readTab(ownerKey, activeTab) }, [ownerKey, activeTab?.id, activeTab?.pending])
+  useEffect(() => { if (picked?.pending) void readTab(ownerKey, picked) }, [ownerKey, picked?.id, picked?.pending])
 
   const isTextTab = activeTab && (activeTab.type === 'code' || activeTab.type === 'markdown' || activeTab.type === 'latex' || activeTab.type === 'notebook')
   const isNb = activeTab?.type === 'notebook'
@@ -320,10 +325,24 @@ function LeafPane({ node, tabs, activeTabId, split, onClose, onSelect, onMove, o
     try { await navigator.clipboard.writeText(activeTab.content); setCopied(true); setTimeout(() => setCopied(false), 1500) } catch {}
   }
 
+  const actions = (
+    <div className="vtab-actions">
+      <button className="vtab-action vtab-action-split" title="좌우 분할 (선택한 탭을 오른쪽으로)" aria-label="좌우 분할" disabled={node.tabIds.length<2} onClick={()=>activeTab&&onMove(activeTab.id,node.id,'right')}><WorkbenchIcon name="split-right"/></button>
+      <button className="vtab-action vtab-action-split" title="상하 분할 (선택한 탭을 아래로)" aria-label="상하 분할" disabled={node.tabIds.length<2} onClick={()=>activeTab&&onMove(activeTab.id,node.id,'bottom')}><WorkbenchIcon name="split-down"/></button>
+      {split&&<button className="vtab-action vtab-action-split" title="분할 합치기" aria-label="분할 합치기" onClick={onMerge}><WorkbenchIcon name="merge"/></button>}
+      {isTextTab && <button className="vtab-action" onClick={copyContent} title="내용 복사" aria-label="내용 복사"><WorkbenchIcon name={copied ? 'check' : 'copy'}/></button>}
+      {activeTab?.type !== 'terminal' && <button className="vtab-action" onClick={() => void downloadTab()} title="내려받기" aria-label="내려받기"><WorkbenchIcon name="download"/></button>}
+      {activeTab?.type !== 'terminal' && !followsDisk && <button className="vtab-action" onClick={refreshTab} title="다시 불러오기" aria-label="다시 불러오기"><WorkbenchIcon name="refresh"/></button>}
+      {isTextTab && memos.length > 0 && (
+        <MemoChatButton ownerKey={ownerKey} count={memos.length} disabled={notesBusy} compose={memoRequest} onPut={() => void saveMemoList([])} />
+      )}
+    </div>
+  )
+
   return (
     <div className={`leaf-pane ${node.activeTabId===activeTabId?'focused-pane':''}`} data-pane-id={node.id}
-      onPointerDownCapture={e=>{if(!(e.target as HTMLElement).closest('.vtab-bar, .workspace-tabs-popup, a')&&activeTab)onSelect(node.id,activeTab.id)}}
-      onFocusCapture={e=>{if(!(e.target as HTMLElement).closest('.vtab-bar, .workspace-tabs-popup, a')&&activeTab&&node.activeTabId!==activeTabId)onSelect(node.id,activeTab.id)}}
+      onPointerDownCapture={e=>{if(!(e.target as HTMLElement).closest('.vtab-bar, .workspace-tabs-popup, .slide, .slide-backdrop, a')&&picked)onSelect(node.id,picked.id)}}
+      onFocusCapture={e=>{if(!(e.target as HTMLElement).closest('.vtab-bar, .workspace-tabs-popup, .slide, .slide-backdrop, a')&&picked&&node.activeTabId!==activeTabId)onSelect(node.id,picked.id)}}
       onDragEnd={()=>setDropZone(null)}
       onDragOver={e=>{
         if(!e.dataTransfer.types.includes('application/agentboard-tab')||(e.target as HTMLElement).closest('.vtab-bar'))return
@@ -333,22 +352,11 @@ function LeafPane({ node, tabs, activeTabId, split, onClose, onSelect, onMove, o
       onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node))setDropZone(null)}}
       onDrop={e=>{document.body.classList.remove('dragging-viewer-tab');const id=e.dataTransfer.getData('application/agentboard-tab');if(!id)return;e.preventDefault();onMove(id,node.id,dropZone||'center');setDropZone(null)}}
     >
-      <WorkspaceTabs tabs={tabs} paneIds={node.tabIds} activeId={activeTab?.id||null}
-        onSelect={id=>onSelect(node.id,id)} onClose={id=>onClose(node.id,id)}
-        onDrop={(id,target,after)=>{onMove(id,node.id,'center');useStore.getState().reorderTab(id,target,after);setDropZone(null)}}
-        actions={
-        <div className="vtab-actions">
-          <button className="vtab-action vtab-action-split" title="좌우 분할 (선택한 탭을 오른쪽으로)" aria-label="좌우 분할" disabled={node.tabIds.length<2} onClick={()=>activeTab&&onMove(activeTab.id,node.id,'right')}><WorkbenchIcon name="split-right"/></button>
-          <button className="vtab-action vtab-action-split" title="상하 분할 (선택한 탭을 아래로)" aria-label="상하 분할" disabled={node.tabIds.length<2} onClick={()=>activeTab&&onMove(activeTab.id,node.id,'bottom')}><WorkbenchIcon name="split-down"/></button>
-          {split&&<button className="vtab-action vtab-action-split" title="분할 합치기" aria-label="분할 합치기" onClick={onMerge}><WorkbenchIcon name="merge"/></button>}
-          {isTextTab && <button className="vtab-action" onClick={copyContent} title="내용 복사" aria-label="내용 복사"><WorkbenchIcon name={copied ? 'check' : 'copy'}/></button>}
-          {activeTab?.type !== 'terminal' && <button className="vtab-action" onClick={() => void downloadTab()} title="내려받기" aria-label="내려받기"><WorkbenchIcon name="download"/></button>}
-          {activeTab?.type !== 'terminal' && !followsDisk && <button className="vtab-action" onClick={refreshTab} title="다시 불러오기" aria-label="다시 불러오기"><WorkbenchIcon name="refresh"/></button>}
-          {isTextTab && memos.length > 0 && (
-            <MemoChatButton ownerKey={ownerKey} count={memos.length} disabled={notesBusy} compose={memoRequest} onPut={() => void saveMemoList([])} />
-          )}
-        </div>
-      } />
+      {compact
+        ? <PhoneTabs workspaceKey={ownerKey} tabs={tabs} activeId={picked?.id||null} onSelect={id=>onSelect(node.id,id)} onClose={id=>onClose(node.id,id)} actions={actions} />
+        : <WorkspaceTabs tabs={tabs} paneIds={node.tabIds} activeId={picked?.id||null}
+          onSelect={id=>onSelect(node.id,id)} onClose={id=>onClose(node.id,id)}
+          onDrop={(id,target,after)=>{onMove(id,node.id,'center');useStore.getState().reorderTab(id,target,after);setDropZone(null)}} actions={actions} />}
       {/* The tab strip sits on the frame; what the tab shows is one sheet under it. */}
       <div className="pane-sheet">
       <div className="viewer-body">
@@ -462,8 +470,8 @@ function MemoInputPanel({ selInfo, onSave, onCancel, busy }: {
   )
 }
 
-function TerminalTab({ sessionId }: { sessionId: string }) {
+const TerminalTab = memo(function TerminalTab({ sessionId }: { sessionId: string }) {
   const session = useStore(s => s.sessions[sessionId])
   if (!session) return <div className="viewer-empty">종료되거나 제거된 세션입니다. 이 탭을 닫아 주세요.</div>
   return <><TerminalPane sessionId={sessionId} /><InputCard key={sessionId} sessionId={sessionId} /></>
-}
+})

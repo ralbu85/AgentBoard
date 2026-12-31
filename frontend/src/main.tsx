@@ -40,6 +40,9 @@ window.addEventListener('orientationchange', queueVVH)
 // wobble was skipped by the typing guard above.
 window.addEventListener('focusout', queueVVH)
 
+// iOS gives a pressed control its :active look only on a page that listens for touches.
+document.addEventListener('touchstart', () => {}, { passive: true })
+
 // Register the push service worker (best-effort; secure context only).
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {

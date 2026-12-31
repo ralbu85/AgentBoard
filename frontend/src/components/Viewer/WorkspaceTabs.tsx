@@ -1,20 +1,14 @@
-import { KindMark } from '../KindMark'
 import { CutName, FileName } from '../FileName'
-import { kindOfTab } from '../../fileKinds'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { useStore, sessionLabel, type ViewerTab } from '../../store'
-import { AgentIcon } from '../AgentIcon'
+import type { ViewerTab } from '../../store'
 import { WorkbenchIcon } from '../WorkbenchIcon'
 import { SessionStatusBadge } from '../SessionStatusBadge'
 import { SessionMenuButton, sessionMenuAt } from '../SessionMenu'
-import { sessionStatus } from '../../sessionStatus'
-import { sessionTip, useProgressShown } from '../../sessionProgress'
-import { fromWorkspace } from '../Terminal/fileNames'
 import { ClosedFiles, closable } from '../Sidebar/OpenFiles'
 import { useInView } from './inView'
+import { isFile, useTabLook } from './tabLook'
 
-const isFile = (tab: ViewerTab) => tab.type !== 'terminal'
 /** Under this much room per file tab (px), only the open one shows its ×. */
 const CROWDED = 150
 const kinds: Record<ViewerTab['type'], string> = {terminal:'터미널',pdf:'PDF',notebook:'노트북',markdown:'문서',code:'코드',latex:'LaTeX',image:'이미지',diff:'변경사항',file:'파일'}
@@ -30,10 +24,7 @@ interface Props {
 }
 
 export function WorkspaceTabs({tabs, paneIds, activeId, onSelect, onClose, onDrop, actions}: Props) {
-  const sessions = useStore(s => s.sessions)
-  const progress = useStore(s => s.progress), progressShown = useProgressShown(s => s.shown)
-  const connection = useStore(s => s.connection)
-  const effectiveState = useStore(s => s.effectiveState)
+  const {title, detail, place, activity, tip, icon} = useTabLook()
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState('all')
@@ -51,18 +42,6 @@ export function WorkspaceTabs({tabs, paneIds, activeId, onSelect, onClose, onDro
   // its menu, in words. Files share the rest, narrowing before they scroll.
   const sessionTabs = paneTabs.filter(t => !isFile(t)), fileTabs = paneTabs.filter(isFile)
   const shown = [...sessionTabs, ...fileTabs]
-  const title = (tab: ViewerTab) => tab.type === 'terminal' && tab.sessionId && sessions[tab.sessionId] ? sessionLabel(sessions[tab.sessionId]) : tab.name
-  const detail = (tab: ViewerTab) => tab.type === 'terminal' && tab.sessionId ? sessions[tab.sessionId]?.sessionName || '터미널 세션' : tab.path
-  // In the list the name stands whole, so its line below says only the folder, from the workspace.
-  const cwd = useStore(s => s.workspaceCwd)
-  const place = (tab: ViewerTab) => isFile(tab) ? fromWorkspace(tab.path, cwd || '').split('/').slice(0, -1).join('/') : detail(tab)
-  const activity = (tab: ViewerTab) => tab.type==='terminal' && tab.sessionId
-    ? sessionStatus(sessions[tab.sessionId], connection==='online'?effectiveState(tab.sessionId):'disconnected') : null
-  const tip = (tab: ViewerTab, state: string) => tab.sessionId && sessions[tab.sessionId]
-    ? sessionTip(sessions[tab.sessionId], effectiveState(tab.sessionId), progress[tab.sessionId], state, progressShown) : `${title(tab)}\n${detail(tab)}`
-  const icon = (tab: ViewerTab) => tab.type === 'terminal'
-    ? <><AgentIcon session={sessions[tab.sessionId || '']}/><span className="tab-terminal-fallback" aria-hidden="true"><WorkbenchIcon name="terminal" /></span></>
-    : <KindMark kind={kindOfTab(tab)}/>
   const closeMenu = () => { setOpen(false); trigger.current?.focus() }
   const measure = () => {
     const el=strip.current

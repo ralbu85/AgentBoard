@@ -59,6 +59,18 @@ _ACTIVE_POLL_TIERS = (
 )
 _ACTIVE_POLL_IDLE_S = 1.0  # >30s quiet → 1000ms
 
+# What was typed shows once its program has drawn it, a few ms after the key. A
+# session at rest is looked at once a second, so the letter stood unseen for up
+# to that long: a key wakes the loop, and counts as a change for how often it looks.
+KEY_ECHO_S = 0.03
+_typed_at: dict[str, float] = {}
+_wake: asyncio.Event | None = None
+
+def typed(id: str):
+    _typed_at[id] = _time.monotonic()
+    if _wake:
+        _wake.set()
+
 def _active_sleep_for(primary_id: str | None) -> float:
     if not primary_id:
         return ACTIVE_POLL_MS / 1000
@@ -70,7 +82,7 @@ def _active_sleep_for(primary_id: str | None) -> float:
     active_ids = get_active_session_ids()
     if any(sid in _pending_state for sid in active_ids):
         return ACTIVE_POLL_MS / 1000
-    last_change = max((_last_change_at.get(sid, last_change) for sid in active_ids), default=last_change)
+    last_change = max((max(_last_change_at.get(sid, last_change), _typed_at.get(sid, 0)) for sid in active_ids), default=last_change)
     idle_for = _time.monotonic() - last_change
     for threshold, sleep_s in _ACTIVE_POLL_TIERS:
         if idle_for < threshold:
@@ -185,6 +197,7 @@ async def stop_stream(id: str, session_name: str):
     _buffers.pop(id, None)
     _last_screen.pop(id, None)
     _last_change_at.pop(id, None)
+    _typed_at.pop(id, None)
     _last_state_check.pop(id, None)
     _last_history_size.pop(id, None)
     _last_hist_edge.pop(id, None)
@@ -369,6 +382,8 @@ async def get_snapshot(id: str, session_name: str, ws_id: int = 0) -> str:
 
 
 async def poll_now(id: str):
+    """Right after a key or a message: what is there already, and the loop looks again soon."""
+    typed(id)
     from .sessions import store
     s = store.get(id)
     if not s or s.status in ("stopped", "completed"):
@@ -398,9 +413,16 @@ async def poll_now(id: str):
 # ── Background polling ──
 
 async def _poll_active():
+    global _wake
+    _wake = asyncio.Event()
     primary: str | None = None
     while True:
-        await asyncio.sleep(_active_sleep_for(primary))
+        try:
+            await asyncio.wait_for(_wake.wait(), _active_sleep_for(primary))
+            _wake.clear()
+            await asyncio.sleep(KEY_ECHO_S)
+        except asyncio.TimeoutError:
+            pass
         active_ids = list(get_active_session_ids())
         if not active_ids:
             primary = None

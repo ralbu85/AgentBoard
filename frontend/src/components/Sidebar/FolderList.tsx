@@ -3,6 +3,7 @@ import { AgentIcon } from '../AgentIcon'
 import { WorkbenchIcon } from '../WorkbenchIcon'
 import { CutName } from '../FileName'
 import { SessionStatusBadge } from '../SessionStatusBadge'
+import { leaveFirst } from '../Slide'
 import { SessionMenuButton, sessionMenuAt } from '../SessionMenu'
 import { sessionStatus } from '../../sessionStatus'
 import { progressLine, sessionTip, useProgressShown } from '../../sessionProgress'
@@ -41,7 +42,7 @@ export function FolderList({ onSelect }: Props) {
     // result only. Merely opening a folder must not clear its other results.
     if(statusFilter!=='all'){
       const id=entry.ids.find(matchesStatus)
-      if(id){state.setActive(id);state.acknowledgeCompletion(id);onSelect?.();return}
+      if(id){state.setActive(id);state.acknowledgeCompletion(id);return}
     }
     const id = entry.ids.includes(state.activeId || '') ? state.activeId
       : entry.ids.find(id => state.sessions[id].status === 'running') || entry.ids[0] || null
@@ -52,8 +53,8 @@ export function FolderList({ onSelect }: Props) {
       if(selected?.type==='terminal'&&selected.sessionId&&entry.ids.includes(selected.sessionId))state.acknowledgeCompletion(selected.sessionId)
     }
     else {state.setActive(id);if(id)state.acknowledgeCompletion(id)}
-    onSelect?.()
   }
+  const go = (run: () => void) => leaveFirst(() => onSelect?.(), run)
   const remove = (entry: WorkspaceEntry) => {
     const dirty = state._viewerState[entry.key]?.tabs.some(t => t.dirty)
     if (!window.confirm(`워크스페이스를 목록에서 제거할까요?\n${entry.host}: ${entry.cwd}\n\n실제 폴더와 파일, 세션 ${entry.ids.length}개는 그대로 유지됩니다.${dirty ? '\n저장하지 않은 편집 내용은 이 창에 유지됩니다.' : ''}\n제거한 항목 목록에서 다시 열 수 있습니다.`)) return
@@ -107,7 +108,7 @@ export function FolderList({ onSelect }: Props) {
             onKeyDown={e => { if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { e.preventDefault(); move(entry, e.key === 'ArrowUp' ? -1 : 1) } }}
             onDragStart={e => { e.dataTransfer.setData('text/plain', entry.key); e.dataTransfer.effectAllowed = 'move'; setDragged(entry.key) }}
             onDragEnd={() => { setDragged(null); setDropTarget(null) }}><WorkbenchIcon name="grip" /></span>
-          <button className="workspace-picker-select" onClick={() => select(entry)} data-tip={`${name}\n${entry.host === 'local' ? '' : `${entry.host} · `}${entry.cwd}`} aria-current={active ? 'page' : undefined}>
+          <button className="workspace-picker-select" onClick={() => go(() => select(entry))} data-tip={`${name}\n${entry.host === 'local' ? '' : `${entry.host} · `}${entry.cwd}`} aria-current={active ? 'page' : undefined}>
             <span className="workspace-picker-title"><WorkbenchIcon name="folder" /><span className="workspace-picker-name"><CutName name={name}/></span></span>
             {(ambiguous||entry.host!=='local')&&<span className="workspace-picker-path">{entry.host === 'local' ? entry.cwd : `${entry.host} · ${entry.cwd}`}</span>}
             <span className="workspace-activity-summary">
@@ -131,7 +132,7 @@ export function FolderList({ onSelect }: Props) {
           const line = showProgress ? progressLine(session, status, state.progress[id]) : ''
           return <div key={id} className="workspace-session-row" onContextMenu={sessionMenuAt(id)}><button data-state={status} data-unread={pending||undefined} data-completed={completed||undefined} aria-current={state.activeId === id && active ? 'true' : undefined}
             aria-label={`${selected?'선택됨, ':''}${sessionLabel(session)}, ${display.label}${pending?', 미확인 완료':''}`} className={`workspace-session ${selected ? 'selected' : ''} ${pending ? 'has-unread' : ''}`}
-            data-tip={sessionTip(session, status, state.progress[id], pending ? '확인하지 않은 완료 결과' : display.label, showProgress)} data-warm-session={id} onClick={() => { state.setActive(id); state.acknowledgeCompletion(id); onSelect?.() }}>
+            data-tip={sessionTip(session, status, state.progress[id], pending ? '확인하지 않은 완료 결과' : display.label, showProgress)} data-warm-session={id} onClick={() => go(() => { state.setActive(id); state.acknowledgeCompletion(id) })}>
             <AgentIcon session={session} />
             <span className="tab-terminal-fallback" aria-hidden="true"><WorkbenchIcon name="terminal" /></span>
             <span className="workspace-session-details"><span className="workspace-session-name">{sessionLabel(session)}</span></span>
@@ -144,7 +145,7 @@ export function FolderList({ onSelect }: Props) {
       {!visible.length && <div className="folder-empty">{q ? '검색 결과가 없습니다.' : statusFilter==='working' ? '작업 중인 세션이 없습니다.' : statusFilter==='waiting' ? '입력 대기 중인 세션이 없습니다.' : statusFilter==='completed' ? '확인하지 않은 완료 결과가 없습니다.' : '워크스페이스를 추가해 주세요.'}</div>}
       {removed.length > 0 && <div className="workspace-removed">
         <button className="btn btn-xs" onClick={() => setShowRemoved(v => !v)} aria-expanded={showRemoved}>제거한 항목 ({removed.length}) <WorkbenchIcon name={showRemoved ? 'chevron-up' : 'chevron-down'} /></button>
-        {showRemoved && removed.map(entry => <button key={entry.key} className="workspace-restore" onClick={() => select(entry)} title={`${entry.host}: ${entry.cwd}`}>
+        {showRemoved && removed.map(entry => <button key={entry.key} className="workspace-restore" onClick={() => go(() => select(entry))} title={`${entry.host}: ${entry.cwd}`}>
           <span>{entry.cwd.split('/').filter(Boolean).pop() || entry.cwd} · {entry.host}</span><span>다시 열기</span>
         </button>)}
       </div>}

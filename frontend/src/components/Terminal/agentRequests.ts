@@ -12,8 +12,12 @@ const typed = new Map<string, number>()   // characters typed into a session sin
 // Arrows and other keys, OSC strings, Alt+key (Claude Code's Shift+Enter is ESC CR).
 const ESCAPE = /\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[\s\S])/g
 
+/** Told when the reader asks a session something: its conversation goes to its end and reads on. */
+export const requestListeners = new Map<string, Set<() => void>>()
+
 export function noteMessage(id: string) {
   void flushAllDocuments()
+  requestListeners.get(id)?.forEach(listener => listener())
   const {sessions} = useStore.getState()
   if (sessions[id]) noteRequest(viewerKey({workspaceCwd: null, workspaceHost: '', activeId: id, sessions}))
 }

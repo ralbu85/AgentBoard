@@ -3,6 +3,7 @@ import {api} from '../../api'
 import {connectListeners, screenListeners, send, setScreenOnly, type ScreenFrame} from '../../ws'
 import {isMobileInputDevice} from './inputDevice'
 import {MobileTerminalView} from './MobileTerminalView'
+import {glide} from '../../smoothScroll'
 import {noteKeys} from './agentRequests'
 import {reflowFrame} from './reflow'
 import {choices, tailFrame, typing} from './terminalTail'
@@ -35,12 +36,20 @@ export function TerminalTail({sessionId, keys}: {sessionId: string; keys: RefObj
   useEffect(() => {
     const el = host.current!
     const view = new MobileTerminalView(el)
-    let last = lastFrames.get(sessionId), current = false
+    let last = lastFrames.get(sessionId), current = false, rows = 0, lower = 0
     const paint = () => {
       if (!last || !el.isConnected) return
       const frame = tailFrame(last.data, last.rows || 40, last.wrappedRows || [], last.snapshot)
       const cols = Math.max(20, Math.floor((el.clientWidth - 16) / view.measure(FONT, LINE).width))
       const out = reflowFrame(frame.data, cols, frame.rows, frame.wrappedRows, 'phone')
+      // A status line that goes for a moment between two steps would move the whole conversation down and up.
+      const now = out.lines.length
+      if (now >= rows || rows - now > 3) { window.clearTimeout(lower); lower = 0; el.style.minHeight = '' }
+      else if (!lower) {
+        el.style.minHeight = `${el.clientHeight}px`
+        lower = window.setTimeout(() => { lower = 0; rows = 0; el.style.minHeight = '' }, 1500)
+      }
+      if (!lower) rows = now
       view.render(out.lines, undefined, true, out.copyRows)
       const next = current ? choices(frame.plain) : []   // a question that may be answered by now gets no buttons
       setOptions(previous => previous.length === next.length && previous.every((o, i) => o.key === next[i].key && o.label === next[i].label) ? previous : next)
@@ -66,6 +75,7 @@ export function TerminalTail({sessionId, keys}: {sessionId: string; keys: RefObj
       if (!listeners!.size) screenListeners.delete(sessionId)
       connectListeners.delete(join)
       window.clearInterval(renew)
+      window.clearTimeout(lower)
       document.removeEventListener('visibilitychange', shown)
       resize.disconnect()
       send({type: 'viewport-release', id: sessionId})
@@ -76,8 +86,8 @@ export function TerminalTail({sessionId, keys}: {sessionId: string; keys: RefObj
   }, [sessionId])
   // Page keys move what is read, as they do in the terminal.
   const page = (up: boolean) => {
-    const area = host.current?.closest('.terminal-pane-shell')?.querySelector('.conversation-scroll')
-    area?.scrollBy({top: (up ? -0.9 : 0.9) * area.clientHeight})
+    const area = host.current?.closest('.terminal-pane-shell')?.querySelector<HTMLElement>('.conversation-scroll')
+    if (area) glide(area, area.scrollTop + (up ? -0.9 : 0.9) * area.clientHeight)
   }
   return <div className={`terminal-tail${typingHere ? ' typing' : ''}`}>
     {!isMobileInputDevice() && <textarea ref={attach} className="terminal-tail-keys" aria-label="이 세션에 바로 입력"

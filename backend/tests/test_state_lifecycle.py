@@ -111,3 +111,28 @@ def test_long_idle_redraw_never_creates_a_new_completion(monkeypatch):
     assert session.ai_state == 'idle'
     assert session.completion_id == 'acknowledged-turn'
     assert not [e for e in events if e['type'] == 'aiState']
+
+
+def test_a_key_in_a_session_at_rest_is_looked_for_at_once(monkeypatch):
+    """It was looked at once a second, so a typed letter showed up to that long after it."""
+    import asyncio
+    looks = []
+
+    async def main():
+        monkeypatch.setattr(streamer, 'get_active_session_ids', lambda: looks.append(asyncio.get_running_loop().time()) or {'quiet'})
+        monkeypatch.setattr(streamer, '_last_change_at', {'quiet': 0.0})
+        monkeypatch.setattr(streamer, '_typed_at', {})
+        monkeypatch.setattr(streamer, '_pending_state', {})
+        monkeypatch.setattr(streamer, '_last_active_id', 'quiet')
+        assert streamer._active_sleep_for('quiet') == 1.0
+        loop = asyncio.create_task(streamer._poll_active())
+        await asyncio.sleep(.2)   # the first look, and then it rests
+        looks.clear()
+        typed = asyncio.get_running_loop().time()
+        await streamer.poll_now('quiet')
+        await asyncio.sleep(.15)
+        loop.cancel()
+        assert looks and looks[0] - typed < .08
+        assert streamer._active_sleep_for('quiet') == .08   # what it answers is followed closely
+
+    asyncio.run(main())

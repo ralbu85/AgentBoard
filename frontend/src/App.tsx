@@ -6,6 +6,7 @@ import { Login } from './components/Login'
 import { Toaster } from './components/Toaster'
 import { SessionMenu } from './components/SessionMenu'
 import { HoverTip } from './components/HoverTip'
+import { Slide } from './components/Slide'
 import { installReadAhead } from './readAhead'
 import { Header } from './components/Header'
 import { ExplorerColumn } from './components/Sidebar/ExplorerColumn'
@@ -197,9 +198,9 @@ export function App() {
       <Toaster />
       <SessionMenu />
       <HoverTip />
-      <Header onToggleSidebar={() => setSidebarOpen((v) => !v)} />
+      <Header onToggleSidebar={() => { setSidebarOpen((v) => !v); if (!desktop) setExplorerOpen(false) }} />
       <div className="workspace">
-        <Sidebar visible={sidebarOpen} onClose={() => setSidebarOpen(false)} width={sidebarWidth} />
+        <Sidebar visible={sidebarOpen} onClose={() => setSidebarOpen(false)} width={sidebarWidth} desktop={desktop} />
         {sidebarOpen && desktop && (
           <div
             className="sidebar-resizer"
@@ -227,8 +228,8 @@ export function App() {
           }} />
         </> : <button className="explorer-reopen" onClick={() => showExplorer(true)} title="파일 칸 보이기"><WorkbenchIcon name="folder" />파일</button>)}
         {!desktop && <>
-          <button className="mobile-files-toggle" onClick={() => setExplorerOpen(v => !v)}>파일</button>
-          {explorerOpen && <ExplorerColumn width={Math.min(320, window.innerWidth - 40)} onClose={() => setExplorerOpen(false)} />}
+          <button className="mobile-files-toggle" onClick={() => setExplorerOpen(true)} aria-label="파일 칸 열기" title="파일"><WorkbenchIcon name="folder" /></button>
+          <Slide open={explorerOpen} from="left" label="파일" onClose={() => setExplorerOpen(false)}><ExplorerColumn onClose={() => setExplorerOpen(false)} /></Slide>
         </>}
         <main className="main-area">
           <DesktopSplitLayout />

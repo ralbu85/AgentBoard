@@ -382,3 +382,69 @@ describe('session navigation',()=>{
     expect(inst.el.style.display).toBe('')
   })
 })
+
+describe('a session that goes on writing',()=>{
+  // As tmux hands it over: the last `kept` rows of history and the screen, a style sent once where it changes.
+  const kept=300,styles=['\x1b[31m','\x1b[0m\x1b[1;32m','\x1b[0m\x1b[48;5;236m','\x1b[0m','']
+  const style=(i:number)=>i%7===3?'':styles[i%5]
+  const row=(i:number)=>i%7===3?'':`${style(i)}${i%4?'  ':'● '}row ${i} ${'한글 단어 '.repeat(i%9)}`
+  // The first row starts in the whole style the rows before it left on.
+  const frame=(n:number,prompt:string)=>[Array.from({length:Math.max(0,n-kept)},(_,i)=>style(i)).join('')+row(Math.max(0,n-kept)),
+    ...Array.from({length:Math.min(n,kept)-1},(_,k)=>row(Math.max(0,n-kept)+k+1)),
+    '\x1b[0m\x1b[33m✻ Working…',...Array(38).fill('\x1b[39m'),'> '+prompt].join('\r\n')+`\r\x1b[${2+prompt.length}C\x1b[?25h`
+  const drawn=(inst:ReturnType<typeof TM.create>,n:number)=>{
+    const b=inst.term.buffer.active,out:string[]=[]
+    for(let y=Math.max(0,b.length-n);y<b.length;y++){
+      const line=b.getLine(y)!
+      out.push(Array.from({length:line.length},(_,x)=>{const c=line.getCell(x)!;return `${c.getChars()||' '}${c.getFgColor()},${c.getBgColor()},${c.isBold()}`}).join('|'))
+    }
+    return out
+  }
+  const watched=(id:string)=>{
+    const inst=makeOpened(id),writes:string[]=[],write=inst.term.write.bind(inst.term)
+    inst.term.write=((data:string,done?:()=>void)=>{writes.push(data);write(data,done)}) as typeof inst.term.write
+    return {inst,whole:()=>writes.filter(data=>data.includes('\x1b[3J')).length}
+  }
+  it('is drawn whole once, and every later frame ends as a whole one would',async()=>{
+    const {inst,whole}=watched('grow')
+    let n=100
+    for(const [i,more] of [0,1,3,40,0,90,120,2,200,1].entries()){
+      TM.writeSnapshot('grow',frame(n+=more,'go'.slice(0,i%3)),100,40,false,1)
+      TM.writeScreen('grow',frame(n,'typing').split('\r\n').slice(-40).join('\r\n'),100,40,false,1)
+      await flush(inst)
+      const fresh=makeOpened(`fresh-${i}`)
+      TM.writeSnapshot(fresh.id,frame(n,'typing'),100,40,false,1);await flush(fresh)
+      const want=drawn(fresh,kept+40)
+      expect(drawn(inst,want.length)).toEqual(want)
+      expect([inst.term.buffer.active.cursorX,inst.term.buffer.active.cursorY]).toEqual([fresh.term.buffer.active.cursorX,fresh.term.buffer.active.cursorY])
+      TM.destroy(fresh.id)
+    }
+    expect(whole()).toBe(1)
+    expect(bufText(inst)).toContain('row 1 ')   // what tmux no longer hands over is still there to scroll to
+  })
+  it('adds to the end under a reader who is further up, and starts anew when nothing is shared',async()=>{
+    const {inst,whole}=watched('read')
+    TM.writeSnapshot('read',frame(400,''),100,40,false,1);await flush(inst)
+    inst.term.scrollLines(-30)
+    const top=()=>inst.term.buffer.active.getLine(viewportY(inst))!.translateToString(true),before=top()
+    TM.writeSnapshot('read',frame(460,''),100,40,false,1);await flush(inst)
+    expect([top(),bufText(inst).includes('row 459 ')]).toEqual([before,true])
+    TM.scrollToBottom('read');await flush(inst)
+    expect([atBottom(inst),whole()]).toEqual([true,1])
+    TM.writeSnapshot('read',frame(5000,''),100,40,false,1);await flush(inst)
+    expect([whole(),bufText(inst).includes('row 459 '),atBottom(inst)]).toEqual([2,false,true])
+  })
+  it('keeps the row being read when a new height draws it anew without the oldest rows',async()=>{
+    const {inst,whole}=watched('taller'),container=document.createElement('div')
+    Object.defineProperty(container,'clientWidth',{value:800})
+    Object.defineProperty(container,'clientHeight',{value:600,configurable:true})
+    ;(inst.term as any)._core._renderService={dimensions:{css:{cell:{width:8,height:15}}}}
+    container.append(inst.el)
+    for(const n of [300,480,660]){TM.writeSnapshot('taller',frame(n,''),100,40,true,1);await flush(inst)}
+    inst.term.scrollLines(-60)
+    const top=()=>inst.term.buffer.active.getLine(viewportY(inst))!.translateToString(true),before=top()
+    Object.defineProperty(container,'clientHeight',{value:750})
+    TM.refit('taller');await flush(inst)
+    expect([inst.term.rows,whole(),top()]).toEqual([50,2,before])
+  })
+})

@@ -3,7 +3,7 @@ import { FilePanel } from '../FilePanel'
 import { WorkbenchIcon } from '../WorkbenchIcon'
 import { OpenFiles } from './OpenFiles'
 
-export function ExplorerColumn({ width, onClose }: { width: number; onClose: () => void }) {
+export function ExplorerColumn({ width, onClose }: { width?: number; onClose: () => void }) {
   const cwd = useStore(s => s.workspaceCwd)
   const host = useStore(s => s.workspaceHost)
   const open = useStore(s => s.openWorkspaceModal)

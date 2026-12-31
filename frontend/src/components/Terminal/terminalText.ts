@@ -34,6 +34,7 @@ function readStyle(token:string):StyleOp[]{
     for(let i=0;i<args.length;i++){
       const code=Number(args[i].split(':')[0])
       if(code===0){ops.push(['clear']);continue}
+      if(code===39||code===49||code===59){ops.push(['delete',code===39?'fg':code===49?'bg':'ul']);continue}
       let key=String(code),value=args[i]
       if(code===38||code===48||code===58){
         key=code===38?'fg':code===48?'bg':'ul'
@@ -41,9 +42,8 @@ function readStyle(token:string):StyleOp[]{
           const count=args[i+1]==='2'?4:args[i+1]==='5'?2:0
           value=args.slice(i,i+count+1).join(';');i+=count
         }
-      }else if((code>=30&&code<=39)||(code>=90&&code<=97))key='fg'
-      else if((code>=40&&code<=49)||(code>=100&&code<=107))key='bg'
-      else if(code===59)key='ul'
+      }else if((code>=30&&code<=37)||(code>=90&&code<=97))key='fg'
+      else if((code>=40&&code<=47)||(code>=100&&code<=107))key='bg'
       else if(code===22){ops.push(['delete','1'],['delete','2']);continue}
       else if([23,24,25,27,28,29].includes(code)){ops.push(['delete',String(code-20)]);continue}
       ops.push(['set',key,value])
@@ -66,6 +66,17 @@ export class AnsiStyle {
   }
   feed(text:string){for(const token of text.match(/\x1b\[[0-9;:]*m/g)||[])this.apply(token)}
   get prefix(){return '\x1b[0m'+(this.values.size?`\x1b[${[...this.values.values()].join(';')}m`:'')}
+  /** A row with the style it starts in, and on to the next. The same row reads the
+   *  same wherever a capture starts: the style tmux sends ahead of a row's text is
+   *  counted into its start, in one order. */
+  row(line:string){
+    const lead=line.startsWith('\x1b')?/^(?:\x1b\[[0-9;:]*m)+/.exec(line)?.[0]:undefined
+    if(lead){this.feed(lead);line=line.slice(lead.length)}
+    if(this.values.size>1)this.values=new Map([...this.values].sort(([a],[b])=>a<b?-1:1))
+    const own=this.prefix+line
+    if(line.includes('\x1b'))this.feed(line)
+    return own
+  }
 }
 
 // Each snapshot repeats nearly every row of the one before, so a row is wrapped

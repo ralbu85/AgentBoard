@@ -4,7 +4,8 @@ import { WebLinksAddon } from '@xterm/addon-web-links'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { loadTerminalPreferences, terminalPreferenceKey, desktopColumns, settledColumns, viewportRows, viewportScale, type TerminalPreferences } from './readability'
 import {handleCopyKey, isSidebarKey, writeClipboard} from './clipboard'
-import {reflowFrame, replaceFrameScreen, mobileHistoryTail, fitHistoryTables, type SourceFrame} from './reflow'
+import {reflowFrame, replaceFrameScreen, mobileHistoryTail, fitHistoryTables, ownRows, type SourceFrame} from './reflow'
+import {glide, halt, turn} from '../../smoothScroll'
 import {NativeTerminalSelection} from './nativeSelection'
 import {MobileTerminalView} from './MobileTerminalView'
 import {BottomPin} from './bottomPin'
@@ -81,12 +82,14 @@ interface TermInstance {
   nativeMeasure?: boolean
   followOnReveal?: boolean
   scrollEpoch?: number
+  // What a desktop buffer holds: its rows, the first one on screen, where the
+  // session's own screen starts, and the cursor.
+  painted?: {lines:string[];top:number;screen:number;cursor:string}
   // A desktop pane much narrower than the session: the width its output is
-  // re-wrapped to, the cached history part, what the buffer shows now, and a
-  // full rewrite held while the reader is scrolled up.
+  // re-wrapped to, the cached history part, and a full rewrite held while the
+  // reader is scrolled up.
   paneCols?: number
   paneHistory?: ReturnType<typeof mobileHistoryTail>
-  painted?: {lines:string[];top:number;cursor:string}
   paneStale?: boolean
 }
 
@@ -298,9 +301,9 @@ function receiveGrid(id:string,cols=CANONICAL_COLS,rows=CANONICAL_ROWS,fullRows=
   const t=terminals.get(id)
   if(changed){
     _deferredSnapshots.delete(id);_pendingSnapshots.delete(id);_pendingScreens.delete(id)
-    if(t){t.snapshot=undefined;t.screen=undefined;t.mobileHistory=undefined;t.paneHistory=undefined;t.sourceTop=0;t.needsSnapshot=true}
+    if(t){t.snapshot=undefined;t.screen=undefined;t.mobileHistory=undefined;t.paneHistory=undefined;t.painted=undefined;t.sourceTop=0;t.needsSnapshot=true}
   }
-  if(t&&!isMobile&&t.paneCols===undefined&&(t.term.cols!==cols||!old||old.rows!==rows||old.fullRows!==fullRows))t.term.resize(cols,rows)
+  if(t&&!isMobile&&t.paneCols===undefined&&(t.term.cols!==cols||!old||old.rows!==rows||old.fullRows!==fullRows)){t.painted=undefined;t.term.resize(cols,rows)}
   if(t?.opened)refit(id)
   return true
 }
@@ -440,14 +443,16 @@ export function refit(id: string) {
   const preserveZoomScroll=scaleChanged&&!t.needsSnapshot
   const rows=viewportRows(container.clientHeight,cell.height,scale,grid.rows,!isMobile&&!!grid.fullRows)
   if(leftPane||t.term.cols!==grid.cols||t.term.rows!==rows){
-    const position=t.term.buffer.active.viewportY
+    const position=t.term.buffer.active.viewportY,length=t.term.buffer.active.length
+    t.painted=undefined
     t.term.resize(grid.cols,rows)
     // Rebuild from applied frames so extra rows contain history, not duplicates.
     const snapshot=t.snapshot,latest=t.screen
     if(snapshot!==undefined)_applySnapshot(t,snapshot)
     if(latest!==undefined)_writeScreen(t,latest)
     if(scrolled)t.term.write('',()=>{
-      if(t.scrollEpoch===epoch){t.term.scrollToLine(position);t.el.scrollTop=outerScroll}
+      // Rows added since the last whole drawing went from the top: count from the end.
+      if(t.scrollEpoch===epoch){t.term.scrollToLine(Math.max(0,position-length+t.term.buffer.active.length));t.el.scrollTop=outerScroll}
     })
   }
   const screen=t.el.querySelector<HTMLElement>('.xterm')
@@ -467,37 +472,63 @@ export function refit(id: string) {
   else if(!scrolled)pinBottom(t)
 }
 
+// How many rows went from the top since `old` was drawn: a session past 2000 rows
+// of history hands over its last 2000, so every new row pushes one out. Those
+// still there up to the first row that can be written over must be the same, and
+// more than a few of them: blank rows are alike everywhere. -1 when it is other text.
+const ALIKE=50
+function rowsGone(old:string[],top:number,lines:string[]):number{
+  for(let gone=0;gone===0||top-gone>=ALIKE;gone++){
+    if(top&&old[gone]!==lines[0])continue
+    let row=0
+    while(gone+row<top&&old[gone+row]===lines[row])row++
+    if(gone+row===top)return gone
+  }
+  return -1
+}
+
+// A row that ends in a background color would fill the next one with it as the buffer scrolls.
+const ROW='\x1b[0m\r\n'
+
+// Draw rows on a desktop buffer from the first one that changed; new ones at the
+// end scroll the older into history as they would in any terminal, and nobody
+// reading further up is moved. Only a change above the visible rows writes the
+// buffer anew; that waits (false) while the reader is scrolled up.
+function _paint(t:TermInstance,lines:string[],screen:number,at:{row:number;col:number;visible:boolean}|undefined,follow:boolean):boolean{
+  const rows=t.term.rows,old=t.painted,gone=old?rowsGone(old.lines,old.top,lines):-1
+  const first=old&&gone>=0?old.top-gone:-1   // the first visible row, as `lines` counts them
+  let data='',top:number,from=0
+  if(old&&first>=0){
+    from=first
+    while(from<lines.length&&from+gone<old.lines.length&&old.lines[from+gone]===lines[from])from++
+    top=Math.max(first,lines.length-rows)
+    // Row from-1 stays where it is; a new row below the last one scrolls.
+    if(from<lines.length||from+gone<old.lines.length)data=(from===first?'\x1b[0m\x1b[H':`\x1b[0m\x1b[${from-first};1H\r\n`)+'\x1b[J'+lines.slice(from).join(ROW)
+  }else{
+    if(old&&!follow&&isScrolledUp(t.id))return false
+    top=Math.max(0,lines.length-rows)
+    data='\x1b[0m\x1b[3J\x1b[2J\x1b[H'+lines.join(ROW)
+  }
+  const row=at?at.row-top:-1
+  const cursor=at&&row>=0&&row<rows?`\x1b[${row+1};${Math.min(t.term.cols,at.col+1)}H\x1b[?25${at.visible?'h':'l'}`:'\x1b[?25l'
+  t.painted={lines,top,screen,cursor}
+  if(!data&&old?.cursor===cursor)return true
+  const epoch=t.scrollEpoch
+  // Unwrapped: a row the library measures wider than tmux did must not become two.
+  t.term.write(`\x1b[?7l${data}\x1b[?7h${cursor}`,()=>{if(first<0&&follow&&t.scrollEpoch===epoch)pinBottom(t)})
+  return true
+}
+
 // The session's output re-wrapped to a narrower desktop pane, as a phone shows
-// it (tables keep their columns side by side while they have room). Rows are
-// written again from the first one that changed; a change above the visible
-// rows rewrites the buffer, which waits while the reader is scrolled up.
+// it (tables keep their columns side by side while they have room).
 function _paintPane(t:TermInstance,follow:boolean){
   const cols=t.paneCols
   if(cols===undefined||t.snapshot===undefined)return
   const sourceRows=grids.get(t.id)?.rows||CANONICAL_ROWS
   const history=t.paneHistory??=mobileHistoryTail(t.snapshot,sourceRows,reflowFrame(t.snapshot.data,cols,sourceRows,t.snapshot.wrappedRows,'pane'))
   const tail=t.screen===undefined?history.source:replaceFrameScreen(history.source,t.screen,sourceRows)
-  const frame=reflowFrame(tail.data,cols,sourceRows,tail.wrappedRows,'pane')
-  const lines=[...history.prefix,...frame.lines],rows=t.term.rows,old=t.painted
-  let k=0
-  if(old){const n=Math.min(old.lines.length,lines.length);while(k<n&&old.lines[k]===lines[k])k++}
-  let data='',top:number
-  if(old&&k>=old.top){
-    top=Math.max(old.top,lines.length-rows)
-    // Line k-1 stays where it is; a new line below the last row scrolls.
-    if(k<old.lines.length||k<lines.length)data=(k===old.top?'\x1b[0m\x1b[H':`\x1b[0m\x1b[${k-old.top};1H\r\n`)+'\x1b[J'+lines.slice(k).join('\r\n')
-  }else{
-    if(old&&!follow&&isScrolledUp(t.id)){t.paneStale=true;return}
-    top=Math.max(0,lines.length-rows)
-    data='\x1b[0m\x1b[3J\x1b[2J\x1b[H'+lines.join('\r\n')
-  }
-  const c=frame.cursor,row=c?history.prefix.length+c.row-top:-1
-  const cursor=c&&row>=0&&row<rows?`\x1b[${row+1};${Math.min(cols,c.col+1)}H\x1b[?25${c.visible?'h':'l'}`:'\x1b[?25l'
-  t.paneStale=false
-  if(!data&&old?.cursor===cursor)return
-  t.painted={lines,top,cursor}
-  const epoch=t.scrollEpoch,rewrite=!old||k<old.top
-  t.term.write(data+cursor,()=>{if(rewrite&&follow&&t.scrollEpoch===epoch)pinBottom(t)})
+  const frame=reflowFrame(tail.data,cols,sourceRows,tail.wrappedRows,'pane'),before=history.prefix.length
+  t.paneStale=!_paint(t,[...history.prefix,...frame.lines],before,frame.cursor&&{...frame.cursor,row:before+frame.cursor.row},follow)
 }
 
 // Desktop: on a full-screen session, a mouse wheel scrolls the APP's history
@@ -506,6 +537,12 @@ function _paintPane(t:TermInstance,follow:boolean){
 function _setupWheelPaging(id: string, t: TermInstance) {
   let accum = 0
   let lastSend = 0
+  // A normal session's history: xterm moves it five rows at a mouse's notch, in one step.
+  t.term.attachCustomWheelEventHandler?.(e=>{
+    if(_isAltScreen(id)||e.ctrlKey||e.shiftKey||!turnHistory(t,e))return true
+    e.preventDefault()
+    return false
+  })
   t.el.addEventListener('wheel', (e) => {
     readingIntent(t)
     if (!_isAltScreen(id)) return  // normal session → native scrollback
@@ -521,6 +558,28 @@ function _setupWheelPaging(id: string, t: TermInstance) {
     accum = 0
     lastSend = now
   }, { passive: false })
+}
+
+// The library draws whole rows only. While its history moves, the drawing is
+// shifted by what is left of a row, so it goes evenly instead of row by row.
+const historyOf=(t:TermInstance)=>t.el.querySelector<HTMLElement>('.xterm-viewport')
+const rowHeight=(t:TermInstance):number=>(t.term as any)._core?._renderService?.dimensions?.css?.cell?.height||0
+function shiftRows(t:TermInstance,over:boolean){
+  const view=historyOf(t),screen=t.el.querySelector<HTMLElement>('.xterm-screen'),row=rowHeight(t)
+  if(!view||!screen||!row)return
+  const left=t.term.buffer.active.viewportY*row-view.scrollTop
+  screen.style.transform=over||Math.abs(left)<.75||Math.abs(left)>row?'':`translateY(${left}px)`
+}
+function turnHistory(t:TermInstance,e:WheelEvent){
+  const view=historyOf(t),row=rowHeight(t)
+  return !!view&&!!row&&turn(view,e,{row,drawn:over=>shiftRows(t,over)})
+}
+/** A wheel turned beside the terminal (its input card) moves its history too. */
+export function wheel(id:string,e:WheelEvent){
+  const t=terminals.get(id)
+  if(!t?.opened||t.mobileView||_isAltScreen(id))return
+  readingIntent(t)
+  turnHistory(t,e)
 }
 
 function _setupMobileScroll(_id: string, t: TermInstance) {
@@ -550,7 +609,11 @@ export function pageView(id: string, up: boolean): boolean {
   if (!t?.opened) return false
   t.nativeSelection?.clear()
   if(t.mobileView)t.mobileView.page(up)
-  else t.term.scrollPages(up ? -1 : 1)
+  else {
+    const view=historyOf(t),row=rowHeight(t)
+    if(view&&row)glide(view,Math.round(view.scrollTop/row+(up?-1:1)*(t.term.rows-1))*row,{row,drawn:over=>shiftRows(t,over)})
+    else t.term.scrollPages(up ? -1 : 1)
+  }
   return true
 }
 
@@ -559,6 +622,8 @@ export function scrollToBottom(id: string) {
   if (!t?.opened) return
   t.nativeSelection?.clear()
   t.scrollEpoch=(t.scrollEpoch||0)+1
+  const view=historyOf(t)
+  if(view)halt(view)
   const deferred = _deferredSnapshots.get(id)
   if (deferred !== undefined) {
     // Apply the held-back snapshot instead of just jumping: it rebuilds the
@@ -580,25 +645,24 @@ export function isScrolledUp(id?: string) {
   return buf.viewportY < buf.baseY || t.pin.left
 }
 
-// \x1b[3J trims xterm's scrollback, \x1b[2J clears the visible rows,
-// \x1b[H homes the cursor. Embedding all three in the data string puts
-// them in the same write-queue entry as the snapshot — atomic relative
-// to other queued writes. (term.clear() runs synchronously but write()
-// is async, so a fast resync that triggers two snapshots in flight
-// could otherwise stack their contents.)
-function _applySnapshot(t: TermInstance, frame: SourceFrame,follow=true) {
+// A snapshot is drawn from the first row that differs from what the buffer holds
+// (_paint). Written whole each time, 2000 rows were cleared and drawn again twice
+// a second while a session was writing, and the scrollbar jumped with each.
+// A whole one is a single write that clears and draws, so two in flight can't stack.
+// False when it has to wait for the reader to come back down.
+function _applySnapshot(t: TermInstance, frame: SourceFrame,follow=true):boolean {
+  if(!isMobile&&t.paneCols===undefined){
+    const grid=grids.get(t.id),source=grid?.rows||CANONICAL_ROWS
+    const {lines,cursor}=ownRows(fitHistoryTables(frame,t.term.cols,source)),screen=Math.max(0,lines.length-source)
+    if(!_paint(t,lines,screen,cursor,follow))return false
+    t.sourceTop=grid?.fullRows?Math.max(0,Math.min(t.term.rows-source,screen)):0
+  }
   t.needsSnapshot=false
   t.snapshot=frame
   t.screen=undefined
-  if(isMobile){_renderMobileSnapshot(t,frame,follow);return}
-  if(t.paneCols!==undefined){t.paneHistory=undefined;_paintPane(t,follow);return}
-  const grid=grids.get(t.id)
-  const data=fitHistoryTables(frame,t.term.cols,grid?.rows||CANONICAL_ROWS)
-  t.sourceTop=grid?.fullRows?Math.max(0,Math.min(t.term.rows-grid.rows,data.split('\n').length-grid.rows)):0
-  const epoch=t.scrollEpoch
-  t.term.write('\x1b[0m\x1b[3J\x1b[2J\x1b[H' + data, () => {
-    if(follow&&t.scrollEpoch===epoch)pinBottom(t)
-  })
+  if(isMobile)_renderMobileSnapshot(t,frame,follow)
+  else if(t.paneCols!==undefined){t.paneHistory=undefined;_paintPane(t,follow)}
+  return true
 }
 
 function _renderMobileSnapshot(t:TermInstance,data:SourceFrame,follow=true,position=0){
@@ -638,7 +702,9 @@ export function writeSnapshot(id: string, data: string, cols?:number, rows?:numb
   // the LATEST snapshot and apply it once the viewport returns to the bottom
   // (flushDeferred / scrollToBottom / next writeScreen at bottom).
   if (isScrolledUp(id)&&!t.needsSnapshot&&!t.followOnReveal) {
-    _deferredSnapshots.set(id, frame)
+    // Rows that only add to the end move nothing the reader sees.
+    if(!isMobile&&t.paneCols===undefined&&t.painted&&_applySnapshot(t,frame,false))_deferredSnapshots.delete(id)
+    else _deferredSnapshots.set(id, frame)
     return
   }
   _deferredSnapshots.delete(id)
@@ -714,7 +780,12 @@ function _writeScreen(t:TermInstance,data:SourceFrame){
     return
   }
   if(t.paneCols!==undefined){_paintPane(t,false);return}
-  // Keep the extra history rows intact; only overwrite the source screen.
+  if(t.painted){
+    const {lines,cursor}=ownRows(data.data),history=t.painted.lines.slice(0,t.painted.screen)
+    _paint(t,[...history,...lines],history.length,cursor&&{...cursor,row:history.length+cursor.row},false)
+    return
+  }
+  // No history yet: only overwrite the source screen.
   t.term.write(`\x1b[0m\x1b[${(t.sourceTop||0)+1};1H\x1b[J`+data.data)
 }
 
@@ -743,6 +814,7 @@ export function mountInto(id: string, container: HTMLElement) {
   open(id, container)
   const t=terminals.get(id)!
   t.followOnReveal=true
+  t.painted=undefined   // the snapshot asked for below is drawn whole
   reveal(id)
   // Reparenting can reset native scrollTop, and an inactive terminal may have
   // held a newer snapshot while the old view was reading. Catch up before fit.

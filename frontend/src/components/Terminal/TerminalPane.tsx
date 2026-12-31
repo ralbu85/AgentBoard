@@ -4,6 +4,7 @@ import { useStore, sessionLabel } from '../../store'
 import { api } from '../../api'
 import { useToasts } from '../../toasts'
 import { notifyActive } from '../../ws'
+import { scrollsItself, turn } from '../../smoothScroll'
 import * as TM from './TerminalManager'
 import { AgentIcon } from '../AgentIcon'
 import {ConversationView} from './ConversationView'
@@ -60,6 +61,24 @@ export function TerminalPane({ sessionId }: { sessionId?: string }) {
     if (useStore.getState().activeId === activeId) notifyActive(activeId)
     return()=>TM.unmountFrom(activeId,container)
   }, [activeId,conversation])
+
+  // The wheel turned over the pane's other parts (the strip, the toolbar, the input card)
+  // moves what is read, as it does anywhere in a terminal; nothing there scrolls by itself.
+  // Passive, and nothing to do over the output: its own scrolling never waits for this.
+  const shell = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const pane = shell.current?.parentElement
+    if (!pane || !activeId) return
+    const wheel = (event: WheelEvent) => {
+      const target = event.target as Element
+      if (event.ctrlKey || event.shiftKey || target.closest('.conversation-scroll, .terminal-container') || scrollsItself(target, pane)) return
+      if (!conversation) { TM.wheel(activeId, event); return }
+      const area = pane.querySelector<HTMLElement>('.conversation-scroll')
+      if (area) turn(area, event)
+    }
+    pane.addEventListener('wheel', wheel, { passive: true })
+    return () => pane.removeEventListener('wheel', wheel)
+  }, [activeId, conversation])
 
   // Poll scroll state for button visibility
   useEffect(() => {
@@ -123,7 +142,7 @@ export function TerminalPane({ sessionId }: { sessionId?: string }) {
   }
 
   return (
-    <div className="terminal-pane-shell" onClick={conversation ? typeHere : undefined}>
+    <div ref={shell} className="terminal-pane-shell" onClick={conversation ? typeHere : undefined}>
       <div className="terminal-toolbar">
         {activeId&&<div className="terminal-reading-mode" aria-label="출력 보기">
           <button aria-pressed={!conversation} onClick={()=>choose('terminal')}>터미널</button>

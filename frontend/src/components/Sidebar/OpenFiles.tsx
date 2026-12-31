@@ -4,6 +4,7 @@ import {kindOfName, kindOfTab} from '../../fileKinds'
 import {useStore, viewerKey, type ViewerTab} from '../../store'
 import {FileName} from '../FileName'
 import {KindMark} from '../KindMark'
+import {leaveFirst} from '../Slide'
 import {fromWorkspace} from '../Terminal/fileNames'
 import {showBeside, useInView} from '../Viewer/inView'
 import {openPath} from '../Viewer/openFile'
@@ -41,7 +42,7 @@ export function OpenFiles({onPick}: {onPick: () => void}) {
         onDragEnd={() => document.body.classList.remove('dragging-viewer-tab')}
         // The wheel button closes it, as on its tab.
         onMouseDown={event => { if (event.button === 1) event.preventDefault() }} onAuxClick={event => { if (event.button === 1) closeTab(tab.id) }}>
-        <button className="open-file-name" aria-current={tab.id === activeId} data-tip={`${tab.name}\n${tab.path}`} onClick={() => { setActiveTab(tab.id); onPick() }}>
+        <button className="open-file-name" aria-current={tab.id === activeId} data-tip={`${tab.name}\n${tab.path}`} onClick={() => leaveFirst(onPick, () => setActiveTab(tab.id))}>
           <KindMark kind={kindOfTab(tab)} />
           <span><span className="name-line"><FileName name={tab.name} />{tab.dirty && <span className="vtab-dirty" aria-label="수정 중"> ●</span>}</span>{twice(tab.name) && <small>{folderOf(tab.path, cwd) || '워크스페이스 폴더'}</small>}</span>
         </button>
