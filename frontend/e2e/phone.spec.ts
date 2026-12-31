@@ -36,6 +36,8 @@ test('a swipe over the name turns to the next tab, and the way back is one tap',
   const [x, y] = await middle(page, '.phone-tab-name')
   await drag(page, [x + 70, y], [x - 70, y]); await expect(page.locator('output')).toHaveText('terminal:2')
   await expect(page.locator('.tab-sheet')).toHaveCount(0)
+  // 90 ms after the swipe the touch reached the button and Chromium made no click of it; no finger is that quick.
+  await page.waitForTimeout(400)
   await page.locator('.phone-tab-back').tap(); await expect(page.locator('output')).toHaveText('terminal:1')
 })
 

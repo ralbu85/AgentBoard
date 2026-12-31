@@ -21,3 +21,5 @@ function Page() {
   <Slide open={files} from="left" label="파일" onClose={() => setFiles(false)}><div style={{overflowY: 'auto'}}>{Array.from({length: 80}, (_, i) => <p key={i} style={{padding: 12}}>줄 {i}</p>)}</div></Slide></div>
 }
 createRoot(document.getElementById('root')!).render(<Page />)
+// What a finger came to, in the trace of a test that failed.
+for (const type of ['pointerdown', 'pointerup', 'pointercancel', 'click']) document.addEventListener(type, event => console.debug(type, (event.target as Element).className), true)
